@@ -244,7 +244,11 @@ function wait(ms: number): Promise<void> {
   });
 }
 
-/** The parts of the request: every field of the input where its source says. */
+/**
+ * The parts of the request: every field of the input where its source says; cookie fields go
+ * together as one `Cookie` header, their values URL-encoded.
+ * @throws {DeveloperError} `leyyo.http.remote.missing-path-param`, `leyyo.http.remote.cookie-header`.
+ */
 function requestOf(
   route: HttpRoute,
   input: unknown,
@@ -260,6 +264,7 @@ function requestOf(
   const params: Record<string, unknown> = {};
   const query: Record<string, QueryValue> = {};
   const headers: Record<string, string> = {};
+  const cookies: string[] = [];
   const body: Record<string, unknown> = {};
   const files: [string, unknown][] = [];
   for (const source of sourcesOf(route, route.inputClass)) {
@@ -277,6 +282,9 @@ function requestOf(
       case 'header':
         headers[source.key] = textOf(value);
         break;
+      case 'cookie':
+        cookies.push(`${source.key}=${encodeURIComponent(textOf(value))}`);
+        break;
       case 'body':
         body[source.field] = value;
         break;
@@ -284,6 +292,16 @@ function requestOf(
         files.push([source.field, value]);
         break;
     }
+  }
+  if (cookies.length > 0) {
+    if (Object.keys(headers).some((k) => k.toLowerCase() === 'cookie')) {
+      throw new DeveloperError(
+        'leyyo.http.remote.cookie-header',
+        `${route.method} ${route.path} has cookie fields and a Cookie header field; use one`,
+        { path: route.path },
+      );
+    }
+    headers['Cookie'] = cookies.join('; ');
   }
   const hasBody = Object.keys(body).length > 0 || files.length > 0;
   return {

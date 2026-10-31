@@ -126,7 +126,9 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
 ```
 
 - Fields go where their sources say (`sourcesOf`): path, query, headers, a JSON body, and a
-  multipart form when the input has `@Upload` fields.
+  multipart form when the input has `@Upload` fields. `@Cookie` fields go together as one `Cookie`
+  header (`name=value; ...`, values URL-encoded); a route that also has a `@Header('Cookie')`
+  field is a developer error (`leyyo.http.remote.cookie-header`).
 - The answer is cast to the route's `@Output` type (`HttpList` for lists); an answer that does
   not match is `HttpClientBodyError`. Errors are those of `HttpClient`, the `@Throws` classes
   revived.

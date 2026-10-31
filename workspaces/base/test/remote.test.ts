@@ -14,6 +14,7 @@ import {
 import {
   Body,
   contract,
+  Cookie,
   Delete,
   Get,
   Header,
@@ -210,6 +211,41 @@ describe('[2.1] calls', () => {
     expect(await new OrderRemote().count()).toBe(42);
     const container = new Container({ classes: [OrderRemote] });
     expect(container.get(OrderRemote)).toBeInstanceOf(OrderRemote);
+  });
+
+  it('[2.1.5] cookie fields go as one Cookie header; with a Cookie header field they are refused', async () => {
+    class CartDto {
+      @Cookie('Session') @Field('text') session!: string;
+      @Cookie() @Field('text | undefined') theme?: string;
+    }
+    class MixedDto extends CartDto {
+      @Header('Cookie') @Field('text') raw!: string;
+    }
+    @HttpApi('/carts')
+    class CartApi {
+      @Get('')
+      @Input(CartDto)
+      mine(input: CartDto): Promise<void> {
+        return contract(input);
+      }
+
+      @Get('/mixed')
+      @Input(MixedDto)
+      mixed(input: MixedDto): Promise<void> {
+        return contract(input);
+      }
+    }
+    @Remote({ baseUrl: 'http://gw/cart-service', timeoutMs: 100 })
+    class CartRemote extends CartApi {}
+
+    const fake = attach();
+    await new CartRemote().mine({ session: 'a b;c', theme: 'dark' });
+    expect(fake.sent[0]?.headers['Cookie']).toBe('Session=a%20b%3Bc; theme=dark');
+    await new CartRemote().mine({ session: 's1' });
+    expect(fake.sent[1]?.headers['Cookie']).toBe('Session=s1');
+    await expect(new CartRemote().mixed({ session: 's', raw: 'x=1' })).rejects.toMatchObject({
+      code: 'leyyo.http.remote.cookie-header',
+    });
   });
 });
 
