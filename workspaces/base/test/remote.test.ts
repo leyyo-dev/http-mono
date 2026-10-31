@@ -1,0 +1,304 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  ConflictError,
+  Container,
+  DeveloperError,
+  ErrorDef,
+  Field,
+  Input,
+  Output,
+  provider,
+  ServiceUnavailableError,
+  type ProviderFactory,
+} from '@leyyo/core';
+import {
+  Body,
+  contract,
+  Delete,
+  Get,
+  Header,
+  HttpApi,
+  HttpList,
+  PageQuery,
+  Patch,
+  Path,
+  Post,
+  Put,
+  Throws,
+  Upload,
+  type HttpFile,
+} from '@leyyo/common-http';
+import {
+  Duration,
+  HttpClientBodyError,
+  HttpClientProvider,
+  HttpClientSetup,
+  Remote,
+  Retry,
+  Timeout,
+  type HttpClientReply,
+  type HttpClientRequest,
+  type HttpClientSetupOptions,
+} from '@leyyo/http';
+
+/** Answers what the test gives it, and keeps the requests. */
+class FakeProvider extends HttpClientProvider<undefined> {
+  readonly native = undefined;
+  readonly sent: HttpClientRequest[] = [];
+  replies: HttpClientReply[] = [];
+
+  static create(): HttpClientSetup<FakeProvider> {
+    const factory: ProviderFactory<FakeProvider, HttpClientSetupOptions> = (o, n) =>
+      new FakeProvider(n, o);
+    return new HttpClientSetup(undefined, factory);
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<HttpClientSetupOptions>) {
+    super('fake', name, options.client);
+  }
+
+  send(request: HttpClientRequest): Promise<HttpClientReply> {
+    this.sent.push(request);
+    return Promise.resolve(this.replies.shift() ?? reply(204));
+  }
+}
+
+const ENCODER = new TextEncoder();
+const reply = (status: number, body?: unknown): HttpClientReply => ({
+  status,
+  headers: body === undefined ? {} : { 'content-type': 'application/json' },
+  body: body === undefined ? new Uint8Array() : ENCODER.encode(JSON.stringify(body)),
+});
+const textOf = (request: HttpClientRequest | undefined): string =>
+  new TextDecoder().decode(request?.body ?? new Uint8Array());
+
+@ErrorDef({ message: 'Order {{orderId}} is locked', fqn: 'test.remote.OrderLockedError' })
+class OrderLockedError extends ConflictError {}
+
+class OrderDto {
+  @Field('integer') id!: number;
+  @Field('text') title!: string;
+}
+
+class OrderIdDto {
+  @Path() @Field('integer') orderId!: number;
+}
+
+class NewOrderDto {
+  @Field('text') title!: string;
+  @Header('Accept-Language') @Field('text | undefined') language?: string;
+}
+
+class OrderQuery extends PageQuery {
+  @Field('text | undefined') title?: string;
+}
+
+class AvatarDto {
+  @Path() @Field('integer') orderId!: number;
+  @Body() @Field('text') caption!: string;
+  @Upload() @Field('leyyo.http.HttpFile') image!: HttpFile;
+}
+
+@HttpApi('/orders')
+class OrderApi {
+  @Get('/:orderId')
+  @Input(OrderIdDto)
+  @Output(OrderDto)
+  @Throws(OrderLockedError)
+  one(input: OrderIdDto): Promise<OrderDto> {
+    return contract(input);
+  }
+
+  @Get()
+  @Input(OrderQuery)
+  @Output(HttpList.type(OrderDto))
+  list(input: OrderQuery): Promise<HttpList<OrderDto>> {
+    return contract(input);
+  }
+
+  @Post()
+  @Input(NewOrderDto)
+  @Output(OrderDto)
+  create(input: NewOrderDto): Promise<OrderDto> {
+    return contract(input);
+  }
+
+  @Delete('/:orderId')
+  @Input(OrderIdDto)
+  remove(input: OrderIdDto): Promise<void> {
+    return contract(input);
+  }
+
+  @Post('/:orderId/avatar')
+  @Input(AvatarDto)
+  avatar(input: AvatarDto): Promise<void> {
+    return contract(input);
+  }
+
+  @Get('/count')
+  count(): Promise<number> {
+    return contract();
+  }
+}
+
+@Remote({ baseUrl: () => 'http://gw/order-service', timeoutMs: 1000 })
+class OrderRemote extends OrderApi {
+  @Timeout(50)
+  @Duration({ warnMs: 10 })
+  @Retry({ times: 2, delayMs: 1 })
+  override one(input: OrderIdDto): Promise<OrderDto> {
+    return contract(input);
+  }
+
+  override count(): Promise<number> {
+    return Promise.resolve(42);
+  }
+}
+
+const attach = (): FakeProvider => FakeProvider.create().attach();
+
+afterEach(() => {
+  provider.$testClear('http-client');
+});
+
+describe('[2.1] calls', () => {
+  it('[2.1.1] path, query and headers go where their sources say; the answer is cast', async () => {
+    const fake = attach();
+    fake.replies = [reply(200, { id: '7', title: 'seven' })];
+    const order = await new OrderRemote().one({ orderId: 7 });
+    expect(order).toBeInstanceOf(OrderDto);
+    expect(order).toEqual({ id: 7, title: 'seven' });
+    expect(fake.sent[0]).toMatchObject({ method: 'GET', url: 'http://gw/order-service/orders/7' });
+    fake.replies = [reply(200, { items: [{ id: 1, title: 'a' }], pagination: { total: 1 } })];
+    const list = await new OrderRemote().list(
+      Object.assign(new OrderQuery(), { limit: 5, title: 'a' }),
+    );
+    expect(list).toBeInstanceOf(HttpList);
+    expect(list.items[0]).toBeInstanceOf(OrderDto);
+    expect(fake.sent[1]?.url).toBe('http://gw/order-service/orders?limit=5&offset=0&title=a');
+  });
+
+  it('[2.1.2] the body is JSON of the body fields; a header field is a header', async () => {
+    const fake = attach();
+    fake.replies = [reply(201, { id: 9, title: 'new' })];
+    await new OrderRemote().create({ title: 'new', language: 'tr' });
+    expect(fake.sent[0]?.method).toBe('POST');
+    expect(textOf(fake.sent[0])).toBe('{"title":"new"}');
+    expect(fake.sent[0]?.headers['accept-language']).toBe('tr');
+    await expect(new OrderRemote().remove({ orderId: 3 })).resolves.toBeUndefined();
+    expect(fake.sent[1]).toMatchObject({
+      method: 'DELETE',
+      url: 'http://gw/order-service/orders/3',
+    });
+    expect(fake.sent[1]?.body).toBeUndefined();
+  });
+
+  it('[2.1.3] files go as a multipart form with the other body fields', async () => {
+    const fake = attach();
+    const image = new File(['png!'], 'a.png', { type: 'image/png' });
+    await new OrderRemote().avatar({ orderId: 2, caption: 'me', image });
+    const sent = fake.sent[0];
+    expect(sent?.url).toBe('http://gw/order-service/orders/2/avatar');
+    expect(sent?.headers['Content-Type']).toMatch(/^multipart\/form-data; boundary=/);
+    expect(textOf(sent)).toContain('name="caption"');
+    expect(textOf(sent)).toContain('filename="a.png"');
+    expect(textOf(sent)).toContain('png!');
+  });
+
+  it('[2.1.4] a method the class writes itself stays; a remote is injectable', async () => {
+    attach();
+    expect(await new OrderRemote().count()).toBe(42);
+    const container = new Container({ classes: [OrderRemote] });
+    expect(container.get(OrderRemote)).toBeInstanceOf(OrderRemote);
+  });
+});
+
+describe('[2.2] route options and errors', () => {
+  it('[2.2.1] @Timeout and @Duration of the route win over the client', async () => {
+    const fake = attach();
+    fake.replies = [reply(200, { id: 1, title: 'a' })];
+    await new OrderRemote().one({ orderId: 1 });
+    expect(fake.sent[0]?.timeoutMs).toBe(50);
+    fake.replies = [reply(201, { id: 1, title: 'a' })];
+    await new OrderRemote().create({ title: 'a' });
+    expect(fake.sent[1]?.timeoutMs).toBe(1000);
+  });
+
+  it('[2.2.2] @Retry tries a route again on 502, 503, 504 and failures', async () => {
+    const fake = attach();
+    fake.replies = [reply(503), reply(503), reply(200, { id: 1, title: 'a' })];
+    expect(await new OrderRemote().one({ orderId: 1 })).toMatchObject({ id: 1 });
+    expect(fake.sent).toHaveLength(3);
+    fake.replies = [reply(503), reply(503), reply(503)];
+    await expect(new OrderRemote().one({ orderId: 1 })).rejects.toBeInstanceOf(
+      ServiceUnavailableError,
+    );
+    fake.replies = [
+      reply(409, new OrderLockedError({ orderId: 1 }).toPublicJSON()),
+      reply(200, { id: 1, title: 'a' }),
+    ];
+    await expect(new OrderRemote().one({ orderId: 1 })).rejects.toBeInstanceOf(OrderLockedError);
+  });
+
+  it('[2.2.3] an answer that does not match @Output is HttpClientBodyError', async () => {
+    const fake = attach();
+    fake.replies = [reply(200, { id: 'x' })];
+    await expect(new OrderRemote().one({ orderId: 1 })).rejects.toBeInstanceOf(HttpClientBodyError);
+  });
+
+  it('[2.2.4] a missing path value, retry on a POST and a class without routes are refused', async () => {
+    attach();
+    await expect(new OrderRemote().one({} as OrderIdDto)).rejects.toMatchObject({
+      code: 'leyyo.http.remote.missing-path-param',
+    });
+    const unsafe = (): unknown => {
+      @Remote({ baseUrl: 'http://gw' })
+      class Unsafe extends OrderApi {
+        @Retry({ times: 1 })
+        override create(input: NewOrderDto): Promise<OrderDto> {
+          return contract(input);
+        }
+      }
+      return Unsafe;
+    };
+    expect(unsafe).toThrow(DeveloperError);
+    const empty = (): unknown => {
+      @Remote({ baseUrl: 'http://gw' })
+      class Empty {}
+      return Empty;
+    };
+    expect(empty).toThrow(DeveloperError);
+    expect(() => Retry({ times: 0 })).toThrow(DeveloperError);
+  });
+
+  it('[2.2.5] PUT and PATCH send their body too', async () => {
+    @HttpApi('/notes')
+    class NoteApi {
+      @Put('/:noteId')
+      @Input(NoteDto)
+      save(input: NoteDto): Promise<void> {
+        return contract(input);
+      }
+
+      @Patch('/:noteId')
+      @Input(NoteDto)
+      touch(input: NoteDto): Promise<void> {
+        return contract(input);
+      }
+    }
+    @Remote({ baseUrl: 'http://gw/notes-service', timeoutMs: 100 })
+    class NoteRemote extends NoteApi {}
+    const fake = attach();
+    await new NoteRemote().save({ noteId: 1, text: 'a' });
+    await new NoteRemote().touch({ noteId: 1, text: 'b' });
+    expect(fake.sent.map((r) => `${r.method} ${r.url} ${textOf(r)}`)).toEqual([
+      'PUT http://gw/notes-service/notes/1 {"text":"a"}',
+      'PATCH http://gw/notes-service/notes/1 {"text":"b"}',
+    ]);
+  });
+});
+
+class NoteDto {
+  @Field('integer') noteId!: number;
+  @Field('text') text!: string;
+}

@@ -15,4 +15,7 @@ Only axios for now (the leyyo rule `prv.4.2`); each of these comes as `@leyyo/ht
 
 - Context fields marked `propagate` are not sent yet, only the correlation id; together with the
   HTTP server reading them (leyyo/server-mono).
-- Streams (upload and download) and retries are not in `HttpClient` yet.
+- Streams (upload and download) are not in `HttpClient` yet; retries are only on `@Remote` routes
+  (`@Retry`).
+- The hooks of the old `@leyyo/client` (`@OnHttpRequest`, `@OnHttpSuccess`, `@OnHttpError`) come as
+  middleware of the `http-client` context.

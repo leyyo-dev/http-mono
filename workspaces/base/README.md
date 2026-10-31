@@ -96,3 +96,40 @@ import { httpClientSuite } from '@leyyo/http/testing';
 
 httpClientSuite(1, (client) => MyProvider.create().client(client).attach());
 ```
+
+## Remote services
+
+A service that has a contract (`@HttpApi` of `@leyyo/common-http`) is called through it, the
+reverse of a controller: `@Remote` makes a class that extends the contract send every route as a
+request and answer its `@Output` type. The server (`@leyyo/server`) serves the same contract.
+
+```ts
+import { config } from '@leyyo/core';
+import { contract } from '@leyyo/common-http';
+import { Remote, Retry, Timeout } from '@leyyo/http';
+
+@Remote({ baseUrl: () => config.get(OrdersConfig).baseUrl, timeoutMs: 3000, tokenProvider })
+export class OrderRemote extends OrderApi {
+  // Written again only to decorate it; it still goes out.
+  @Timeout(10000)
+  @Retry({ times: 2 })
+  override one(input: OrderIdDto): Promise<OrderDto> {
+    return contract(input);
+  }
+}
+
+// Injectable: @Inject(OrderRemote) accessor orders!: OrderRemote;
+const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an OrderDto
+```
+
+- Fields go where their sources say (`sourcesOf`): path, query, headers, a JSON body, and a
+  multipart form when the input has `@Upload` fields.
+- The answer is cast to the route's `@Output` type (`HttpList` for lists); an answer that does
+  not match is `HttpClientBodyError`. Errors are those of `HttpClient`, the `@Throws` classes
+  revived.
+- `baseUrl` may be a function, read on the first call, after the config is loaded.
+- `@Timeout(ms)` and `@Duration({ warnMs, errorMs })` of a route win over the client.
+  `@Retry({ times, delayMs })` tries a `GET`, `PUT` or `DELETE` again on 502, 503, 504, a timeout
+  or a network failure, waiting `delayMs` (100 ms) doubled every time; on `POST` and `PATCH` it
+  is a developer error.
+- A route the class really writes (not `return contract(input)`) runs as it is.

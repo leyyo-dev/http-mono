@@ -61,8 +61,8 @@ export interface HttpRequestOptions {
   readonly query?: Readonly<Record<string, QueryValue>>;
   readonly headers?: Readonly<Record<string, string>>;
   /**
-   * Sent as JSON; a `Uint8Array` or a string is sent as it is. A string goes as `text/plain`
-   * unless a `Content-Type` header says otherwise.
+   * Sent as JSON; a `Uint8Array` or a string is sent as it is, a `FormData` as a multipart form.
+   * A string goes as `text/plain` unless a `Content-Type` header says otherwise.
    */
   readonly body?: unknown;
   readonly timeoutMs?: number;
@@ -198,7 +198,7 @@ export class HttpClient {
     const threshold =
       options.durationThreshold ?? this._config.durationThreshold ?? sender.durationThreshold;
     const headers = await this._headers(options);
-    const body = encodeBody(options.body, headers);
+    const body = await encodeBody(options.body, headers);
     const call = { method, url: target };
     const startedAt = performance.now();
     const measure = (): { durationMs: number; durationKind: DurationKind } => {
@@ -289,12 +289,21 @@ function headerOf(headers: Readonly<Record<string, string>>, name: string): stri
   return key === undefined ? undefined : headers[key];
 }
 
-/** Encodes the body and sets its content type when none is given. */
-function encodeBody(body: unknown, headers: Record<string, string>): Uint8Array | undefined {
+/** Encodes the body and sets its content type when none is given; a form always sets its own. */
+async function encodeBody(
+  body: unknown,
+  headers: Record<string, string>,
+): Promise<Uint8Array | undefined> {
   if (body === undefined) {
     return undefined;
   }
   const contentType = headerOf(headers, 'content-type');
+  if (body instanceof FormData) {
+    // The multipart encoding of the platform; it writes the boundary into the content type.
+    const encoded = new Response(body);
+    headers['Content-Type'] = encoded.headers.get('content-type') ?? 'multipart/form-data';
+    return new Uint8Array(await encoded.arrayBuffer());
+  }
   if (body instanceof Uint8Array) {
     if (contentType === undefined) {
       headers['Content-Type'] = 'application/octet-stream';

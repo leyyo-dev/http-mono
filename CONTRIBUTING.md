@@ -1,15 +1,16 @@
 # Contributing
 
 Leyyo monorepo of outgoing HTTP (the leyyo `prv`, `mon` and `htp` rules). The base package of the
-`http-client` area, `@leyyo/http` (the area, `HttpClient`, its errors and the shared provider
-tests under `@leyyo/http/testing`), lives in `workspaces/base`; every provider lives in
+`http-client` area, `@leyyo/http` (the area, `HttpClient`, `@Remote` on the contract of
+`@leyyo/common-http`, its errors and the shared provider tests under `@leyyo/http/testing`), lives in `workspaces/base`; every provider lives in
 `workspaces/{role}` and is published as `@leyyo/http-{role}` (`workspaces/axios` is
 `@leyyo/http-axios`). The root `workspaces` field lists them in build order. `commands/` holds
 shared scripts copied verbatim; never edit them.
 
 ## Dependencies
 
-- `@leyyo/core` comes from the registry (leyyo/common-mono publishes it). It and `@leyyo/http`
+- `@leyyo/core` and `@leyyo/common-http` (the HTTP contract) come from the registry
+  (leyyo/common-mono publishes them). It and `@leyyo/http`
   are peer dependencies of every provider, and dev dependencies for its own tests; `@leyyo/http`
   is linked from `workspaces/base` (`"*"`).
 - A provider package is the only one that installs its library, and re-exports it.

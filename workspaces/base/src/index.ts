@@ -16,6 +16,14 @@ export {
   type TokenProvider,
 } from './client.ts';
 export {
+  Duration,
+  Remote,
+  Retry,
+  Timeout,
+  type RemoteOptions,
+  type RetryOptions,
+} from './remote.ts';
+export {
   HttpClientBodyError,
   HttpClientCanceledError,
   HttpClientNetworkError,
