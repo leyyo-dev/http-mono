@@ -4,8 +4,9 @@ Leyyo monorepo of outgoing HTTP (the leyyo `prv`, `mon` and `htp` rules). The ba
 `http-client` area, `@leyyo/http` (the area, `HttpClient`, `@Remote` on the contract of
 `@leyyo/common-http`, its errors and the shared provider tests under `@leyyo/http/testing`), lives in `workspaces/base`; every provider lives in
 `workspaces/{role}` and is published as `@leyyo/http-{role}` (`workspaces/axios` is
-`@leyyo/http-axios`). The root `workspaces` field lists them in build order. `commands/` holds
-shared scripts copied verbatim; never edit them.
+`@leyyo/http-axios`). The root `workspaces` field lists them in build order. The developer tools (bump, commit,
+publish, banner) come from the global leyyo CLI (`npm i -g @leyyo/cli-runner`); nothing a CI
+runs needs it.
 
 ## Dependencies
 
@@ -37,6 +38,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 ## Before committing
 
-`npm run check` must pass. Every commit raises the version, the same in every workspace: run
-`npm run version:bump`. The pre-commit hook refuses a commit whose version is not greater than the
-one in `HEAD`.
+`npm run check` must pass. Every commit raises the version, the same in every workspace:
+`leyyo commit "<message>"` raises the build number when needed (`leyyo bump minor` and the like
+for a bigger step). The pre-commit hook (`leyyo guard`) refuses a commit whose version is not
+greater than the one in `HEAD`.
