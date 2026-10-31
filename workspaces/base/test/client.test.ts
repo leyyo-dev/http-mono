@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { DeveloperError, provider, type ProviderFactory } from '@leyyo/core';
+import {
+  asl,
+  config,
+  correlation,
+  DeveloperError,
+  provider,
+  type ConfigSource,
+  type ProviderFactory,
+} from '@leyyo/core';
 import {
   HttpClient,
   HttpClientNetworkError,
@@ -42,8 +50,16 @@ const codeOf = (fn: () => unknown): string | undefined => {
   return undefined;
 };
 
+const source = (values: Record<string, string>): ConfigSource => ({
+  name: 'test',
+  keys: () => Object.keys(values),
+  get: (key) => values[key],
+});
+
 afterEach(() => {
   provider.$testClear('http-client');
+  correlation.$testReset();
+  config.$testReset();
 });
 
 describe('[1.1] client options', () => {
@@ -131,5 +147,45 @@ describe('[1.2] requests', () => {
       name: 'HttpError',
       params: { status: 418 },
     });
+  });
+});
+
+describe('[1.3] correlation header', () => {
+  it('[1.3.1] goes under the name of CORRELATION_HEADER, which is then reserved', async () => {
+    config.load({ sources: [source({ CORRELATION_HEADER: 'X-Request-Id' })] });
+    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({ baseUrl: 'http://gw' });
+    await asl.$test({ correlationId: 'run-1' }, async () => {
+      await client.get('/a');
+      await client.get('/b', { headers: { 'Correlation-Id': 'own' } });
+    });
+    expect(fake.sent[0]?.headers['X-Request-Id']).toBe('run-1');
+    expect(fake.sent[0]?.headers['Correlation-Id']).toBeUndefined();
+    expect(fake.sent[1]?.headers['Correlation-Id']).toBe('own');
+    expect(
+      codeOf(() => new HttpClient({ baseUrl: 'http://gw', headers: { 'x-request-id': 'x' } })),
+    ).toBe('leyyo.http.client.reserved-header');
+  });
+
+  it('[1.3.2] CORRELATION=off sends none and frees the old name', async () => {
+    config.load({ sources: [source({ CORRELATION: 'off' })] });
+    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({ baseUrl: 'http://gw', headers: { 'Correlation-Id': 'own' } });
+    await asl.$test({ correlationId: 'run-2' }, async () => {
+      await client.get('/a');
+    });
+    expect(fake.sent[0]?.headers['Correlation-Id']).toBe('own');
+    expect(Object.values(fake.sent[0]?.headers ?? {})).not.toContain('run-2');
+  });
+
+  it('[1.3.3] the name given in code wins over the environment', async () => {
+    config.load({ sources: [source({ CORRELATION_HEADER: 'X-Request-Id' })] });
+    correlation.configure({ header: 'Trace-Id' });
+    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    await asl.$test({ correlationId: 'run-3' }, async () => {
+      await new HttpClient({ baseUrl: 'http://gw' }).get('/a');
+    });
+    expect(fake.sent[0]?.headers['Trace-Id']).toBe('run-3');
+    expect(fake.sent[0]?.headers['X-Request-Id']).toBeUndefined();
   });
 });

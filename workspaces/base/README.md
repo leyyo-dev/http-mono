@@ -63,9 +63,12 @@ res.body; // the parsed JSON
 - `body`: objects go as JSON, a string as text, a `Uint8Array` as it is.
 - `timeoutMs` of the request, else of the client, else of the provider (`.client({ timeoutMs })`);
   without any, the request is a developer error.
-- The client adds `Correlation-Id` (the active context's; `shouldSendCorrelationId: false` for a
-  third party) and `Authorization: Bearer` from `tokenProvider` (`shouldSendToken: false` for a
-  third party). Setting these headers by hand is a developer error.
+- The client adds the correlation header of `@leyyo/core` (`correlation.toHeaders`: the active
+  context's id under `Correlation-Id`, renamed with `CORRELATION_HEADER`, none with
+  `CORRELATION=off`; `shouldSendCorrelationId: false` for a third party) and
+  `Authorization: Bearer` from `tokenProvider` (`shouldSendToken: false` for a third party).
+  Setting these headers by hand is a developer error; with the correlation header off, its old
+  name is an ordinary header.
 - Answers are read by their content type: JSON parsed, text as a string, bytes otherwise; an empty
   body is `undefined`. Headers are lowercase, with `DURATION_HEADER_KEY` and
   `DURATION_KIND_HEADER_KEY` (`expected`, `warn`, `error` against `durationThreshold`) added.

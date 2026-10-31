@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { asl, ConflictError, ErrorDef, NotFoundError, provider } from '@leyyo/core';
+import { asl, ConflictError, correlation, ErrorDef, NotFoundError, provider } from '@leyyo/core';
 import {
   DURATION_HEADER_KEY,
   DURATION_KIND_HEADER_KEY,
@@ -161,9 +161,11 @@ export function httpClientSuite(
         baseUrl: `${origin}/api`,
         tokenProvider: () => Promise.resolve('secret'),
       });
+      // The configured name (`Correlation-Id` unless renamed); the echo server lowercases it.
+      const correlationName = correlation.header?.toLowerCase() ?? 'correlation-id';
       await asl.run('test', async () => {
         const res = await withToken.delete<Echo>('/echo');
-        expect(res.body.headers['correlation-id']).toBe(asl.correlationId);
+        expect(res.body.headers[correlationName]).toBe(asl.correlationId);
         expect(res.body.headers['authorization']).toBe('Bearer secret');
         const bare = await withToken.get<Echo>('/echo', { shouldSendToken: false });
         expect(bare.body.headers['authorization']).toBeUndefined();
@@ -171,7 +173,7 @@ export function httpClientSuite(
       const quiet = new HttpClient({ baseUrl: `${origin}/api`, shouldSendCorrelationId: false });
       await asl.run('test', async () => {
         const res = await quiet.get<Echo>('/echo');
-        expect(res.body.headers['correlation-id']).toBeUndefined();
+        expect(res.body.headers[correlationName]).toBeUndefined();
       });
     });
   });

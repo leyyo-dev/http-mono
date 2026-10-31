@@ -1,6 +1,6 @@
 import type { BaseError } from '@leyyo/core';
 import {
-  asl,
+  correlation,
   DeveloperError,
   HttpError,
   httpErrorRegistry,
@@ -89,8 +89,11 @@ export interface HttpResponse<T = unknown> {
   readonly body: T;
 }
 
-/** Headers only the client writes. */
-const RESERVED_HEADERS = ['authorization', 'correlation-id'];
+/** Headers only the client writes: the token and the correlation header, when it is on. */
+function reservedHeaders(): string[] {
+  const name = correlation.header?.toLowerCase();
+  return name === undefined ? ['authorization'] : ['authorization', name];
+}
 
 const DECODER = new TextDecoder('utf-8', { fatal: true });
 const ENCODER = new TextEncoder();
@@ -252,9 +255,8 @@ export class HttpClient {
       ...this._config.headers,
       ...options.headers,
     };
-    const correlationId = asl.correlationId;
-    if (this._config.shouldSendCorrelationId !== false && correlationId !== undefined) {
-      headers['Correlation-Id'] = correlationId;
+    if (this._config.shouldSendCorrelationId !== false) {
+      correlation.toHeaders(headers);
     }
     const shouldSendToken = options.shouldSendToken ?? this._config.shouldSendToken ?? true;
     if (shouldSendToken && this._config.tokenProvider !== undefined) {
@@ -272,8 +274,9 @@ export class HttpClient {
  * @throws {DeveloperError} `leyyo.http.client.reserved-header`.
  */
 function checkHeaders(headers: Readonly<Record<string, string>> | undefined): void {
+  const reserved = reservedHeaders();
   for (const name of Object.keys(headers ?? {})) {
-    if (RESERVED_HEADERS.includes(name.toLowerCase())) {
+    if (reserved.includes(name.toLowerCase())) {
       throw new DeveloperError(
         'leyyo.http.client.reserved-header',
         `${name} is written by the client (tokenProvider, the context); never set it by hand`,
