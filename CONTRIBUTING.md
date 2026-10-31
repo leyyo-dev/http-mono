@@ -1,0 +1,41 @@
+# Contributing
+
+Leyyo monorepo of outgoing HTTP (the leyyo `prv`, `mon` and `htp` rules). The base package of the
+`http-client` area, `@leyyo/http` (the area, `HttpClient`, its errors and the shared provider
+tests under `@leyyo/http/testing`), lives in `workspaces/base`; every provider lives in
+`workspaces/{role}` and is published as `@leyyo/http-{role}` (`workspaces/axios` is
+`@leyyo/http-axios`). The root `workspaces` field lists them in build order. `commands/` holds
+shared scripts copied verbatim; never edit them.
+
+## Dependencies
+
+- `@leyyo/core` comes from the registry (leyyo/common-mono publishes it). It and `@leyyo/http`
+  are peer dependencies of every provider, and dev dependencies for its own tests; `@leyyo/http`
+  is linked from `workspaces/base` (`"*"`).
+- A provider package is the only one that installs its library, and re-exports it.
+- Inside this repository packages resolve to their source through the `@leyyo/http-mono`
+  condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.
+  Every Leyyo monorepo has its own condition, so packages of another one resolve to their `dist/`.
+
+## Code
+
+The code rules of leyyo/common-mono's `CONTRIBUTING.md` apply here as they are: English, JSDoc on
+every export, `.ts` extensions in relative imports, `import type`, full strictness, no `any`,
+standard TC39 decorators, `@leyyo/core` imported first.
+
+- `HttpClient` does everything that is the same for every library (URL, query, headers,
+  encoding, errors, duration); a provider only sends and maps its library's failures.
+
+## Tests
+
+- Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids
+  (`[1.1.2] ...`).
+- Every provider runs `httpClientSuite` against a local server; no test reaches the network.
+- Test runs are quiet: console output shows only for failing tests, and test workers write
+  nothing to stdout (`vitest.setup.ts`).
+
+## Before committing
+
+`npm run check` must pass. Every commit raises the version, the same in every workspace: run
+`npm run version:bump`. The pre-commit hook refuses a commit whose version is not greater than the
+one in `HEAD`.
