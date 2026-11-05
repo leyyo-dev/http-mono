@@ -9,6 +9,7 @@ import {
   Output,
   provider,
   ServiceUnavailableError,
+  stereotypes,
   type ProviderFactory,
 } from '@leyyo/core';
 import {
@@ -211,6 +212,11 @@ describe('[2.1] calls', () => {
     expect(await new OrderRemote().count()).toBe(42);
     const container = new Container({ classes: [OrderRemote] });
     expect(container.get(OrderRemote)).toBeInstanceOf(OrderRemote);
+  });
+
+  it('[2.1.6] a remote is a remote; the contract it extends stays a contract', () => {
+    expect(stereotypes.of(OrderRemote)?.kind).toBe('remote');
+    expect(stereotypes.of(OrderApi)?.kind).toBe('contract');
   });
 
   it('[2.1.5] cookie fields go as one Cookie header; with a Cookie header field they are refused', async () => {

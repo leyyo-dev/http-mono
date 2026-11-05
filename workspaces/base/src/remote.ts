@@ -7,6 +7,7 @@ import {
   parseInput,
   registry,
   ServiceUnavailableError,
+  stereotypes,
   ValidationError,
   type AnyClass,
   type DecoratorDef,
@@ -45,8 +46,24 @@ const CONTEXTS = ['http-client'];
 /** Methods a retry may send again: they change nothing when they arrive twice. */
 const IDEMPOTENT = ['GET', 'PUT', 'DELETE'];
 
+declare module '@leyyo/core' {
+  interface StereotypeMap {
+    /** A class of `@Remote`: a client of a service contract; the contract it extends stays `contract`. */
+    remote: true;
+  }
+}
+
+// The registry is global: a module reloaded in a test finds the stereotype already there.
+if (!stereotypes.has('remote')) {
+  stereotypes.define('remote', { description: 'A client of a service contract', suffix: 'remote' });
+}
+
 const remoteDef = builtin('leyyo.http.Remote', () =>
-  defineHost<RemoteOptions>({ fqn: 'leyyo.http.Remote', context: 'http-client' }),
+  defineHost<RemoteOptions>({
+    fqn: 'leyyo.http.Remote',
+    context: 'http-client',
+    stereotype: 'remote',
+  }),
 );
 
 const timeoutDef = builtin('leyyo.http.Timeout', () =>
