@@ -1,7 +1,7 @@
 // @leyyo/core first: it loads the Symbol.metadata polyfill the decorators below need.
 import { packageGuard } from '@leyyo/core';
 
-packageGuard.register('@leyyo/http');
+packageGuard.register('@leyyo/http', import.meta.url);
 
 export {
   DURATION_HEADER_KEY,
