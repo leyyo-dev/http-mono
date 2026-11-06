@@ -69,6 +69,9 @@ res.body; // the parsed JSON
   `Authorization: Bearer` from `tokenProvider` (`shouldSendToken: false` for a third party).
   Setting these headers by hand is a developer error; with the correlation header off, its old
   name is an ordinary header.
+- The context fields marked `propagate` go in the W3C `baggage` header (`propagation` of
+  `@leyyo/core`), after the request's own entries; `shouldPropagate` turns it on or off and follows
+  `shouldSendCorrelationId` when it is not given, so a third-party client sends neither.
 - Answers are read by their content type: JSON parsed, text as a string, bytes otherwise; an empty
   body is `undefined`. Headers are lowercase, with `DURATION_HEADER_KEY` and
   `DURATION_KIND_HEADER_KEY` (`expected`, `warn`, `error` against `durationThreshold`) added.

@@ -2,12 +2,13 @@ import type { BaseError } from '@leyyo/core';
 import {
   correlation,
   DeveloperError,
+  type ErrorParams,
   HttpError,
   httpErrorRegistry,
+  propagation,
   provider,
-  reviveError,
-  type ErrorParams,
   type PublicError,
+  reviveError,
 } from '@leyyo/core';
 import {
   HttpClientBodyError,
@@ -52,6 +53,12 @@ export interface HttpClientConfig {
   readonly shouldSendToken?: boolean;
   /** Sends the correlation id of the active context; `true` by default. */
   readonly shouldSendCorrelationId?: boolean;
+  /**
+   * Sends the context fields marked `propagate` in the W3C `baggage` header, after the entries the
+   * request already has. Follows `shouldSendCorrelationId` by default: turn both off for a third
+   * party that must not see them.
+   */
+  readonly shouldPropagate?: boolean;
   /** Thresholds of every request of this client; the provider's by default. */
   readonly durationThreshold?: DurationThreshold;
 }
@@ -257,6 +264,9 @@ export class HttpClient {
     };
     if (this._config.shouldSendCorrelationId !== false) {
       correlation.toHeaders(headers);
+    }
+    if (this._config.shouldPropagate ?? this._config.shouldSendCorrelationId ?? true) {
+      propagation.toHeaders(headers);
     }
     const shouldSendToken = options.shouldSendToken ?? this._config.shouldSendToken ?? true;
     if (shouldSendToken && this._config.tokenProvider !== undefined) {

@@ -3,6 +3,7 @@ import {
   asl,
   config,
   correlation,
+  defineAslRules,
   DeveloperError,
   provider,
   type ConfigSource,
@@ -187,5 +188,39 @@ describe('[1.3] correlation header', () => {
     });
     expect(fake.sent[0]?.headers['Trace-Id']).toBe('run-3');
     expect(fake.sent[0]?.headers['X-Request-Id']).toBeUndefined();
+  });
+});
+
+/** A propagated field, as a service declares one. */
+const tenant = defineAslRules<{ tenantId: string }>('test.http.Tenant', {
+  tenantId: { type: 'text', propagate: true },
+});
+
+describe('[1.4] propagation', () => {
+  it("[1.4.1] the propagated fields go in the baggage header, after the request's own entries", async () => {
+    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({ baseUrl: 'http://gw' });
+    await asl.$test({}, async () => {
+      tenant.set('tenantId', 't-5');
+      await client.get('/a');
+      await client.get('/b', { headers: { baggage: 'other=1' } });
+    });
+    expect(fake.sent[0]?.headers['baggage']).toBe('test.http.Tenant.tenantId=%22t-5%22');
+    expect(fake.sent[1]?.headers['baggage']).toBe('other=1,test.http.Tenant.tenantId=%22t-5%22');
+  });
+
+  it('[1.4.2] a client without the correlation id sends no baggage either, unless asked', async () => {
+    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    await asl.$test({}, async () => {
+      tenant.set('tenantId', 't-6');
+      await new HttpClient({ baseUrl: 'http://x', shouldSendCorrelationId: false }).get('/a');
+      await new HttpClient({
+        baseUrl: 'http://x',
+        shouldSendCorrelationId: false,
+        shouldPropagate: true,
+      }).get('/b');
+    });
+    expect(fake.sent[0]?.headers['baggage']).toBeUndefined();
+    expect(fake.sent[1]?.headers['baggage']).toBe('test.http.Tenant.tenantId=%22t-6%22');
   });
 });

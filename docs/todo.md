@@ -19,3 +19,6 @@ Only axios for now (the leyyo rule `prv.4.2`); each of these comes as `@leyyo/ht
   (`@Retry`).
 - The hooks of the old `@leyyo/client` (`@OnHttpRequest`, `@OnHttpSuccess`, `@OnHttpError`) come as
   middleware of the `http-client` context.
+- A pool of `HttpClient`s by name (`prv.6.4`, decided 2026-11-06): a client gets a `name`, and
+  `httpClients.get(name)` / `find(name)` / `list()` give it back, so plugs take an HTTP client by
+  name (`prv.6.3`), e.g. `httpSchedulerNotifier('panel')` of leyyo/scheduler-mono.
