@@ -69,6 +69,18 @@ res.body; // the parsed JSON
   `Authorization: Bearer` from `tokenProvider` (`shouldSendToken: false` for a third party).
   Setting these headers by hand is a developer error; with the correlation header off, its old
   name is an ordinary header.
+- `basicAuth` sends `Authorization: Basic` (base64 of `user:password` in UTF-8) for a third party
+  that wants it, such as Apache Druid or Apache Pinot: `{ user, password }`, or a function called
+  for every request, so a secret is read late (`undefined` sends none). A client has
+  `tokenProvider` or `basicAuth`, never both (a developer error); `shouldSendToken: false` on the
+  client or the request leaves either out.
+  ```ts
+  new HttpClient({
+    baseUrl: config.get(DruidConfig).url,
+    basicAuth: () => ({ user: config.get(DruidConfig).user, password: secrets.druidPassword() }),
+    shouldSendCorrelationId: false,
+  });
+  ```
 - The context fields marked `propagate` go in the W3C `baggage` header (`propagation` of
   `@leyyo/core`), after the request's own entries; `shouldPropagate` turns it on or off and follows
   `shouldSendCorrelationId` when it is not given, so a third-party client sends neither.

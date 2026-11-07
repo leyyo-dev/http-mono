@@ -7,6 +7,8 @@ export {
   DURATION_HEADER_KEY,
   DURATION_KIND_HEADER_KEY,
   HttpClient,
+  type BasicAuthProvider,
+  type BasicCredentials,
   type DurationKind,
   type HttpBodilessOptions,
   type HttpClientConfig,

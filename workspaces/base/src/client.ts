@@ -35,6 +35,17 @@ export type DurationKind = 'expected' | 'warn' | 'error';
 /** Gives the token of our own services; it caches and refreshes it, the client never stores it. */
 export type TokenProvider = () => string | undefined | Promise<string | undefined>;
 
+/** The user and password of HTTP Basic authentication (RFC 7617). */
+export interface BasicCredentials {
+  /** The user; it cannot hold a `:`. */
+  readonly user: string;
+  readonly password: string;
+}
+
+/** Gives the Basic credentials when a request goes out, so a secret can be read late. */
+export type BasicAuthProvider = () =>
+  BasicCredentials | undefined | Promise<BasicCredentials | undefined>;
+
 /** A value of the query; a list is written once per item, `undefined` and `null` are left out. */
 export type QueryValue =
   string | number | boolean | null | undefined | readonly (string | number | boolean)[];
@@ -49,7 +60,13 @@ export interface HttpClientConfig {
   readonly headers?: Readonly<Record<string, string>>;
   /** Gives the token sent as `Authorization: Bearer ...`; only for our own services. */
   readonly tokenProvider?: TokenProvider;
-  /** Sends the token of `tokenProvider`; `true` by default. */
+  /**
+   * Credentials sent as `Authorization: Basic ...`, for a third party that wants them (Apache
+   * Druid, Apache Pinot); a function is called for every request. Not together with
+   * `tokenProvider`.
+   */
+  readonly basicAuth?: BasicCredentials | BasicAuthProvider;
+  /** Sends the `Authorization` header of `tokenProvider` or `basicAuth`; `true` by default. */
   readonly shouldSendToken?: boolean;
   /** Sends the correlation id of the active context; `true` by default. */
   readonly shouldSendCorrelationId?: boolean;
@@ -76,7 +93,10 @@ export interface HttpRequestOptions {
   /** Cancels the request; it then fails with `HttpClientCanceledError`. */
   readonly signal?: AbortSignal;
   readonly durationThreshold?: DurationThreshold;
-  /** Sends the token for this request; the client's setting by default. */
+  /**
+   * Sends the `Authorization` header (token or Basic credentials) for this request; the client's
+   * setting by default.
+   */
   readonly shouldSendToken?: boolean;
 }
 
@@ -96,7 +116,10 @@ export interface HttpResponse<T = unknown> {
   readonly body: T;
 }
 
-/** Headers only the client writes: the token and the correlation header, when it is on. */
+/**
+ * Headers only the client writes: `Authorization` (token or Basic credentials) and the correlation
+ * header, when it is on.
+ */
 function reservedHeaders(): string[] {
   const name = correlation.header?.toLowerCase();
   return name === undefined ? ['authorization'] : ['authorization', name];
@@ -119,7 +142,8 @@ export class HttpClient {
   /**
    * Checks the options.
    * @throws {DeveloperError} `leyyo.http.client.invalid-base-url`,
-   * `leyyo.http.client.invalid-options`, `leyyo.http.client.reserved-header`.
+   * `leyyo.http.client.invalid-options`, `leyyo.http.client.reserved-header`,
+   * `leyyo.http.client.conflicting-auth`, `leyyo.http.client.invalid-basic-auth`.
    */
   constructor(config: HttpClientConfig) {
     if (!/^https?:\/\/[^/?#]+(\/[^?#]*)?$/.test(config.baseUrl)) {
@@ -131,6 +155,16 @@ export class HttpClient {
     }
     checkOptions(config.timeoutMs, config.durationThreshold);
     checkHeaders(config.headers);
+    if (config.tokenProvider !== undefined && config.basicAuth !== undefined) {
+      throw new DeveloperError(
+        'leyyo.http.client.conflicting-auth',
+        'Give either tokenProvider or basicAuth; both write the Authorization header',
+        { baseUrl: config.baseUrl },
+      );
+    }
+    if (config.basicAuth !== undefined && typeof config.basicAuth !== 'function') {
+      basicHeader(config.basicAuth, config.baseUrl);
+    }
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
     this._config = config;
   }
@@ -186,7 +220,8 @@ export class HttpClient {
    * @throws {HttpClientCanceledError} the signal canceled the request.
    * @throws {HttpClientBodyError} the answer cannot be read.
    * @throws {DeveloperError} `leyyo.http.client.absolute-path`, `leyyo.http.client.reserved-header`,
-   * `leyyo.http.client.missing-timeout`, `leyyo.core.provider.missing` without a provider.
+   * `leyyo.http.client.missing-timeout`, `leyyo.http.client.invalid-basic-auth`,
+   * `leyyo.core.provider.missing` without a provider.
    */
   async request<T = unknown>(
     method: HttpMethod,
@@ -255,7 +290,7 @@ export class HttpClient {
     return path === '' ? this.baseUrl : `${this.baseUrl}/${path.replace(/^\/+/, '')}`;
   }
 
-  /** The headers of the client and the request, the correlation id and the token. */
+  /** The headers of the client and the request, the correlation id and the authorization. */
   private async _headers(options: HttpRequestOptions): Promise<Record<string, string>> {
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -269,13 +304,27 @@ export class HttpClient {
       propagation.toHeaders(headers);
     }
     const shouldSendToken = options.shouldSendToken ?? this._config.shouldSendToken ?? true;
-    if (shouldSendToken && this._config.tokenProvider !== undefined) {
-      const token = await this._config.tokenProvider();
-      if (token !== undefined && token !== '') {
-        headers['Authorization'] = `Bearer ${token}`;
+    if (shouldSendToken) {
+      const authorization = await this._authorization();
+      if (authorization !== undefined) {
+        headers['Authorization'] = authorization;
       }
     }
     return headers;
+  }
+
+  /** The value of `Authorization`: `Bearer` of the token or `Basic` of the credentials. */
+  private async _authorization(): Promise<string | undefined> {
+    const { tokenProvider, basicAuth } = this._config;
+    if (tokenProvider !== undefined) {
+      const token = await tokenProvider();
+      return token === undefined || token === '' ? undefined : `Bearer ${token}`;
+    }
+    if (basicAuth !== undefined) {
+      const credentials = typeof basicAuth === 'function' ? await basicAuth() : basicAuth;
+      return credentials === undefined ? undefined : basicHeader(credentials, this.baseUrl);
+    }
+    return undefined;
   }
 }
 
@@ -289,11 +338,31 @@ function checkHeaders(headers: Readonly<Record<string, string>> | undefined): vo
     if (reserved.includes(name.toLowerCase())) {
       throw new DeveloperError(
         'leyyo.http.client.reserved-header',
-        `${name} is written by the client (tokenProvider, the context); never set it by hand`,
+        `${name} is written by the client (tokenProvider, basicAuth, the context); never set it by hand`,
         { header: name },
       );
     }
   }
+}
+
+/**
+ * `Basic` and the base64 of `user:password` in UTF-8.
+ * @throws {DeveloperError} `leyyo.http.client.invalid-basic-auth` for a user with a `:`.
+ */
+function basicHeader(credentials: BasicCredentials, baseUrl: string): string {
+  if (credentials.user.includes(':')) {
+    throw new DeveloperError(
+      'leyyo.http.client.invalid-basic-auth',
+      'The user of Basic authentication cannot hold a colon',
+      { baseUrl },
+    );
+  }
+  const bytes = ENCODER.encode(`${credentials.user}:${credentials.password}`);
+  let binary = '';
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return `Basic ${btoa(binary)}`;
 }
 
 /** The value of a header, whatever the case of its name. */

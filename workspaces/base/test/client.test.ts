@@ -224,3 +224,86 @@ describe('[1.4] propagation', () => {
     expect(fake.sent[1]?.headers['baggage']).toBe('test.http.Tenant.tenantId=%22t-6%22');
   });
 });
+
+describe('[1.5] basic authentication', () => {
+  it('[1.5.1] basicAuth sends Authorization: Basic of user:password in UTF-8', async () => {
+    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    await new HttpClient({
+      baseUrl: 'http://druid',
+      basicAuth: { user: 'admin', password: 'pässword' },
+    }).get('/a');
+    expect(fake.sent[0]?.headers['Authorization']).toBe(
+      `Basic ${Buffer.from('admin:pässword', 'utf8').toString('base64')}`,
+    );
+  });
+
+  it('[1.5.2] a function is read for every request; undefined sends none', async () => {
+    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    let calls = 0;
+    const client = new HttpClient({
+      baseUrl: 'http://pinot',
+      basicAuth: () => {
+        calls++;
+        return Promise.resolve(calls === 1 ? { user: 'u', password: 'p' } : undefined);
+      },
+    });
+    await client.get('/a');
+    await client.get('/b');
+    expect(calls).toBe(2);
+    expect(fake.sent[0]?.headers['Authorization']).toBe('Basic dTpw');
+    expect(fake.sent[1]?.headers['Authorization']).toBeUndefined();
+  });
+
+  it('[1.5.3] shouldSendToken: false leaves the credentials out', async () => {
+    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const credentials = { user: 'u', password: 'p' };
+    await new HttpClient({ baseUrl: 'http://x', basicAuth: credentials }).get('/a', {
+      shouldSendToken: false,
+    });
+    await new HttpClient({
+      baseUrl: 'http://x',
+      basicAuth: credentials,
+      shouldSendToken: false,
+    }).get('/b');
+    expect(fake.sent[0]?.headers['Authorization']).toBeUndefined();
+    expect(fake.sent[1]?.headers['Authorization']).toBeUndefined();
+  });
+
+  it('[1.5.4] tokenProvider with basicAuth, or a user with a colon, is a developer error', async () => {
+    expect(
+      codeOf(
+        () =>
+          new HttpClient({
+            baseUrl: 'http://x',
+            tokenProvider: () => 't',
+            basicAuth: { user: 'u', password: 'p' },
+          }),
+      ),
+    ).toBe('leyyo.http.client.conflicting-auth');
+    expect(
+      codeOf(
+        () => new HttpClient({ baseUrl: 'http://x', basicAuth: { user: 'a:b', password: 'p' } }),
+      ),
+    ).toBe('leyyo.http.client.invalid-basic-auth');
+    FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    await expect(
+      new HttpClient({
+        baseUrl: 'http://x',
+        basicAuth: () => ({ user: 'a:b', password: 'p' }),
+      }).get('/a'),
+    ).rejects.toMatchObject({ code: 'leyyo.http.client.invalid-basic-auth' });
+  });
+
+  it('[1.5.5] Authorization stays reserved with basicAuth', () => {
+    expect(
+      codeOf(
+        () =>
+          new HttpClient({
+            baseUrl: 'http://x',
+            basicAuth: { user: 'u', password: 'p' },
+            headers: { Authorization: 'Basic x' },
+          }),
+      ),
+    ).toBe('leyyo.http.client.reserved-header');
+  });
+});
