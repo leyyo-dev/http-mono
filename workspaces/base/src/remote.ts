@@ -165,6 +165,7 @@ function install(cls: AnyClass, options: RemoteOptions): void {
   const clientOf = (): HttpClient => {
     const { baseUrl, ...rest } = options;
     client ??= new HttpClient({
+      name: cls.name,
       ...rest,
       baseUrl: typeof baseUrl === 'function' ? baseUrl() : baseUrl,
     });

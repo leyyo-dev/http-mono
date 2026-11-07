@@ -153,3 +153,20 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   or a network failure, waiting `delayMs` (100 ms) doubled every time; on `POST` and `PATCH` it
   is a developer error.
 - A route the class really writes (not `return contract(input)`) runs as it is.
+
+## Metrics
+
+When the application has imported `@leyyo/app-infra`, `HttpClientHost` attaches
+`httpClientMetrics` at bootstrap, and every request of every `HttpClient` (whatever the provider)
+is measured on the metrics endpoint:
+
+| Metric                                 | Labels                       |
+| -------------------------------------- | ---------------------------- |
+| `http_client_requests_total`           | `remote`, `method`, `status` |
+| `http_client_request_duration_seconds` | `remote`, `method`           |
+
+`remote` is the client's `name`: the class name of a `@Remote` (`OrderRemote`), the `name` of an
+`HttpClient`'s config, or `default`; never the address. `status` is the status code (`200`, `404`,
+...), or `error` when no answer came (timeout, network failure, canceled). The duration runs until
+the answer or the failure, without the retries' waits. Without `@leyyo/app-infra` nothing is
+measured.

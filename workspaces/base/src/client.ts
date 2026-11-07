@@ -16,6 +16,7 @@ import {
   HttpClientNetworkError,
   HttpClientTimeoutError,
 } from './errors.ts';
+import { httpClientMetrics } from './metrics.ts';
 import {
   checkOptions,
   HttpClientProvider,
@@ -52,6 +53,12 @@ export type QueryValue =
 
 /** Options of an `HttpClient`, one per target service. */
 export interface HttpClientConfig {
+  /**
+   * The name of the target in the metrics (`remote` of `http_client_requests_total`): a fixed
+   * word such as the service's name, never an address or an id. `default` when not given; a
+   * `@Remote` gives its class name.
+   */
+  readonly name?: string;
   /** The address of the target service, e.g. `http://gateway/order-service`. */
   readonly baseUrl: string;
   /** Timeout of every request of this client; the provider's by default. */
@@ -137,6 +144,8 @@ const ENCODER = new TextEncoder();
  */
 export class HttpClient {
   readonly baseUrl: string;
+  /** The name of the target in the metrics; `default` when the config gives none. */
+  readonly name: string;
   private readonly _config: HttpClientConfig;
 
   /**
@@ -166,6 +175,7 @@ export class HttpClient {
       basicHeader(config.basicAuth, config.baseUrl);
     }
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
+    this.name = config.name ?? 'default';
     this._config = config;
   }
 
@@ -246,8 +256,10 @@ export class HttpClient {
     const body = await encodeBody(options.body, headers);
     const call = { method, url: target };
     const startedAt = performance.now();
-    const measure = (): { durationMs: number; durationKind: DurationKind } => {
-      const durationMs = Math.round(performance.now() - startedAt);
+    const measure = (status: string): { durationMs: number; durationKind: DurationKind } => {
+      const elapsedMs = performance.now() - startedAt;
+      httpClientMetrics.requested(this.name, method, status, elapsedMs / 1000);
+      const durationMs = Math.round(elapsedMs);
       return { durationMs, durationKind: kindOf(durationMs, threshold) };
     };
     let reply: HttpClientReply;
@@ -261,9 +273,9 @@ export class HttpClient {
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
     } catch (e) {
-      throw failure(e, { ...call, timeoutMs, ...measure() });
+      throw failure(e, { ...call, timeoutMs, ...measure('error') });
     }
-    const duration = measure();
+    const duration = measure(String(reply.status));
     if (reply.status >= 400) {
       throw statusError(reply, { ...call, status: reply.status, ...duration });
     }

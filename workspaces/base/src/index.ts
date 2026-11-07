@@ -31,6 +31,8 @@ export {
   HttpClientNetworkError,
   HttpClientTimeoutError,
 } from './errors.ts';
+export { HttpClientHost } from './host.ts';
+export { httpClientMetrics, type HttpClientMetrics, type MetricFactory } from './metrics.ts';
 export {
   HttpClientProvider,
   HttpClientSetup,
