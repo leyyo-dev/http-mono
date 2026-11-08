@@ -27,6 +27,9 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 - `HttpClient` does everything that is the same for every library (URL, query, headers,
   encoding, errors, duration); a provider only sends and maps its library's failures.
+- `httpHookTransport` (the HTTP transport of hooks, leyyo/common-mono `docs/hooks.md`) and
+  `oidcClientCredentials` (a `tokenProvider`) are built on `HttpClient` only, never on a provider;
+  requests of their own (the token endpoint) send nothing of the context.
 
 ## Tests
 

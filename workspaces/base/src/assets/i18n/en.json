@@ -3,6 +3,8 @@
     "HttpClientBodyError": "{{method}} {{url}} answered a body that cannot be read",
     "HttpClientCanceledError": "{{method}} {{url}} was canceled",
     "HttpClientNetworkError": "{{method}} {{url}} could not reach the server",
-    "HttpClientTimeoutError": "{{method}} {{url}} did not answer within {{timeoutMs}} ms"
+    "HttpClientTimeoutError": "{{method}} {{url}} did not answer within {{timeoutMs}} ms",
+    "OidcAnswerError": "{{url}} answered without {{field}}",
+    "OidcTokenRefusedError": "the token endpoint {{tokenUrl}} refused the client {{clientId}} with {{status}}"
   }
 }

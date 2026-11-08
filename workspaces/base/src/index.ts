@@ -30,7 +30,18 @@ export {
   HttpClientCanceledError,
   HttpClientNetworkError,
   HttpClientTimeoutError,
+  OidcAnswerError,
+  OidcTokenRefusedError,
 } from './errors.ts';
+export {
+  httpHookTransport,
+  type HookPollResponse,
+  type HttpHookTransportOptions,
+} from './hook-transport.ts';
+export {
+  oidcClientCredentials,
+  type OidcClientCredentialsOptions,
+} from './oidc-client-credentials.ts';
 export { HttpClientHost } from './host.ts';
 export { httpClientMetrics, type HttpClientMetrics, type MetricFactory } from './metrics.ts';
 export {

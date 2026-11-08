@@ -170,3 +170,64 @@ is measured on the metrics endpoint:
 ...), or `error` when no answer came (timeout, network failure, canceled). The duration runs until
 the answer or the failure, without the retries' waits. Without `@leyyo/app-infra` nothing is
 measured.
+
+## Hooks
+
+Leyyo libraries tell an application that comes later (a registry, a scheduler server) what their
+instances do through hooks (`docs/hooks.md` of leyyo/common-mono). `httpHookTransport` carries
+them over an `HttpClient`; give it to the `hook(...)` of any area:
+
+```ts
+import { httpHookTransport, HttpClient, oidcClientCredentials } from '@leyyo/http';
+
+const registry = new HttpClient({
+  name: 'registry',
+  baseUrl: config.get(RegistryConfig).url,
+  shouldSendCorrelationId: false, // the context of the work never leaves (nor its baggage)
+  tokenProvider: oidcClientCredentials({
+    issuer: config.get(RegistryConfig).issuer,
+    clientId: config.get(RegistryConfig).clientId,
+    clientSecret: config.get(RegistryConfig).clientSecret,
+    scope: 'hooks',
+  }),
+});
+sqls.hook(httpHookTransport(registry), { digestKey });
+```
+
+| Method                     | Request                                                       |
+| -------------------------- | ------------------------------------------------------------- |
+| `send(channel, data)`      | `POST {path}/{channel}` with `data` as JSON                   |
+| `request(channel, data?)`  | `POST {path}/{channel}/request`; gives back the answer's body |
+| `consume(channel, handle)` | polls `GET {path}/{channel}?after=<cursor>` every `pollMs`    |
+
+- `path` is `/leyyo/hooks` below the client's `baseUrl` unless `{ path }` says otherwise;
+  `pollMs` is 5000 by default. A channel is `{area}.{event}` in kebab-case (`sql.opened`);
+  another one is a developer error.
+- The server answers a poll with a `HookPollResponse`, `{ items: unknown[], cursor?: string }`:
+  the items after the cursor, oldest first. The handler gets them one by one, in order; the next
+  poll asks `after` the answer's `cursor` (the previous one when it has none). The first poll runs
+  at once, the next one `pollMs` after a poll ends. A failed poll or a failing handler is logged
+  (`warn`) and polling goes on; the function `consume` gives back stops it.
+- Failures of `send` and `request` are the client's own errors (the `HttpError` classes,
+  `HttpClientNetworkError`, ...); the hooks log and drop them.
+- The client is the application's: set `shouldSendCorrelationId: false` on it (`shouldPropagate`
+  follows), so the correlation id and the baggage of the work that caused an event are never sent
+  to the hook server.
+
+### Authentication
+
+As every `HttpClient`: a bearer token through `tokenProvider`, or a header.
+
+- `oidcClientCredentials(options)` (`issuer` or `tokenUrl`, `clientId`, `clientSecret`, and
+  optionally `scope`, `audience`, `earlyRefreshMs`) is a `tokenProvider` of the OAuth 2.0
+  client-credentials grant. It reads the token endpoint once from
+  `{issuer}/.well-known/openid-configuration` (or takes `tokenUrl`), posts
+  `grant_type=client_credentials` form encoded with the client authenticated by HTTP Basic
+  (`client_secret_basic`; a server that takes the secret only in the body is not supported), keeps
+  the token until `expires_in` minus `earlyRefreshMs` (60 s by default; 5 minutes when the answer
+  has no `expires_in`) and shares one request between concurrent callers. Its requests carry
+  nothing of the context. A refusal (an error status) is `OidcTokenRefusedError` (502, the answer
+  in `sensitive`); a discovery document without `token_endpoint` or an answer without
+  `access_token` is `OidcAnswerError` (502). A failed request is not kept; the next call tries
+  again.
+- An API key is a header of the client, no code: `headers: { 'Api-Key': key }` (no `X-` prefix).

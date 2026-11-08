@@ -27,3 +27,23 @@ export class HttpClientCanceledError extends BaseError {}
   fqn: 'leyyo.http.HttpClientBodyError',
 })
 export class HttpClientBodyError extends BadGatewayError {}
+
+/**
+ * The token endpoint of `oidcClientCredentials` refused to give a token (an error status, e.g.
+ * `invalid_client`); its answer is in `sensitive`.
+ */
+@ErrorDef({
+  message: 'the token endpoint {{tokenUrl}} refused the client {{clientId}} with {{status}}',
+  fqn: 'leyyo.http.OidcTokenRefusedError',
+})
+export class OidcTokenRefusedError extends BadGatewayError {}
+
+/**
+ * The OpenID Connect server answered without what `oidcClientCredentials` needs: a discovery
+ * document without `token_endpoint`, or a token answer without `access_token`.
+ */
+@ErrorDef({
+  message: '{{url}} answered without {{field}}',
+  fqn: 'leyyo.http.OidcAnswerError',
+})
+export class OidcAnswerError extends BadGatewayError {}
