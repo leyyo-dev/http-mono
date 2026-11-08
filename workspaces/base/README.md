@@ -115,6 +115,14 @@ import { httpClientSuite } from '@leyyo/http/testing';
 httpClientSuite(1, (client) => MyProvider.create().client(client).attach());
 ```
 
+## In tests
+
+`MemoryHttpClientProvider` sends every request to a function instead of the network:
+`MemoryHttpClientProvider.create().client({ timeoutMs: 1000 }).handle((request) => reply).attach()`.
+A setup without `.handle(...)` fails at `.attach()` (`leyyo.http.client.no-handler`). The test kit
+(`@leyyo/test`, `remote: true`) points it at its in-memory server, so the remotes of a service call
+the service itself.
+
 ## Remote services
 
 A service that has a contract (`@HttpApi` of `@leyyo/common-http`) is called through it, the

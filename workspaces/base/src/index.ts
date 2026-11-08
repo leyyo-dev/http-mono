@@ -43,6 +43,12 @@ export {
   type OidcClientCredentialsOptions,
 } from './oidc-client-credentials.ts';
 export { HttpClientHost } from './host.ts';
+export {
+  MemoryHttpClientProvider,
+  MemoryHttpClientSetup,
+  type MemoryHttpClientHandler,
+  type MemoryHttpClientSetupOptions,
+} from './memory.ts';
 export { httpClientMetrics, type HttpClientMetrics, type MetricFactory } from './metrics.ts';
 export {
   HttpClientProvider,
