@@ -3,8 +3,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   asl,
   BaseError,
+  ConflictError,
   DeveloperError,
   provider,
+  systemInfo,
   UnauthorizedError,
   type ProviderFactory,
 } from '@leyyo/core';
@@ -120,12 +122,18 @@ describe('[4.1] httpHookTransport', () => {
     fake.route = () => json(200, pages.shift() ?? { items: [] });
     const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
       pollMs: 10,
+      group: 'billing',
+      instance: 'pod-1',
     });
     const seen: unknown[] = [];
-    const stop = await transport.consume('scheduler.pause-job', (data) => {
-      seen.push(data);
-      return Promise.resolve();
-    });
+    const stop = await transport.consume(
+      'scheduler.pause-job',
+      (data) => {
+        seen.push(data);
+        return Promise.resolve();
+      },
+      { mode: 'broadcast' },
+    );
     await wait(80);
     await stop();
     const count = fake.sent.length;
@@ -133,10 +141,11 @@ describe('[4.1] httpHookTransport', () => {
     expect(seen).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
     expect(fake.sent.length).toBe(count);
     expect(fake.sent[0]?.method).toBe('GET');
-    expect(fake.sent[0]?.url).toBe('http://registry/leyyo/hooks/scheduler.pause-job');
-    expect(fake.sent[1]?.url).toBe('http://registry/leyyo/hooks/scheduler.pause-job?after=c2');
-    expect(fake.sent[2]?.url).toBe('http://registry/leyyo/hooks/scheduler.pause-job?after=c2');
-    expect(fake.sent[3]?.url).toBe('http://registry/leyyo/hooks/scheduler.pause-job?after=c3');
+    const base = 'http://registry/leyyo/hooks/scheduler.pause-job?mode=broadcast&group=billing';
+    expect(fake.sent[0]?.url).toBe(`${base}&instance=pod-1`);
+    expect(fake.sent[1]?.url).toBe(`${base}&instance=pod-1&after=c2`);
+    expect(fake.sent[2]?.url).toBe(`${base}&instance=pod-1&after=c2`);
+    expect(fake.sent[3]?.url).toBe(`${base}&instance=pod-1&after=c3`);
   });
 
   it('[4.1.5] a failed poll or handler is logged and polling goes on', async () => {
@@ -148,21 +157,28 @@ describe('[4.1] httpHookTransport', () => {
     };
     const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
       pollMs: 10,
+      group: 'billing',
+      instance: 'pod-1',
     });
     const seen: unknown[] = [];
-    const stop = await transport.consume('scheduler.trigger-job', (data) => {
-      if (data === 'a') {
-        return Promise.reject(new UnauthorizedError());
-      }
-      seen.push(data);
-      return Promise.resolve();
-    });
+    const stop = await transport.consume(
+      'scheduler.trigger-job',
+      (data) => {
+        if (data === 'a') {
+          return Promise.reject(new UnauthorizedError());
+        }
+        seen.push(data);
+        return Promise.resolve();
+      },
+      { mode: 'broadcast' },
+    );
     await wait(50);
     await stop();
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((d) => d === 'b')).toBe(true);
-    expect(fake.sent[1]?.url).toBe('http://registry/leyyo/hooks/scheduler.trigger-job');
-    expect(fake.sent[2]?.url).toBe('http://registry/leyyo/hooks/scheduler.trigger-job?after=x');
+    const base = 'http://registry/leyyo/hooks/scheduler.trigger-job?mode=broadcast&group=billing';
+    expect(fake.sent[1]?.url).toBe(`${base}&instance=pod-1`);
+    expect(fake.sent[2]?.url).toBe(`${base}&instance=pod-1&after=x`);
   });
 
   it('[4.1.6] channels and options are checked', async () => {
@@ -192,6 +208,90 @@ describe('[4.1] httpHookTransport', () => {
     });
     expect(Object.values(fake.sent[0]?.headers ?? {})).not.toContain('work-1');
     expect(fake.sent[0]?.headers['baggage']).toBeUndefined();
+  });
+
+  it('[4.1.8] a shared poll sends mode, group and instance, and never a cursor', async () => {
+    const fake = server();
+    let calls = 0;
+    fake.route = () => {
+      calls++;
+      return json(200, calls === 1 ? { items: ['a'], cursor: 'c1' } : { items: [] });
+    };
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+      pollMs: 10,
+      group: 'billing-service',
+      instance: 'billing-service-7d9f-x2k',
+    });
+    const seen: unknown[] = [];
+    const stop = await transport.consume('scheduler.trigger-job', (data) => {
+      seen.push(data);
+      return Promise.resolve();
+    });
+    await wait(50);
+    await stop();
+    const shared =
+      'http://registry/leyyo/hooks/scheduler.trigger-job' +
+      '?mode=shared&group=billing-service&instance=billing-service-7d9f-x2k';
+    expect(seen).toEqual(['a']);
+    expect(fake.sent.length).toBeGreaterThan(1);
+    for (const request of fake.sent) {
+      expect(request.method).toBe('GET');
+      expect(request.url).toBe(shared);
+    }
+  });
+
+  it('[4.1.9] a broadcast poll keeps its own cursor; the instance is the host name by default', async () => {
+    const fake = server();
+    fake.route = () => json(200, { items: [], cursor: 'c9' });
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+      pollMs: 10,
+      group: 'billing-service',
+    });
+    const stop = await transport.consume('scheduler.cancel-run', () => Promise.resolve(), {
+      mode: 'broadcast',
+    });
+    await wait(30);
+    await stop();
+    const instance = systemInfo.hostname.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+    const base =
+      'http://registry/leyyo/hooks/scheduler.cancel-run?mode=broadcast&group=billing-service' +
+      `&instance=${encodeURIComponent(instance)}`;
+    expect(fake.sent[0]?.url).toBe(base);
+    expect(fake.sent[1]?.url).toBe(`${base}&after=c9`);
+  });
+
+  it('[4.1.10] group, instance and mode are checked', async () => {
+    const client = new HttpClient({ baseUrl: 'http://registry' });
+    expect(codeOf(() => httpHookTransport(client, { group: 'Billing' }))).toBe(
+      'leyyo.http.hook.invalid-options',
+    );
+    expect(codeOf(() => httpHookTransport(client, { instance: 'pod_1' }))).toBe(
+      'leyyo.http.hook.invalid-options',
+    );
+    const transport = httpHookTransport(client, { group: 'billing' });
+    await expect(
+      transport.consume('sql.opened', () => Promise.resolve(), {
+        mode: 'all' as unknown as 'shared',
+      }),
+    ).rejects.toMatchObject({ code: 'leyyo.http.hook.invalid-options' });
+  });
+
+  it('[4.1.11] a refusal of the other side rejects the request with the revived class', async () => {
+    const fake = server();
+    fake.route = () =>
+      json(409, {
+        name: 'ConflictError',
+        message: 'the job is running',
+        params: { job: 'nightly' },
+      });
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }));
+    const failed = await transport.request('scheduler.trigger-job', { job: 'nightly' }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(failed).toBeInstanceOf(ConflictError);
+    expect((failed as ConflictError).message).toBe('the job is running');
+    expect((failed as ConflictError).params).toMatchObject({ job: 'nightly' });
   });
 });
 

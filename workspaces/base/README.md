@@ -194,22 +194,40 @@ const registry = new HttpClient({
 sqls.hook(httpHookTransport(registry), { digestKey });
 ```
 
-| Method                     | Request                                                       |
-| -------------------------- | ------------------------------------------------------------- |
-| `send(channel, data)`      | `POST {path}/{channel}` with `data` as JSON                   |
-| `request(channel, data?)`  | `POST {path}/{channel}/request`; gives back the answer's body |
-| `consume(channel, handle)` | polls `GET {path}/{channel}?after=<cursor>` every `pollMs`    |
+| Method                                 | Request                                                       |
+| -------------------------------------- | ------------------------------------------------------------- |
+| `send(channel, data)`                  | `POST {path}/{channel}` with `data` as JSON                   |
+| `request(channel, data?)`              | `POST {path}/{channel}/request`; gives back the answer's body |
+| `consume(channel, handler, { mode? })` | polls `GET {path}/{channel}?mode=&group=&instance=[&after=]`  |
 
 - `path` is `/leyyo/hooks` below the client's `baseUrl` unless `{ path }` says otherwise;
   `pollMs` is 5000 by default. A channel is `{area}.{event}` in kebab-case (`sql.opened`);
   another one is a developer error.
-- The server answers a poll with a `HookPollResponse`, `{ items: unknown[], cursor?: string }`:
-  the items after the cursor, oldest first. The handler gets them one by one, in order; the next
-  poll asks `after` the answer's `cursor` (the previous one when it has none). The first poll runs
-  at once, the next one `pollMs` after a poll ends. A failed poll or a failing handler is logged
-  (`warn`) and polling goes on; the function `consume` gives back stops it.
-- Failures of `send` and `request` are the client's own errors (the `HttpError` classes,
-  `HttpClientNetworkError`, ...); the hooks log and drop them.
+- `group` is the service and `instance` the pod, both kebab-case and sent with every poll.
+  `group` is the application's package name without its scope (`systemInfo.serviceName` of
+  `@leyyo/core`, the same name the broker transport takes) unless `{ group }` says otherwise;
+  `instance` is the host name (the pod's `HOSTNAME`), lowercase with other characters as `-`,
+  unless `{ instance }` says otherwise. A `shared` `consume` without a group is the developer
+  error `leyyo.http.hook.missing-group`.
+- `mode` of `consume` is `shared` (default: each item reaches one instance of the service) or
+  `broadcast` (every instance gets every item):
+  - `broadcast`: the transport keeps its own cursor. The server answers the items written after
+    `after`, oldest first, and the `cursor` to ask with next time; the next poll asks `after` it
+    (the previous one when the answer has none). The first poll has no `after`.
+  - `shared`: the server keeps one cursor per channel and `group`. A poll never sends `after`,
+    and the `cursor` of the answer is ignored. The server hands each item to one poll of the
+    group and moves the group's cursor past what it answered; an item answered to one instance is
+    never answered to another (at most once per group: an instance that dies while handling
+    loses its items).
+- The server answers a poll with a `HookPollResponse`, `{ items: unknown[], cursor?: string }`.
+  The handler gets the items one by one, in order. The first poll runs at once, the next one
+  `pollMs` after a poll ends. A failed poll or a failing handler is logged (`warn`) and polling
+  goes on; the function `consume` gives back stops it.
+- Failures of `send` and `request` are the client's own errors; the hooks log and drop them. When the other side refuses a request, it answers an error status with the body every
+  Leyyo error has (`{ name, message, params }`), and `request` rejects with that class revived
+  (a `ConflictError` body on 409 is a `ConflictError`; a service's own subclass when it is
+  registered here), as the client revives any known error. Other failures are the `HttpError`
+  class of the status, `HttpClientNetworkError`, ...
 - The client is the application's: set `shouldSendCorrelationId: false` on it (`shouldPropagate`
   follows), so the correlation id and the baggage of the work that caused an event are never sent
   to the hook server.

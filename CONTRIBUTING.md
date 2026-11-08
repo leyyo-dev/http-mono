@@ -30,6 +30,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - `httpHookTransport` (the HTTP transport of hooks, leyyo/common-mono `docs/hooks.md`) and
   `oidcClientCredentials` (a `tokenProvider`) are built on `HttpClient` only, never on a provider;
   requests of their own (the token endpoint) send nothing of the context.
+- `httpHookTransport`'s `consume` sends `mode`, `group` and `instance` with every poll, and `after`
+  only for `broadcast`; for `shared` the server keeps the cursor per group. `group` falls back to
+  `systemInfo.serviceName` and `instance` to `systemInfo.hostname` of `@leyyo/core`, as in the
+  broker transport. A refused `request` rejects with the error the client revives from the body.
 
 ## Tests
 

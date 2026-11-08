@@ -1,10 +1,18 @@
-import { DeveloperError, logger, type HookTransport } from '@leyyo/core';
+import {
+  DeveloperError,
+  logger,
+  systemInfo,
+  type HookConsumeOptions,
+  type HookTransport,
+} from '@leyyo/core';
 import type { HttpClient } from './client.ts';
 
 /**
- * The answer of `GET {path}/{channel}?after=<cursor>`, the poll of `httpHookTransport`'s
- * `consume`: the items written to the channel after the cursor, oldest first, and the cursor to
- * ask with next time. Without a `cursor` the transport keeps the one it had.
+ * The answer of `GET {path}/{channel}?mode=...&group=...&instance=...[&after=<cursor>]`, the poll
+ * of `httpHookTransport`'s `consume`: the items of the channel for this poll, oldest first. A
+ * `broadcast` poll gets the items written after its `after` and the cursor to ask with next time
+ * (without a `cursor` the transport keeps the one it had); a `shared` poll gets the items the
+ * server hands to this instance of the group, and its `cursor` is ignored.
  */
 export interface HookPollResponse {
   readonly items: readonly unknown[];
@@ -17,6 +25,18 @@ export interface HttpHookTransportOptions {
   readonly path?: string;
   /** How long `consume` waits between two polls; 5000 ms by default. */
   readonly pollMs?: number;
+  /**
+   * The service, sent as `group` with every poll: the server keeps one cursor per group for a
+   * `shared` channel. Kebab-case; the application's package name without its scope
+   * (`systemInfo.serviceName` of `@leyyo/core`) by default. A `shared` `consume` without either
+   * is a developer error.
+   */
+  readonly group?: string;
+  /**
+   * The instance (the pod), sent as `instance` with every poll. Kebab-case; the host name
+   * (`HOSTNAME` of the pod), lowercase with every other character as `-`, by default.
+   */
+  readonly instance?: string;
 }
 
 const DEFAULT_PATH = '/leyyo/hooks';
@@ -24,15 +44,21 @@ const DEFAULT_POLL_MS = 5000;
 /** `{area}.{event}` or `{area}.{command}`, each part in kebab-case (`sql.opened`). */
 const CHANNEL = /^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$/;
 const PATH = /^(\/[A-Za-z0-9._~-]+)+$/;
+/** A group or an instance: kebab-case. */
+const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const MODES: readonly string[] = ['shared', 'broadcast'];
 
 const log = logger.named('leyyo.http.hooks');
 
 /**
  * The HTTP transport of hooks (leyyo/common-mono `docs/hooks.md`, section 3) over an `HttpClient`:
  * `send` is `POST {path}/{channel}`, `request` is `POST {path}/{channel}/request` with the answer
- * as its body, `consume` polls `GET {path}/{channel}?after=<cursor>` every `pollMs`, the server
- * answering a `HookPollResponse`. Failures of `send` and `request` are the client's own errors
- * (`HttpError` classes, `HttpClientNetworkError`, ...).
+ * as its body, `consume` polls `GET {path}/{channel}` every `pollMs` with `mode`, `group` and
+ * `instance` in the query (and `after=<cursor>` for `broadcast`), the server answering a
+ * `HookPollResponse`. Failures of `send` and `request` are the client's own errors: a refusal of
+ * the other side (an error status with a Leyyo error body) rejects with the revived class
+ * (`ConflictError`, or the service's own subclass when it is registered here), other failures
+ * with the `HttpError` class of the status, `HttpClientNetworkError`, ...
  *
  * The client is the application's and goes to a server of its own or of a third party; give it
  * `shouldSendCorrelationId: false` (`shouldPropagate` follows it), so the correlation id and the
@@ -59,6 +85,20 @@ export function httpHookTransport(
       { option: 'pollMs', value: pollMs },
     );
   }
+  const group = options.group ?? systemInfo.serviceName;
+  const instance = options.instance ?? instanceOf(systemInfo.hostname);
+  for (const [option, value] of [
+    ['group', options.group],
+    ['instance', options.instance],
+  ] as const) {
+    if (value !== undefined && !NAME.test(value)) {
+      throw new DeveloperError(
+        'leyyo.http.hook.invalid-options',
+        `${option} must be kebab-case: ${value}`,
+        { option, value },
+      );
+    }
+  }
   const route = (channel: string): string => `${path}/${checkChannel(channel)}`;
   return {
     async send(channel: string, data: object): Promise<void> {
@@ -71,10 +111,37 @@ export function httpHookTransport(
     consume(
       channel: string,
       handler: (data: unknown) => Promise<void>,
+      consumeOptions: HookConsumeOptions = {},
     ): Promise<() => Promise<void>> {
-      return Promise.resolve(poll(client, route(channel), channel, pollMs, handler));
+      // A check that fails rejects the promise instead of throwing.
+      return Promise.resolve().then(() => start(channel, handler, consumeOptions));
     },
   };
+
+  /** Checks a consume and starts its polls. */
+  function start(
+    channel: string,
+    handler: (data: unknown) => Promise<void>,
+    consumeOptions: HookConsumeOptions,
+  ): () => Promise<void> {
+    const target = route(channel);
+    const mode = consumeOptions.mode ?? 'shared';
+    if (!MODES.includes(mode)) {
+      throw new DeveloperError(
+        'leyyo.http.hook.invalid-options',
+        `mode must be shared or broadcast: ${mode}`,
+        { option: 'mode', value: mode, channel },
+      );
+    }
+    if (mode === 'shared' && group === undefined) {
+      throw new DeveloperError(
+        'leyyo.http.hook.missing-group',
+        'A shared consume needs the group: give { group } to httpHookTransport',
+        { channel },
+      );
+    }
+    return poll(client, target, channel, pollMs, handler, { mode, group, instance });
+  }
 }
 
 /**
@@ -92,10 +159,23 @@ function checkChannel(channel: string): string {
   return channel;
 }
 
+/** A host name as an instance: lowercase, other characters as `-` (`Pod_1.a` -> `pod-1-a`). */
+function instanceOf(hostname: string): string {
+  return hostname.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+}
+
+/** What every poll of a channel sends besides its cursor. */
+interface PollQuery {
+  readonly mode: 'shared' | 'broadcast';
+  readonly group: string | undefined;
+  readonly instance: string;
+}
+
 /**
  * Polls the route at once and then `pollMs` after each poll ends, so polls never overlap. A
  * failed poll is logged and tried again with the same cursor; a failing handler is logged and the
- * next item goes on. Gives back what stops it: no poll starts after it, the running one is
+ * next item goes on. Only `broadcast` keeps a cursor and sends it as `after`; for `shared` the
+ * server keeps it per group. Gives back what stops it: no poll starts after it, the running one is
  * canceled and awaited.
  */
 function poll(
@@ -104,7 +184,9 @@ function poll(
   channel: string,
   pollMs: number,
   handler: (data: unknown) => Promise<void>,
+  query: PollQuery,
 ): () => Promise<void> {
+  const isBroadcast = query.mode === 'broadcast';
   let cursor: string | undefined;
   let isStopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -116,7 +198,7 @@ function poll(
     let answer: HookPollResponse | undefined;
     try {
       const response = await client.get<HookPollResponse | undefined>(route, {
-        query: { after: cursor },
+        query: { ...query, after: isBroadcast ? cursor : undefined },
         signal: controller.signal,
       });
       answer = response.body;
@@ -140,7 +222,7 @@ function poll(
         log.warn('a hook handler failed', { channel, cause: e });
       }
     }
-    if (typeof answer.cursor === 'string') {
+    if (isBroadcast && typeof answer.cursor === 'string') {
       cursor = answer.cursor;
     }
   };
