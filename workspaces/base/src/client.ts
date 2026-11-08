@@ -55,7 +55,7 @@ export type QueryValue =
 export interface HttpClientConfig {
   /**
    * The name of the target in the metrics (`remote` of `http_client_requests_total`): a fixed
-   * word such as the service's name, never an address or an id. `default` when not given; a
+   * word such as the service's name, never an address or an id. `main` when not given; a
    * `@Remote` gives its class name.
    */
   readonly name?: string;
@@ -144,7 +144,7 @@ const ENCODER = new TextEncoder();
  */
 export class HttpClient {
   readonly baseUrl: string;
-  /** The name of the target in the metrics; `default` when the config gives none. */
+  /** The name of the target in the metrics; `main` when the config gives none. */
   readonly name: string;
   private readonly _config: HttpClientConfig;
 
@@ -175,7 +175,7 @@ export class HttpClient {
       basicHeader(config.basicAuth, config.baseUrl);
     }
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
-    this.name = config.name ?? 'default';
+    this.name = config.name ?? 'main';
     this._config = config;
   }
 

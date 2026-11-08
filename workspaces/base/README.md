@@ -166,7 +166,7 @@ is measured on the metrics endpoint:
 | `http_client_request_duration_seconds` | `remote`, `method`           |
 
 `remote` is the client's `name`: the class name of a `@Remote` (`OrderRemote`), the `name` of an
-`HttpClient`'s config, or `default`; never the address. `status` is the status code (`200`, `404`,
+`HttpClient`'s config, or `main`; never the address. `status` is the status code (`200`, `404`,
 ...), or `error` when no answer came (timeout, network failure, canceled). The duration runs until
 the answer or the failure, without the retries' waits. Without `@leyyo/app-infra` nothing is
 measured.

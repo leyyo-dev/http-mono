@@ -84,9 +84,7 @@ describe('[3.1] metrics', () => {
     expect(text).toContain(
       'http_client_requests_total{remote="order-service",method="POST",status="error"} 1',
     );
-    expect(text).toContain(
-      'http_client_requests_total{remote="default",method="GET",status="200"} 1',
-    );
+    expect(text).toContain('http_client_requests_total{remote="main",method="GET",status="200"} 1');
     expect(text).toContain(
       'http_client_requests_total{remote="StockRemote",method="GET",status="200"} 1',
     );
