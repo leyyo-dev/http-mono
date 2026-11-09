@@ -100,6 +100,8 @@ const retryDef = builtin('leyyo.http.Retry', () =>
       if (!Number.isInteger(times) || times < 1 || times > 10) {
         throw new DeveloperError('leyyo.http.remote.invalid-retry', '@Retry takes 1 to 10 times', {
           times,
+          hint: '@Retry tries a route again a whole number of times, 1 to 10, so a failing service is not hammered without end.',
+          fix: 'Give times from 1 to 10, e.g. @Retry({ times: 2 }) or @Retry({ times: 3, delayMs: 200 }); remove @Retry for no retries.',
         });
       }
       checkOptions(delayMs, undefined);
@@ -158,7 +160,11 @@ function install(cls: AnyClass, options: RemoteOptions): void {
     throw new DeveloperError(
       'leyyo.http.remote.no-routes',
       `@Remote ${cls.name} has no routes; it extends an @HttpApi contract`,
-      { target: cls.name },
+      {
+        target: cls.name,
+        hint: '@Remote sends the routes of the @HttpApi contract the class extends; a class without a contract has nothing to send.',
+        fix: `Extend the contract of the service: @Remote({ baseUrl: () => config.get(XConfig).baseUrl, timeoutMs: 3000 }) export class ${cls.name} extends OrderApi {}; the contract is an @HttpApi class with @Get/@Post routes.`,
+      },
     );
   }
   let client: HttpClient | undefined;
@@ -177,7 +183,13 @@ function install(cls: AnyClass, options: RemoteOptions): void {
       throw new DeveloperError(
         'leyyo.http.remote.unsafe-retry',
         `@Retry on ${cls.name}.${route.member}: a ${route.method} may change something twice`,
-        { target: cls.name, member: route.member, method: route.method },
+        {
+          target: cls.name,
+          member: route.member,
+          method: route.method,
+          hint: `A ${route.method} is not idempotent: when a request timed out it may have been done already, and a retry would do it again.`,
+          fix: `Remove @Retry from ${cls.name}.${route.member}; @Retry is only for GET, PUT and DELETE. Retry the call yourself only when the service makes it safe (e.g. an idempotency key).`,
+        },
       );
     }
     const call: RemoteCall = {
@@ -316,7 +328,11 @@ function requestOf(
       throw new DeveloperError(
         'leyyo.http.remote.cookie-header',
         `${route.method} ${route.path} has cookie fields and a Cookie header field; use one`,
-        { path: route.path },
+        {
+          path: route.path,
+          hint: '@Cookie fields are sent together as one Cookie header, so a @Header field named Cookie would clash with it.',
+          fix: "Keep one form in the input DTO: @Cookie fields (one per cookie), or one @Header('Cookie') field holding the whole header.",
+        },
       );
     }
     headers['Cookie'] = cookies.join('; ');
@@ -341,7 +357,12 @@ function pathOf(route: HttpRoute, params: Record<string, unknown>): string {
       throw new DeveloperError(
         'leyyo.http.remote.missing-path-param',
         `${route.method} ${route.path} needs ${name}`,
-        { path: route.path, param: name },
+        {
+          path: route.path,
+          param: name,
+          hint: `The path ${route.path} has :${name}, so the request cannot be built without its value.`,
+          fix: `Give ${name} in the input of the call (not undefined, null or ''), e.g. remote.${route.member}({ ${name}: ... }); the input DTO marks it with @Path.`,
+        },
       );
     }
     return encodeURIComponent(textOf(value));

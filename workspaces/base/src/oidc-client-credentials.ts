@@ -85,23 +85,43 @@ export function oidcClientCredentials(options: OidcClientCredentialsOptions): To
  * @throws {DeveloperError} `leyyo.http.oidc.invalid-options`.
  */
 function checkOidcOptions(options: OidcClientCredentialsOptions): void {
-  const invalid = (option: string, message: string): DeveloperError =>
-    new DeveloperError('leyyo.http.oidc.invalid-options', message, { option });
+  const invalid = (option: string, message: string, hint: string, fix: string): DeveloperError =>
+    new DeveloperError('leyyo.http.oidc.invalid-options', message, { option, hint, fix });
   if (options.tokenUrl === undefined && options.issuer === undefined) {
-    throw invalid('issuer', 'Give an issuer or a tokenUrl');
+    throw invalid(
+      'issuer',
+      'Give an issuer or a tokenUrl',
+      'The token endpoint is either given as tokenUrl or read from the discovery document of the issuer; without both there is nowhere to ask for a token.',
+      'Give the issuer (its discovery document names the token endpoint) or the endpoint itself:\noidcClientCredentials({ issuer: config.get(XConfig).issuer, clientId, clientSecret })\noidcClientCredentials({ tokenUrl: config.get(XConfig).tokenUrl, clientId, clientSecret })',
+    );
   }
   for (const option of ['issuer', 'tokenUrl'] as const) {
     const value = options[option];
     if (value !== undefined && !URL_PATTERN.test(value)) {
-      throw invalid(option, `${option} must be an http(s) address without a query`);
+      throw invalid(
+        option,
+        `${option} must be an http(s) address without a query`,
+        `${option} is the base of the requests for a token; a query or a fragment would be lost and another scheme cannot be called.`,
+        `Give ${option} as http(s)://host/path without ?query or #fragment, e.g. from the config of the environment; put scopes into scope and the audience into audience.`,
+      );
     }
   }
   if (options.clientId === '' || options.clientSecret === '') {
-    throw invalid('clientId', 'clientId and clientSecret cannot be empty');
+    throw invalid(
+      'clientId',
+      'clientId and clientSecret cannot be empty',
+      'The client authenticates at the token endpoint with clientId and clientSecret (HTTP Basic); an empty one is always refused.',
+      'Pass both from the config (a secret, never written in code): oidcClientCredentials({ issuer, clientId: config.get(XConfig).clientId, clientSecret: config.get(XConfig).clientSecret }); check that the environment of this run sets them.',
+    );
   }
   const { earlyRefreshMs } = options;
   if (earlyRefreshMs !== undefined && (!Number.isInteger(earlyRefreshMs) || earlyRefreshMs < 0)) {
-    throw invalid('earlyRefreshMs', 'earlyRefreshMs must be an integer of milliseconds, 0 or more');
+    throw invalid(
+      'earlyRefreshMs',
+      'earlyRefreshMs must be an integer of milliseconds, 0 or more',
+      'earlyRefreshMs is how long before it expires a token is renewed, in whole milliseconds.',
+      'Give a whole number of milliseconds, e.g. earlyRefreshMs: 30_000, or leave it out for 60 000.',
+    );
   }
 }
 

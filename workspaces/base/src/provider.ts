@@ -93,7 +93,12 @@ export function checkOptions(
       throw new DeveloperError(
         'leyyo.http.client.invalid-options',
         `${option} must be a positive integer of milliseconds`,
-        { option, value },
+        {
+          option,
+          value,
+          hint: 'Timeouts and duration thresholds are whole milliseconds above zero; 0, a negative number or a fraction cannot limit or grade a request.',
+          fix: `Give ${option} as a positive integer, e.g. ${option}: 5_000, on the request, on new HttpClient({ ... }) or on the provider's .client({ ... }); leave it out to use the next level's value.`,
+        },
       );
     }
   }

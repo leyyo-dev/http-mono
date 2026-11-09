@@ -56,6 +56,10 @@ export class MemoryHttpClientProvider extends HttpClientProvider<undefined> {
       throw new DeveloperError(
         'leyyo.http.client.no-handler',
         'MemoryHttpClientProvider has no handler; give one with .handle(...)',
+        {
+          hint: 'The memory provider has no network; every request goes to its handler, so it cannot answer without one.',
+          fix: 'Give the handler in the setup: MemoryHttpClientProvider.create().client({ timeoutMs: 1000 }).handle((request) => ({ status: 200, headers: {}, body: undefined })).attach();',
+        },
       );
     }
     this._handle = options.handle;

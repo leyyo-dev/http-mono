@@ -75,14 +75,24 @@ export function httpHookTransport(
     throw new DeveloperError(
       'leyyo.http.hook.invalid-options',
       `path must be an absolute path without a query: ${options.path ?? ''}`,
-      { option: 'path', value: options.path },
+      {
+        option: 'path',
+        value: options.path,
+        hint: "The hook routes are below this path on the client's baseUrl; it starts with a slash and has no query, so every channel can be added to it.",
+        fix: "Give an absolute path of URL-safe segments, e.g. httpHookTransport(client, { path: '/leyyo/hooks' }), or leave path out for /leyyo/hooks.",
+      },
     );
   }
   if (!Number.isInteger(pollMs) || pollMs <= 0) {
     throw new DeveloperError(
       'leyyo.http.hook.invalid-options',
       'pollMs must be a positive integer of milliseconds',
-      { option: 'pollMs', value: pollMs },
+      {
+        option: 'pollMs',
+        value: pollMs,
+        hint: 'pollMs is how long consume waits between two polls, in whole milliseconds above zero.',
+        fix: 'Give a positive integer, e.g. httpHookTransport(client, { pollMs: 5_000 }), or leave it out for 5000.',
+      },
     );
   }
   const group = options.group ?? systemInfo.serviceName;
@@ -95,7 +105,12 @@ export function httpHookTransport(
       throw new DeveloperError(
         'leyyo.http.hook.invalid-options',
         `${option} must be kebab-case: ${value}`,
-        { option, value },
+        {
+          option,
+          value,
+          hint: `${option} is sent with every poll and the server keeps its cursors by it, so it has one form: kebab-case.`,
+          fix: `Give ${option} in kebab-case, e.g. httpHookTransport(client, { ${option}: 'orders-service' }), or leave it out for the default (the service name for group, the host name for instance).`,
+        },
       );
     }
   }
@@ -130,14 +145,24 @@ export function httpHookTransport(
       throw new DeveloperError(
         'leyyo.http.hook.invalid-options',
         `mode must be shared or broadcast: ${mode}`,
-        { option: 'mode', value: mode, channel },
+        {
+          option: 'mode',
+          value: mode,
+          channel,
+          hint: 'A shared consume hands each item to one instance of the group; a broadcast consume hands every item to every instance.',
+          fix: "Give mode: 'shared' (the default) or mode: 'broadcast' to consume(channel, handler, { mode }).",
+        },
       );
     }
     if (mode === 'shared' && group === undefined) {
       throw new DeveloperError(
         'leyyo.http.hook.missing-group',
         'A shared consume needs the group: give { group } to httpHookTransport',
-        { channel },
+        {
+          channel,
+          hint: 'The server keeps the cursor of a shared channel per group (the service), and the service name is not known here.',
+          fix: "Give the group to the transport, httpHookTransport(client, { group: 'orders-service' }), or set the service name of the application (systemInfo.serviceName, its package name); for every instance to get every item use { mode: 'broadcast' }.",
+        },
       );
     }
     return poll(client, target, channel, pollMs, handler, { mode, group, instance });
@@ -153,7 +178,11 @@ function checkChannel(channel: string): string {
     throw new DeveloperError(
       'leyyo.http.hook.invalid-channel',
       `A channel is {area}.{event} in kebab-case: ${channel}`,
-      { channel },
+      {
+        channel,
+        hint: 'A channel becomes a part of the path of the hook routes, so it is dot-separated kebab-case parts: {area}.{event} or {area}.{command}.',
+        fix: "Name the channel like 'sql.opened' or 'orders.order-created': lowercase kebab-case parts separated by dots, at least two parts.",
+      },
     );
   }
   return channel;

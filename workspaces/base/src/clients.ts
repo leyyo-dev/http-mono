@@ -35,7 +35,12 @@ class HttpClientsImpl implements HttpClients {
       throw new DeveloperError(
         'leyyo.http.client.unknown',
         `No HTTP client is attached as "${name}"; attach one with new HttpClient({ name, baseUrl }).attach()`,
-        { name, attached: [...this._clients.keys()] },
+        {
+          name,
+          attached: [...this._clients.keys()],
+          hint: 'A package that is given an HTTP client by name finds it in httpClients, where only the clients the application attached are kept.',
+          fix: `Attach a client with that name at the start of the application:\nnew HttpClient({ name: '${name}', baseUrl: config.get(XConfig).url }).attach();\nor pass the name of a client that is attached (see attached).`,
+        },
       );
     }
     return client;
@@ -58,7 +63,11 @@ class HttpClientsImpl implements HttpClients {
       throw new DeveloperError(
         'leyyo.http.client.name-taken',
         `An HTTP client is attached as "${client.name}" already; give each client its own name`,
-        { name: client.name },
+        {
+          name: client.name,
+          hint: 'httpClients keeps one client per name, so a package given the name always finds the same client.',
+          fix: "Give each attached client its own name: new HttpClient({ name: 'orders-admin', baseUrl }).attach(); attach a client once and reuse it.",
+        },
       );
     }
     this._clients.set(client.name, client);

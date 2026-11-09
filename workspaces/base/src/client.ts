@@ -161,7 +161,11 @@ export class HttpClient {
       throw new DeveloperError(
         'leyyo.http.client.invalid-base-url',
         `baseUrl must be an http(s) address without a query: ${config.baseUrl}`,
-        { baseUrl: config.baseUrl },
+        {
+          baseUrl: config.baseUrl,
+          hint: 'baseUrl is the root every path of the client is added to; a query or a fragment would be lost and another scheme cannot be sent.',
+          fix: "Give the address of the target service from the config of the environment, http(s)://host[:port][/base-path] without ?query or #fragment:\nnew HttpClient({ name: 'orders', baseUrl: config.get(OrdersConfig).url })",
+        },
       );
     }
     checkOptions(config.timeoutMs, config.durationThreshold);
@@ -170,7 +174,11 @@ export class HttpClient {
       throw new DeveloperError(
         'leyyo.http.client.conflicting-auth',
         'Give either tokenProvider or basicAuth; both write the Authorization header',
-        { baseUrl: config.baseUrl },
+        {
+          baseUrl: config.baseUrl,
+          hint: 'A request carries one Authorization header, so a client authenticates either with a bearer token or with Basic credentials.',
+          fix: 'Keep one of them: new HttpClient({ baseUrl, tokenProvider: oidcClientCredentials({ ... }) }) for a token, or new HttpClient({ baseUrl, basicAuth: () => credentials }) for Basic; for both kinds of target, use two clients.',
+        },
       );
     }
     if (config.basicAuth !== undefined && typeof config.basicAuth !== 'function') {
@@ -261,7 +269,11 @@ export class HttpClient {
       throw new DeveloperError(
         'leyyo.http.client.missing-timeout',
         'Give a timeoutMs to the request, the client or the provider',
-        { baseUrl: this.baseUrl },
+        {
+          baseUrl: this.baseUrl,
+          hint: 'A request without a time limit can hang forever; the timeout is taken from the request, then the client, then the provider of the http-client area.',
+          fix: "Give it at one of the levels:\nclient.get('/orders', { timeoutMs: 5_000 })\nnew HttpClient({ baseUrl, timeoutMs: 5_000 })\nAxiosProvider.create().client({ timeoutMs: 5_000 }) (the default of every client)",
+        },
       );
     }
     const threshold =
@@ -310,7 +322,11 @@ export class HttpClient {
       throw new DeveloperError(
         'leyyo.http.client.absolute-path',
         `The path is below baseUrl, not an address of its own: ${path}`,
-        { path },
+        {
+          path,
+          hint: 'An HttpClient calls one target service; its paths are added to baseUrl, so the token and the context never reach another host.',
+          fix: "Pass the path below baseUrl, e.g. client.get('/orders/42'); for another host create a client of its own: new HttpClient({ name: 'other', baseUrl }).",
+        },
       );
     }
     return path === '' ? this.baseUrl : `${this.baseUrl}/${path.replace(/^\/+/, '')}`;
@@ -365,7 +381,11 @@ function checkHeaders(headers: Readonly<Record<string, string>> | undefined): vo
       throw new DeveloperError(
         'leyyo.http.client.reserved-header',
         `${name} is written by the client (tokenProvider, basicAuth, the context); never set it by hand`,
-        { header: name },
+        {
+          header: name,
+          hint: `The client writes ${name} itself (the token or Basic credentials, the correlation id of the context), so a hand-written value would be lost or leak to the target.`,
+          fix: 'Remove the header from headers; for authorization give tokenProvider or basicAuth to new HttpClient({ ... }), the correlation id comes from the context (shouldSendCorrelationId: false leaves it out).',
+        },
       );
     }
   }
@@ -380,7 +400,11 @@ function basicHeader(credentials: BasicCredentials, baseUrl: string): string {
     throw new DeveloperError(
       'leyyo.http.client.invalid-basic-auth',
       'The user of Basic authentication cannot hold a colon',
-      { baseUrl },
+      {
+        baseUrl,
+        hint: 'Basic authentication joins the user and the password with a colon (RFC 7617), so a colon in the user would split it at the wrong place.',
+        fix: 'Use a user without a colon (the password may hold one); check the user in the config or the secret that basicAuth reads.',
+      },
     );
   }
   const bytes = ENCODER.encode(`${credentials.user}:${credentials.password}`);
