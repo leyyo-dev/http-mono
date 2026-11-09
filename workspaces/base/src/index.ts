@@ -17,6 +17,7 @@ export {
   type QueryValue,
   type TokenProvider,
 } from './client.ts';
+export { httpClients, type HttpClients } from './clients.ts';
 export {
   Duration,
   Remote,

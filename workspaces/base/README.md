@@ -28,7 +28,8 @@
 
 The `http-client` area of the Leyyo platform for Node.js: `HttpClient`, one per target service,
 its errors and the base of the providers that send its requests. An application attaches one
-provider (`@leyyo/http-axios`) and creates the clients.
+provider (`@leyyo/http-axios`, `-undici`, `-got`, `-ky`, `-superagent` or `-fetch`) and creates the
+clients.
 
 ```ts
 import { AxiosProvider } from '@leyyo/http-axios';
@@ -54,6 +55,22 @@ const res = await orders.http.get<Order>(`/orders/${orderId}`, { query: { expand
 res.status; // 200
 res.body; // the parsed JSON
 ```
+
+## Clients by name
+
+A client the application attaches is kept in `httpClients` under its `name` (`main` when it gives
+none), so a package that is given a client by name finds it there (the leyyo `prv` rule):
+
+```ts
+new HttpClient({ name: 'panel', baseUrl: config.get(PanelConfig).baseUrl }).attach();
+
+httpClients.get('panel'); // a developer error when none is attached under the name
+httpClients.find('panel'); // undefined when none is
+httpClients.list();
+```
+
+Only the application attaches; a second client with a taken name is
+`leyyo.http.client.name-taken`. The clients of `@Remote` classes are not in the pool.
 
 ## Requests
 

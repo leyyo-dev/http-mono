@@ -1,0 +1,44 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+░██         ░██      ░██                    ░██
+░██         ░██      ░██                    ░██
+░████████░████████░████████░████████        ░██    ░██░██    ░██
+░██    ░██  ░██      ░██   ░██    ░██░██████░██   ░██ ░██    ░██
+░██    ░██  ░██      ░██   ░██    ░██       ░███████  ░██    ░██
+░██    ░██  ░██      ░██   ░███   ░██       ░██   ░██ ░██   ░███
+░██    ░██   ░████    ░████░██░█████        ░██    ░██ ░█████░██
+                           ░██                               ░██
+                           ░██                         ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 http
+🟩 http-client
+🟩 ky
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/http-ky
+
+The ky provider of the Leyyo `http-client` area: `HttpClient` of `@leyyo/http` sends through ky,
+over the `fetch` of Node.js. It is the only package that installs ky; applications that need ky
+itself import it from here (`import { ky } from '@leyyo/http-ky'`), never from `ky`.
+
+```ts
+import { KyProvider } from '@leyyo/http-ky';
+
+KyProvider.create()
+  .ky({ redirect: 'manual' }) // options of ky.create
+  .client({ timeoutMs: 5000 }) // defaults of every HttpClient
+  .attach();
+```
+
+`HttpClient` sets the address, `method`, `headers`, `body`, `json`, `timeout`, `signal`, `retry` and
+`throwHttpErrors` on every request (`LEYYO_KY_OPTIONS`); given to `.ky(...)`, they are ignored and
+the start warns. Retries are off: `@Retry` of a remote owns them. `native` is the ky instance.

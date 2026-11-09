@@ -1,9 +1,9 @@
 # Workspaces
 
-- @leyyo/http-core - core if needed
-- @leyyo/http-axios
+- @leyyo/http - the `http-client` area, `HttpClient`, `httpClients`, remotes
+- @leyyo/http-axios - npm > axios
 - @leyyo/http-undici - npm > undici
 - @leyyo/http-got - npm > got
 - @leyyo/http-ky - npm > ky
 - @leyyo/http-superagent - npm > superagent
-- @leyyo/http-node-fetch - npm > node-fetch
+- @leyyo/http-fetch - the fetch of Node.js (in place of node-fetch, decided 2026-11-09)

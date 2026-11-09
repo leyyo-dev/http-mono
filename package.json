@@ -23,7 +23,12 @@
   "type": "module",
   "workspaces": [
     "workspaces/base",
-    "workspaces/axios"
+    "workspaces/axios",
+    "workspaces/undici",
+    "workspaces/got",
+    "workspaces/ky",
+    "workspaces/superagent",
+    "workspaces/fetch"
   ],
   "engines": {
     "node": ">=26"

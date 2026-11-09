@@ -1,5 +1,6 @@
 import type { BaseError } from '@leyyo/core';
 import {
+  attachGuard,
   correlation,
   DeveloperError,
   type ErrorParams,
@@ -16,6 +17,7 @@ import {
   HttpClientNetworkError,
   HttpClientTimeoutError,
 } from './errors.ts';
+import { httpClients } from './clients.ts';
 import { httpClientMetrics } from './metrics.ts';
 import {
   checkOptions,
@@ -177,6 +179,18 @@ export class HttpClient {
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
     this.name = config.name ?? 'main';
     this._config = config;
+  }
+
+  /**
+   * Keeps the client in `httpClients` under its name, so packages are given it by name
+   * (`httpClients.get('panel')`); only the application attaches (`prv.6.5`).
+   * @throws {DeveloperError} `leyyo.http.client.name-taken`,
+   * `leyyo.core.pool.attach-from-package`, `leyyo.core.pool.attach-in-construction`.
+   */
+  attach(): this {
+    attachGuard.check({ kind: 'HTTP client', name: this.name, owner: '@leyyo/http' });
+    httpClients.add(this);
+    return this;
   }
 
   /** `GET` of `path`, below `baseUrl`. */

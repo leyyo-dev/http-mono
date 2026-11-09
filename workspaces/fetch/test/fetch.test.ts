@@ -1,0 +1,4 @@
+import { FetchProvider } from '@leyyo/http-fetch';
+import { httpClientSuite } from '@leyyo/http/testing';
+
+httpClientSuite(1, (client) => FetchProvider.create().client(client).attach());
