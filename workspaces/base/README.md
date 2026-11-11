@@ -179,6 +179,10 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   is a developer error.
 - A route the class really writes (not `return contract(input)`) runs as it is.
 
+## Call endpoints on the hub
+
+The routes of every `@Remote` class are reported on the hub as client call endpoints (leyyo/common-mono `docs/hooks.md`, section 9): `http.endpoint-declared` at bootstrap, when the config gives their addresses (or at their first call), and `http.endpoint-observed` at the first call of each route. The target is the path the service serves, the path of `baseUrl` with the route's template (`/order-service/orders/:orderId`), so the central application matches it with the server's report; `source` is the class name. Calls made with a bare `HttpClient` have no template and are not reported.
+
 ## Metrics
 
 When the application has imported `@leyyo/app-infra`, `HttpClientHost` attaches

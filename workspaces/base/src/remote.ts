@@ -22,6 +22,7 @@ import {
 } from './client.ts';
 import { HttpClientBodyError, HttpClientNetworkError, HttpClientTimeoutError } from './errors.ts';
 import { checkOptions, type DurationThreshold } from './provider.ts';
+import { remoteEndpoints } from './remote-endpoints.ts';
 
 /** Options of `@Remote`: those of `HttpClient`, with a `baseUrl` that may be read late. */
 export interface RemoteOptions extends Omit<HttpClientConfig, 'baseUrl'> {
@@ -167,6 +168,7 @@ function install(cls: AnyClass, options: RemoteOptions): void {
       },
     );
   }
+  remoteEndpoints.add(cls, routes, options.baseUrl);
   let client: HttpClient | undefined;
   const clientOf = (): HttpClient => {
     const { baseUrl, ...rest } = options;
@@ -213,6 +215,7 @@ function install(cls: AnyClass, options: RemoteOptions): void {
             }
           }
         }
+        remoteEndpoints.observe(cls, route.member);
         return send(clientOf(), call, input);
       },
       writable: true,

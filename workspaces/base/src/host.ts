@@ -1,5 +1,6 @@
 import { Injectable, OnBootstrap, packageGuard } from '@leyyo/core';
 import { httpClientMetrics } from './metrics.ts';
+import { remoteEndpoints } from './remote-endpoints.ts';
 
 /**
  * Puts the HTTP clients into the lifecycle: when the application has imported `@leyyo/app-infra`,
@@ -15,6 +16,8 @@ export class HttpClientHost {
    */
   @OnBootstrap()
   async attach(): Promise<void> {
+    // The routes of the remotes go up as client call endpoints, now that the config is loaded.
+    remoteEndpoints.declareAll();
     if (!packageGuard.has('@leyyo/app-infra')) {
       return;
     }
