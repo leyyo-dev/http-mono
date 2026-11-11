@@ -1,7 +1,15 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { asl, ConflictError, correlation, ErrorDef, NotFoundError, provider } from '@leyyo/core';
+import {
+  asl,
+  ConflictError,
+  correlation,
+  ErrorDef,
+  errorServices,
+  NotFoundError,
+  provider,
+} from '@leyyo/core';
 import {
   DURATION_HEADER_KEY,
   DURATION_KIND_HEADER_KEY,
@@ -68,7 +76,11 @@ async function answer(request: IncomingMessage, response: ServerResponse): Promi
       response.end('no such order');
       return;
     case '/api/locked':
-      json(409, new SuiteLockedError({ orderId: 7 }).toPublicJSON());
+      json(409, {
+        ...new SuiteLockedError({ orderId: 7 }).toPublicJSON(),
+        time: Date.now(),
+        services: ['stock-service', 'order-service'],
+      });
       return;
     case '/api/unknown':
       json(409, { name: 'StrangerError', message: 'a stranger', params: {} });
@@ -244,6 +256,14 @@ export function httpClientSuite(
         controller.abort();
       }, 20);
       await expect(pending).rejects.toBeInstanceOf(HttpClientCanceledError);
+    });
+
+    it(`${id(3, 6)} the services of the answer stay with the revived error`, async () => {
+      const locked: unknown = await client.get('/locked').catch((e: unknown) => e);
+      expect(errorServices.find(locked as SuiteLockedError)).toEqual([
+        'stock-service',
+        'order-service',
+      ]);
     });
   });
 }

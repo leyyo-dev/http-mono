@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/http-fetch",
-  "version": "4.1.22",
+  "version": "4.1.23",
   "description": "The fetch provider of the Leyyo http-client area: the fetch of Node.js, without a library",
   "keywords": [
     "leyyo",
@@ -55,11 +55,11 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.127",
+    "@leyyo/core": "^4.1.164",
     "@leyyo/http": "^4.1.20"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.127",
+    "@leyyo/core": "^4.1.164",
     "@leyyo/http": "*"
   }
 }
