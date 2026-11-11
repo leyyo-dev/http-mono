@@ -31,6 +31,12 @@ export interface RemoteOptions extends Omit<HttpClientConfig, 'baseUrl'> {
    * is loaded: `() => config.get(OrdersConfig).baseUrl`.
    */
   readonly baseUrl: string | (() => string);
+  /**
+   * The name of the service it calls (`order-service`), reported on the hub as the `remote` of its
+   * call endpoints; the first segment of the path of `baseUrl` (its context path,
+   * `http://order-service:8040/order-service`) when not given.
+   */
+  readonly remote?: string;
 }
 
 /** Options of `@Retry`. */
@@ -168,9 +174,10 @@ function install(cls: AnyClass, options: RemoteOptions): void {
       },
     );
   }
-  remoteEndpoints.add(cls, routes, options.baseUrl);
+  remoteEndpoints.add(cls, routes, options.baseUrl, options.remote);
   let client: HttpClient | undefined;
   const clientOf = (): HttpClient => {
+    // `remote` stays in `rest`: the client has no use for it and leaves it.
     const { baseUrl, ...rest } = options;
     client ??= new HttpClient({
       name: cls.name,

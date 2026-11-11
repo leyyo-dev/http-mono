@@ -15,6 +15,8 @@ interface RemoteReport {
   readonly routes: readonly HttpRoute[];
   /** The address of the service; a function is read late, after the config is loaded. */
   readonly baseUrl: string | (() => string);
+  /** The service it calls, when the remote names it. */
+  readonly remote: string | undefined;
   /** The observer of each route by its member, once declared. */
   observers?: Map<string, () => void>;
 }
@@ -27,7 +29,12 @@ interface RemoteReport {
  */
 export interface RemoteEndpoints {
   /** Remembers the routes of a `@Remote` class; `@Remote` calls it. */
-  add(cls: AnyClass, routes: readonly HttpRoute[], baseUrl: string | (() => string)): void;
+  add(
+    cls: AnyClass,
+    routes: readonly HttpRoute[],
+    baseUrl: string | (() => string),
+    remote?: string,
+  ): void;
   /** Declares the routes of every `@Remote` class not declared yet; the host does it at bootstrap. */
   declareAll(): void;
   /** Marks a route used: declares its class first when needed. */
@@ -41,8 +48,13 @@ const log = logger.named('leyyo.http.RemoteEndpoints');
 class RemoteEndpointsImpl implements RemoteEndpoints {
   private readonly _reports = new Map<AnyClass, RemoteReport>();
 
-  add(cls: AnyClass, routes: readonly HttpRoute[], baseUrl: string | (() => string)): void {
-    this._reports.set(cls, { cls, routes, baseUrl });
+  add(
+    cls: AnyClass,
+    routes: readonly HttpRoute[],
+    baseUrl: string | (() => string),
+    remote?: string,
+  ): void {
+    this._reports.set(cls, { cls, routes, baseUrl, remote });
   }
 
   declareAll(): void {
@@ -82,6 +94,7 @@ class RemoteEndpointsImpl implements RemoteEndpoints {
       return undefined;
     }
     const tech = provider.find(HttpClientProvider)?.tech ?? 'unknown';
+    const remote = report.remote ?? this._remoteOf(basePath);
     const observers = new Map<string, () => void>();
     for (const route of report.routes) {
       const endpoint: CallEndpointInput = {
@@ -91,12 +104,22 @@ class RemoteEndpointsImpl implements RemoteEndpoints {
         method: route.method,
         target: joinPath(basePath, route.path),
         source: report.cls.name,
+        ...(remote === undefined ? {} : { remote }),
       };
       callEndpointTool.declare(endpoint);
       observers.set(route.member, callEndpointTool.observer(endpoint));
     }
     report.observers = observers;
     return observers;
+  }
+
+  /**
+   * The service of a base path: its first segment, the context path of the service, which is its
+   * name (leyyo rule `inf.2.6`); none for a base path without one.
+   */
+  private _remoteOf(basePath: string): string | undefined {
+    const [first] = basePath.split('/').filter((part) => part !== '');
+    return first === undefined || first === '' ? undefined : decodeURIComponent(first);
   }
 }
 

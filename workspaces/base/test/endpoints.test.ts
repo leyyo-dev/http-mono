@@ -97,6 +97,8 @@ describe('[7.1] call endpoints', () => {
     assert.equal(first.data['method'], 'GET');
     assert.equal(first.data['source'], 'ItemRemote');
     assert.equal(first.data['tech'], 'fake');
+    // The service it calls: the first segment of the path of baseUrl, its context path.
+    assert.equal(first.data['remote'], 'item-service');
   });
 
   test('[7.1.2] the first call is observed once; a call before bootstrap declares first', async () => {
@@ -109,5 +111,28 @@ describe('[7.1] call endpoints', () => {
       sent.map((s) => s.channel),
       ['http.endpoint-declared', 'http.endpoint-observed'],
     );
+  });
+
+  test('[7.1.3] the remote option names the service; a base path without a segment names none', async () => {
+    @HttpApi('/carts')
+    class CartApi {
+      @Get()
+      @Output('integer')
+      list(): Promise<number> {
+        return contract();
+      }
+    }
+    @Remote({ baseUrl: 'http://cart-api.local/v2', remote: 'cart-service' })
+    class CartRemote extends CartApi {}
+    @Remote({ baseUrl: 'http://stock.local' })
+    class StockRemote extends CartApi {}
+    const sent = central();
+    FakeProvider.create().attach();
+    await new HttpClientHost().attach();
+    const remoteOf = (source: string): unknown =>
+      sent.find((s) => s.data['source'] === source)?.data['remote'];
+    assert.equal(remoteOf(CartRemote.name), 'cart-service');
+    assert.equal(remoteOf(StockRemote.name), undefined);
+    assert.ok(sent.some((s) => s.data['source'] === StockRemote.name));
   });
 });
