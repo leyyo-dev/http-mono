@@ -13,6 +13,7 @@ import {
   type UniversalDecorator,
 } from '@leyyo/core';
 import { mediaVersion, routesOf, sourcesOf, type HttpRoute } from '@leyyo/common-http';
+import { retryTool } from '@leyyo/util-retry';
 import {
   HttpClient,
   type HttpClientConfig,
@@ -314,7 +315,7 @@ async function* events(client: HttpClient, call: RemoteCall, input: unknown): As
         throw e;
       }
       failures++;
-      await httpRetry.wait(retryMs);
+      await retryTool.wait(retryMs);
     } finally {
       controller.abort();
     }

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/http",
-  "version": "4.1.30",
+  "version": "4.1.31",
   "description": "The http-client area of the Leyyo platform for Node.js: HttpClient, its errors and the base of its providers",
   "keywords": [
     "leyyo",
@@ -62,6 +62,7 @@
   "peerDependencies": {
     "@leyyo/core": "^4.1.212",
     "@leyyo/common-http": "^4.1.212",
+    "@leyyo/util-retry": "^4.1.15",
     "vitest": "^5.0.0",
     "@leyyo/app-infra": "^0.1.31"
   },
@@ -76,6 +77,7 @@
   "devDependencies": {
     "@leyyo/core": "^4.1.212",
     "@leyyo/common-http": "^4.1.212",
+    "@leyyo/util-retry": "^4.1.15",
     "@leyyo/app-infra": "^0.1.31"
   }
 }

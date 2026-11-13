@@ -4,6 +4,7 @@ import {
   GatewayTimeoutError,
   ServiceUnavailableError,
 } from '@leyyo/core';
+import { retryTool, type RetryOptions as UtilRetryOptions } from '@leyyo/util-retry';
 import {
   HttpClientBodyError,
   HttpClientCanceledError,
@@ -14,19 +15,13 @@ import { checkOptions, type HttpMethod } from './provider.ts';
 
 /**
  * How a request is tried again: the options of `@Retry`, of `HttpClient` (`retry`) and of one
- * request. A request is tried again when the server could not be reached, did not answer in time,
- * or answered 502, 503 or 504; after `delayMs` doubled every time, or the server's `Retry-After`.
+ * request, on the options of `@leyyo/util-retry`. A request is tried again when the server could
+ * not be reached, did not answer in time, or answered 502, 503 or 504; after `delayMs` doubled
+ * every time (unless `isBackoff` is `false`), or the server's `Retry-After`.
  */
-export interface RetryOptions {
+export interface RetryOptions extends UtilRetryOptions {
   /** Tries after the first one, 1 to 10. */
   readonly times: number;
-  /** The wait before the first try again; doubled every time. 100 ms by default. */
-  readonly delayMs?: number;
-  /**
-   * The longest wait: a doubled delay stops growing there, and a `Retry-After` of the server
-   * longer than it ends the tries (the error is thrown). 30 000 ms by default.
-   */
-  readonly maxDelayMs?: number;
   /**
    * The methods that are tried again; `GET`, `HEAD`, `PUT`, `DELETE` and `OPTIONS` by default,
    * which change nothing when they arrive twice. Add `POST` or `PATCH` only when the service makes
@@ -43,7 +38,11 @@ interface RetryCall {
   readonly signal: AbortSignal | undefined;
 }
 
-/** The retry policy of every request, of `HttpClient` and of `@Remote` alike. */
+/**
+ * The retry policy of every request, of `HttpClient` and of `@Remote` alike: the HTTP part (which
+ * methods and failures retry, the `Retry-After` of an answer); the tries, delays and waits are
+ * `retryTool` of `@leyyo/util-retry`.
+ */
 export interface HttpRetry {
   /** Methods that change nothing when they arrive twice; tried again by default. */
   readonly idempotentMethods: readonly HttpMethod[];
@@ -64,13 +63,9 @@ export interface HttpRetry {
    * @throws {HttpClientCanceledError} the signal canceled the request while it waited.
    */
   run<R>(options: RetryOptions, call: RetryCall, attempt: () => Promise<R>): Promise<R>;
-  /** Waits `ms`; a signal that aborts ends the wait early. */
-  wait(ms: number, signal?: AbortSignal): Promise<void>;
 }
 
 const MAX_TIMES = 10;
-const DELAY_MS = 100;
-const MAX_DELAY_MS = 30_000;
 
 class HttpRetryImpl implements HttpRetry {
   readonly idempotentMethods: readonly HttpMethod[] = ['GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS'];
@@ -114,62 +109,21 @@ class HttpRetryImpl implements HttpRetry {
   }
 
   mark<E extends object>(error: E, headers: Readonly<Record<string, string>>): E {
-    const ms = this._afterOf(headers['retry-after']);
+    const ms = retryTool.afterOf(headers['retry-after']);
     if (ms !== undefined) {
       this._retryAfter.set(error, ms);
     }
     return error;
   }
 
-  async run<R>(options: RetryOptions, call: RetryCall, attempt: () => Promise<R>): Promise<R> {
-    const maxDelayMs = options.maxDelayMs ?? MAX_DELAY_MS;
-    for (let tries = 0; ; tries++) {
-      try {
-        return await attempt();
-      } catch (e) {
-        if (tries >= options.times || !this.isRetryable(e)) {
-          throw e;
-        }
-        const asked = typeof e === 'object' && e !== null ? this._retryAfter.get(e) : undefined;
-        if (asked !== undefined && asked > maxDelayMs) {
-          throw e;
-        }
-        const delayMs = asked ?? Math.min((options.delayMs ?? DELAY_MS) * 2 ** tries, maxDelayMs);
-        await this.wait(delayMs, call.signal);
-        if (call.signal?.aborted === true) {
-          throw new HttpClientCanceledError({ method: call.method, url: call.url() });
-        }
-      }
-    }
-  }
-
-  wait(ms: number, signal?: AbortSignal): Promise<void> {
-    return new Promise((resolve) => {
-      if (signal?.aborted === true) {
-        resolve();
-        return;
-      }
-      const done = (): void => {
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', done);
-        resolve();
-      };
-      const timer = setTimeout(done, ms);
-      signal?.addEventListener('abort', done, { once: true });
+  run<R>(options: RetryOptions, call: RetryCall, attempt: () => Promise<R>): Promise<R> {
+    return retryTool.run(() => attempt(), {
+      ...options,
+      isRetryable: (e) => this.isRetryable(e),
+      waitOf: (e) => (typeof e === 'object' && e !== null ? this._retryAfter.get(e) : undefined),
+      signal: call.signal,
+      aborted: () => new HttpClientCanceledError({ method: call.method, url: call.url() }),
     });
-  }
-
-  /** The milliseconds of a `Retry-After`: seconds, or an HTTP date; `undefined` when unreadable. */
-  private _afterOf(value: string | undefined): number | undefined {
-    if (value === undefined) {
-      return undefined;
-    }
-    const text = value.trim();
-    if (/^\d+$/.test(text)) {
-      return Number(text) * 1000;
-    }
-    const at = Date.parse(text);
-    return Number.isNaN(at) ? undefined : Math.max(0, at - Date.now());
   }
 }
 

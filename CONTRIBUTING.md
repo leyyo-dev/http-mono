@@ -14,6 +14,10 @@ runs needs it.
   (leyyo/common-mono publishes them). It and `@leyyo/http`
   are peer dependencies of every provider, and dev dependencies for its own tests; `@leyyo/http`
   is linked from `workspaces/base` (`"*"`).
+- `@leyyo/util-retry` (leyyo/util-mono) is a peer and a dev dependency of `@leyyo/http`: `httpRetry`
+  keeps the HTTP part (methods, retryable failures and statuses, `HttpClientBodyError`, the
+  `Retry-After` of an answer, streams) and runs the tries with `retryTool`. Retries are never
+  written again here (the leyyo `prd.5.4` rule); other areas use `@leyyo/util-retry` for their own.
 - A provider package is the only one that installs its library, and re-exports it.
 - Inside this repository packages resolve to their source through the `@leyyo/http-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.

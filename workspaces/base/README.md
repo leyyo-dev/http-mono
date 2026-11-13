@@ -119,12 +119,13 @@ Only the application attaches; a second client with a taken name is
   they arrive twice), other methods go once; on a request it wins over the client's, `false` sends
   it once. A request's own retry of a method its `methods` leave out is a developer error
   (`leyyo.http.client.unsafe-retry`): name `POST` or `PATCH` only when the service makes them safe
-  (an idempotency key). It waits `delayMs` (100 ms) doubled every time, up to `maxDelayMs`
-  (30 seconds), or the `Retry-After` of the answer (seconds or a date); a `Retry-After` longer than
+  (an idempotency key). It waits `delayMs` (100 ms) doubled every time (`isBackoff: false`
+  keeps it), up to `maxDelayMs` (30 seconds), or the `Retry-After` of the answer (seconds or a date); a `Retry-After` longer than
   `maxDelayMs` ends the tries. `times` is 1 to 10. Every try is measured on its own, gets its
   token again, and the error of the last one is thrown; a signal that aborts during a wait throws
   `HttpClientCanceledError`. `stream` tries again only until the headers came, and a request
-  whose body is a stream is never sent again. `@Retry` and `@Remote` use the same policy.
+  whose body is a stream is never sent again. `@Retry` and `@Remote` use the same policy. The tries, delays and waits are
+  `retryTool` of `@leyyo/util-retry` (a peer dependency); this package keeps only what is HTTP.
   ```ts
   const orders = new HttpClient({ baseUrl, timeoutMs: 3000, retry: { times: 2 } });
   await orders.get('/orders/7'); // up to 3 tries

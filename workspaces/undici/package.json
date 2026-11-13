@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/http-undici",
-  "version": "4.1.30",
+  "version": "4.1.31",
   "description": "The undici provider of the Leyyo http-client area; the only package that installs undici",
   "keywords": [
     "leyyo",
