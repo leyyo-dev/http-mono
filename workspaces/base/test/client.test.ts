@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   asl,
   BadRequestError,
@@ -395,7 +395,10 @@ describe('[1.6] retries', () => {
     answers(fake, [status(503)]);
     await expect(client.put('/a', chunks())).rejects.toBeInstanceOf(ServiceUnavailableError);
     expect(fake.sent).toHaveLength(2);
-    const slow = new HttpClient({ baseUrl: 'http://gw', retry: { times: 2, delayMs: 60_000 } });
+    const slow = new HttpClient({
+      baseUrl: 'http://gw',
+      retry: { times: 2, delayMs: 60_000, jitter: 'none' },
+    });
     const controller = new AbortController();
     answers(fake, [status(503)]);
     const pending = slow.get('/a', { signal: controller.signal });
@@ -422,5 +425,26 @@ describe('[1.6] retries', () => {
     expect(of({ times: 1, methods: [] })).toBe('leyyo.http.client.invalid-retry');
     expect(of({ times: 1, delayMs: 0 })).toBe('leyyo.http.client.invalid-options');
     expect(of({ times: 1, maxDelayMs: 1.5 })).toBe('leyyo.http.client.invalid-options');
+  });
+
+  it('[1.6.8] the waits are fully jittered by default; jitter is checked with the client', async () => {
+    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      // A delay of a minute would outlast the test; the full jitter with random 0 waits nothing.
+      const client = new HttpClient({ baseUrl: 'http://gw', retry: { times: 1, delayMs: 60_000 } });
+      answers(fake, [status(503)]);
+      expect((await client.get('/a')).status).toBe(200);
+      expect(fake.sent).toHaveLength(2);
+      expect(random).toHaveBeenCalled();
+    } finally {
+      random.mockRestore();
+    }
+    const of = (retry: object): string | undefined =>
+      codeOf(() => new HttpClient({ baseUrl: 'http://gw', retry: retry as { times: number } }));
+    expect(of({ times: 1, jitter: 'none' })).toBeUndefined();
+    expect(of({ times: 1, jitter: 0.2 })).toBeUndefined();
+    expect(of({ times: 1, jitter: 1.5 })).toBe('leyyo.util.retry.invalid-options');
+    expect(of({ times: 1, jitter: 'half' })).toBe('leyyo.util.retry.invalid-options');
   });
 });

@@ -119,9 +119,12 @@ Only the application attaches; a second client with a taken name is
   they arrive twice), other methods go once; on a request it wins over the client's, `false` sends
   it once. A request's own retry of a method its `methods` leave out is a developer error
   (`leyyo.http.client.unsafe-retry`): name `POST` or `PATCH` only when the service makes them safe
-  (an idempotency key). It waits `delayMs` (100 ms) doubled every time (`isBackoff: false`
-  keeps it), up to `maxDelayMs` (30 seconds), or the `Retry-After` of the answer (seconds or a date); a `Retry-After` longer than
-  `maxDelayMs` ends the tries. `times` is 1 to 10. Every try is measured on its own, gets its
+  (an idempotency key). It waits a random time up to `delayMs` (100 ms) doubled every time
+  (`isBackoff: false` keeps it), at most `maxDelayMs` (30 seconds): the full jitter of
+  `@leyyo/util-retry` (its README has the formulas), so clients that failed together do not try
+  again together. `jitter: 'none'` waits the doubled delay exactly, a share such as `jitter: 0.2`
+  waits it ± 20 %. The `Retry-After` of the answer (seconds or a date) is waited as it is, never
+  jittered; a `Retry-After` longer than `maxDelayMs` ends the tries. `times` is 1 to 10. Every try is measured on its own, gets its
   token again, and the error of the last one is thrown; a signal that aborts during a wait throws
   `HttpClientCanceledError`. `stream` tries again only until the headers came, and a request
   whose body is a stream is never sent again. `@Retry` and `@Remote` use the same policy. The tries, delays and waits are
@@ -208,7 +211,7 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   revived.
 - `baseUrl` may be a function, read on the first call, after the config is loaded.
 - `@Timeout(ms)` and `@Duration({ warnMs, errorMs })` of a route win over the client.
-  `@Retry({ times, delayMs, maxDelayMs, methods })` of a route wins over the `retry` of `@Remote`;
+  `@Retry({ times, delayMs, maxDelayMs, jitter, methods })` of a route wins over the `retry` of `@Remote`;
   both are the `retry` of `HttpClient` (see Requests): a `GET`, `PUT` or `DELETE` is tried again
   on 502, 503, 504, a timeout or a network failure. `@Retry` on a `POST` or `PATCH` is a developer
   error (`leyyo.http.remote.unsafe-retry`) unless its `methods` name it.

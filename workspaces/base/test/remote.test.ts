@@ -365,6 +365,14 @@ describe('[2.2] route options and errors', () => {
     ).rejects.toBeInstanceOf(ServiceUnavailableError);
     expect(fake.sent).toHaveLength(5);
   });
+
+  it('[2.2.7] @Retry takes the jitter of @leyyo/util-retry and refuses a bad one', () => {
+    expect(() => Retry({ times: 1, jitter: 'none' })).not.toThrow();
+    expect(() => Retry({ times: 1, jitter: 0.2 })).not.toThrow();
+    expect(() => Retry({ times: 1, jitter: 2 })).toThrow(
+      expect.objectContaining({ code: 'leyyo.util.retry.invalid-options' }),
+    );
+  });
 });
 
 class NoteDto {

@@ -16,8 +16,9 @@ import { checkOptions, type HttpMethod } from './provider.ts';
 /**
  * How a request is tried again: the options of `@Retry`, of `HttpClient` (`retry`) and of one
  * request, on the options of `@leyyo/util-retry`. A request is tried again when the server could
- * not be reached, did not answer in time, or answered 502, 503 or 504; after `delayMs` doubled
- * every time (unless `isBackoff` is `false`), or the server's `Retry-After`.
+ * not be reached, did not answer in time, or answered 502, 503 or 504; after a random wait up to
+ * `delayMs` doubled every time (unless `isBackoff` is `false`; `jitter` of the util options, full
+ * by default), or the server's `Retry-After` as it is.
  */
 export interface RetryOptions extends UtilRetryOptions {
   /** Tries after the first one, 1 to 10. */
@@ -48,7 +49,8 @@ export interface HttpRetry {
   readonly idempotentMethods: readonly HttpMethod[];
   /**
    * Checks the options.
-   * @throws {DeveloperError} `leyyo.http.client.invalid-retry`, `leyyo.http.client.invalid-options`.
+   * @throws {DeveloperError} `leyyo.http.client.invalid-retry`, `leyyo.http.client.invalid-options`,
+   * `leyyo.util.retry.invalid-options` (a bad `jitter`).
    */
   check(options: RetryOptions): void;
   /** Whether the options try `method` again. */
@@ -89,6 +91,7 @@ class HttpRetryImpl implements HttpRetry {
         fix: "Leave methods out for GET, HEAD, PUT, DELETE and OPTIONS, or name them: { times: 2, methods: ['GET', 'POST'] }.",
       });
     }
+    retryTool.check(options);
   }
 
   allows(options: RetryOptions, method: HttpMethod): boolean {
