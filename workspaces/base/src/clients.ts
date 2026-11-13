@@ -3,7 +3,7 @@ import type { HttpClient } from './client.ts';
 
 /**
  * The clients the application attached, by name (`prv.6.4`): a package that is given a client
- * by name (`httpSchedulerNotifier('panel')`) reads it here. The clients a `@Remote` makes for
+ * by name reads it here. The clients a `@Remote` makes for
  * itself are not in it.
  */
 export interface HttpClients {
