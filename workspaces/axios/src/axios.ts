@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import axios, { AxiosError, type AxiosInstance, type CreateAxiosDefaults } from 'axios';
 import { logger, type ErrorParams, type ProviderFactory } from '@leyyo/core';
 import {
@@ -83,15 +84,7 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
         validateStatus: () => true,
         transformRequest: [(data: unknown) => data],
         transformResponse: [(data: unknown) => data],
-        ...(request.body === undefined
-          ? {}
-          : {
-              data: Buffer.from(
-                request.body.buffer,
-                request.body.byteOffset,
-                request.body.byteLength,
-              ),
-            }),
+        ...dataOf(request),
         ...(request.signal === undefined ? {} : { signal: request.signal }),
       });
       return {
@@ -122,15 +115,7 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
         transformRequest: [(data: unknown) => data],
         transformResponse: [(data: unknown) => data],
         signal: limit.signal,
-        ...(request.body === undefined
-          ? {}
-          : {
-              data: Buffer.from(
-                request.body.buffer,
-                request.body.byteOffset,
-                request.body.byteLength,
-              ),
-            }),
+        ...dataOf(request),
       });
       limit.headersCame();
       return {
@@ -166,4 +151,15 @@ function failure(e: unknown, request: HttpClientRequest): Error {
     return HttpClientTimeoutError.from(e, { ...params, timeoutMs: request.timeoutMs });
   }
   return HttpClientNetworkError.from(e, params);
+}
+
+/** The body of the request for axios: bytes as a Buffer, a stream as a Readable. */
+function dataOf(request: HttpClientRequest): { data?: Buffer | Readable } {
+  const body = request.body;
+  if (body === undefined) {
+    return {};
+  }
+  return body instanceof Uint8Array
+    ? { data: Buffer.from(body.buffer, body.byteOffset, body.byteLength) }
+    : { data: Readable.from(body) };
 }

@@ -10,6 +10,7 @@ import {
   type HttpClientSetupOptions,
   type HttpClientStreamReply,
 } from '@leyyo/http';
+import { Readable } from 'node:stream';
 import { Agent, request as undiciRequest } from 'undici';
 
 /** Options an undici setup collects. */
@@ -56,7 +57,11 @@ export class UndiciProvider extends HttpClientProvider<Agent> {
         method: request.method,
         headers: { ...request.headers },
         signal,
-        ...(request.body === undefined ? {} : { body: request.body }),
+        ...(request.body === undefined
+          ? {}
+          : {
+              body: request.body instanceof Uint8Array ? request.body : Readable.from(request.body),
+            }),
       });
       const headers: Record<string, string> = {};
       for (const [key, value] of Object.entries(res.headers)) {
@@ -88,7 +93,11 @@ export class UndiciProvider extends HttpClientProvider<Agent> {
         signal: limit.signal,
         // A stream may wait long for its next event; the limit ends at the headers.
         bodyTimeout: 0,
-        ...(request.body === undefined ? {} : { body: request.body }),
+        ...(request.body === undefined
+          ? {}
+          : {
+              body: request.body instanceof Uint8Array ? request.body : Readable.from(request.body),
+            }),
       });
       limit.headersCame();
       const headers: Record<string, string> = {};

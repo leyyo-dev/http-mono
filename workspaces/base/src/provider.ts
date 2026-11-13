@@ -41,7 +41,8 @@ export interface HttpClientRequest {
   readonly url: string;
   /** Header names as given, values as strings. */
   readonly headers: Readonly<Record<string, string>>;
-  readonly body?: Uint8Array;
+  /** The encoded body: bytes, or chunks sent as they come (an upload as a stream). */
+  readonly body?: Uint8Array | AsyncIterable<Uint8Array>;
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
 }
@@ -156,6 +157,32 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
         return fallback(e);
       },
     };
+  }
+
+  /**
+   * The request with its body as bytes, read whole when it is a stream: for a library that sends
+   * no stream.
+   */
+  protected async wholeBody(
+    request: HttpClientRequest,
+  ): Promise<HttpClientRequest & { readonly body?: Uint8Array }> {
+    const { body, ...rest } = request;
+    if (body === undefined) {
+      return rest;
+    }
+    if (body instanceof Uint8Array) {
+      return { ...rest, body };
+    }
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of body) {
+      chunks.push(chunk);
+    }
+    const whole = new Uint8Array(chunks.reduce((size, c) => size + c.length, 0));
+    chunks.reduce((at, c) => {
+      whole.set(c, at);
+      return at + c.length;
+    }, 0);
+    return { ...rest, body: whole };
   }
 
   /**

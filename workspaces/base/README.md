@@ -109,6 +109,10 @@ Only the application attaches; a second client with a taken name is
   duration is the time until them, and breaking off the loop ends the request. An error status is
   read whole and thrown like a request's; a connection that breaks while reading is
   `HttpClientNetworkError`.
+- A body that is an async iterable of bytes (a `Readable` of Node.js, a `ReadableStream`) is an
+  upload as a stream: sent as it comes, never read whole first (`application/octet-stream` unless
+  a `Content-Type` says otherwise). superagent cannot send a stream, so it reads it whole. A stream
+  is read once: a request with one is never sent again.
 
 ## Errors
 
@@ -129,7 +133,8 @@ body of an error answer goes to `sensitive`.
 Extend `HttpClientProvider` and its setup `HttpClientSetup` (the leyyo `prv` rule): `send(request)`
 gets the full URL, the headers, the encoded body, the timeout and the signal, answers every status
 as `{ status, headers, body }` and throws only the timeout, network and canceled errors.
-`stream(request)` reads the whole body through `send` by default; a library that can stream
+`request.body` is bytes or a stream of them (a library that cannot send a stream takes
+`this.wholeBody(request)`). `stream(request)` reads the whole body through `send` by default; a library that can stream
 overrides it, with `this.streamLimit(request)` for a time limit that ends at the headers and
 `this.bodyOf(...)` for the chunks. Run the shared tests in the provider's own tests:
 

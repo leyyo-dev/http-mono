@@ -75,7 +75,7 @@ const reply = (status: number, body?: unknown): HttpClientReply => ({
   body: body === undefined ? new Uint8Array() : ENCODER.encode(JSON.stringify(body)),
 });
 const textOf = (request: HttpClientRequest | undefined): string =>
-  new TextDecoder().decode(request?.body ?? new Uint8Array());
+  new TextDecoder().decode((request?.body as Uint8Array | undefined) ?? new Uint8Array());
 
 @ErrorDef({ message: 'Order {{orderId}} is locked', fqn: 'test.remote.OrderLockedError' })
 class OrderLockedError extends ConflictError {}

@@ -76,7 +76,7 @@ export class FetchProvider extends HttpClientProvider<typeof fetch> {
         method: request.method,
         headers: { ...request.headers },
         signal,
-        ...(request.body === undefined ? {} : { body: request.body }),
+        ...this._bodyOf(request),
       });
       const headers: Record<string, string> = {};
       res.headers.forEach((value, key) => {
@@ -100,7 +100,7 @@ export class FetchProvider extends HttpClientProvider<typeof fetch> {
         method: request.method,
         headers: { ...request.headers },
         signal: limit.signal,
-        ...(request.body === undefined ? {} : { body: request.body }),
+        ...this._bodyOf(request),
       });
       limit.headersCame();
       const headers: Record<string, string> = {};
@@ -128,5 +128,19 @@ export class FetchProvider extends HttpClientProvider<typeof fetch> {
       return HttpClientTimeoutError.from(e, { ...params, timeoutMs: request.timeoutMs });
     }
     return HttpClientNetworkError.from(e, params);
+  }
+
+  /** The body of the request; a stream goes as a `ReadableStream`, half duplex. */
+  private _bodyOf(request: HttpClientRequest): {
+    body?: NonNullable<RequestInit['body']>;
+    duplex?: 'half';
+  } {
+    const body = request.body;
+    if (body === undefined) {
+      return {};
+    }
+    return body instanceof Uint8Array
+      ? { body }
+      : { body: ReadableStream.from(body), duplex: 'half' };
   }
 }

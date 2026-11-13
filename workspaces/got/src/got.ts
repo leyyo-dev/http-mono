@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { logger, type ErrorParams, type ProviderFactory } from '@leyyo/core';
 import {
   HttpClientCanceledError,
@@ -77,7 +78,14 @@ export class GotProvider extends HttpClientProvider<Got> {
         throwHttpErrors: false,
         retry: { limit: 0 },
         timeout: { request: request.timeoutMs },
-        ...(request.body === undefined ? {} : { body: Buffer.from(request.body) }),
+        ...(request.body === undefined
+          ? {}
+          : {
+              body:
+                request.body instanceof Uint8Array
+                  ? Buffer.from(request.body)
+                  : Readable.from(request.body),
+            }),
         ...(request.signal === undefined ? {} : { signal: request.signal }),
       });
       const headers: Record<string, string> = {};
@@ -105,7 +113,14 @@ export class GotProvider extends HttpClientProvider<Got> {
         throwHttpErrors: false,
         retry: { limit: 0 },
         signal: limit.signal,
-        ...(request.body === undefined ? {} : { body: Buffer.from(request.body) }),
+        ...(request.body === undefined
+          ? {}
+          : {
+              body:
+                request.body instanceof Uint8Array
+                  ? Buffer.from(request.body)
+                  : Readable.from(request.body),
+            }),
       });
       const res = await new Promise<{
         statusCode: number;

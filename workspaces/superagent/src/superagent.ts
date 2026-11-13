@@ -57,7 +57,9 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
   }
 
   /** Sends the request with superagent; every status is an answer. */
-  async send(request: HttpClientRequest): Promise<HttpClientReply> {
+  /** Sends the request; superagent sends no stream, so a stream body is read whole first. */
+  async send(given: HttpClientRequest): Promise<HttpClientReply> {
+    const request = await this.wholeBody(given);
     const req = this._request(request);
     const onAbort = (): void => {
       req.abort();
@@ -77,7 +79,8 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
    * Gives the answer once its headers came, its body as it comes; the time limit runs until the
    * headers.
    */
-  override async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
+  override async stream(given: HttpClientRequest): Promise<HttpClientStreamReply> {
+    const request = await this.wholeBody(given);
     const limit = this.streamLimit(request);
     const fallback = (e: unknown): Error => this._failure(e, request);
     let req = this.native[this._methodOf(request)](request.url).set({ ...request.headers });
@@ -128,7 +131,7 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
   }
 
   /** The request of superagent: no error for a status, the body as bytes, the time limit. */
-  private _request(request: HttpClientRequest): SuperAgentRequest {
+  private _request(request: HttpClientRequest & { readonly body?: Uint8Array }): SuperAgentRequest {
     const req = this.native[this._methodOf(request)](request.url)
       .set({ ...request.headers })
       .ok(() => true)

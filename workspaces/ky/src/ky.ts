@@ -80,7 +80,7 @@ export class KyProvider extends HttpClientProvider<KyInstance> {
         timeout: request.timeoutMs,
         retry: 0,
         throwHttpErrors: false,
-        ...(request.body === undefined ? {} : { body: request.body }),
+        ...this._bodyOf(request),
         ...(request.signal === undefined ? {} : { signal: request.signal }),
       });
       const headers: Record<string, string> = {};
@@ -107,7 +107,7 @@ export class KyProvider extends HttpClientProvider<KyInstance> {
         retry: 0,
         throwHttpErrors: false,
         signal: limit.signal,
-        ...(request.body === undefined ? {} : { body: request.body }),
+        ...this._bodyOf(request),
       });
       limit.headersCame();
       const headers: Record<string, string> = {};
@@ -135,5 +135,19 @@ export class KyProvider extends HttpClientProvider<KyInstance> {
       return HttpClientTimeoutError.from(e, { ...params, timeoutMs: request.timeoutMs });
     }
     return HttpClientNetworkError.from(e, params);
+  }
+
+  /** The body of the request; a stream goes as a `ReadableStream`, half duplex. */
+  private _bodyOf(request: HttpClientRequest): {
+    body?: NonNullable<RequestInit['body']>;
+    duplex?: 'half';
+  } {
+    const body = request.body;
+    if (body === undefined) {
+      return {};
+    }
+    return body instanceof Uint8Array
+      ? { body }
+      : { body: ReadableStream.from(body), duplex: 'half' };
   }
 }

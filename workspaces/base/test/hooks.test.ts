@@ -58,7 +58,7 @@ const json = (status: number, body: unknown): HttpClientReply => ({
 });
 
 const textOf = (request: HttpClientRequest | undefined): string =>
-  new TextDecoder().decode(request?.body ?? new Uint8Array());
+  new TextDecoder().decode((request?.body as Uint8Array | undefined) ?? new Uint8Array());
 
 const wait = (ms: number): Promise<void> =>
   new Promise((resolve) => {

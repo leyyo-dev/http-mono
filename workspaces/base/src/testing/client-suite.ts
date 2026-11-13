@@ -53,6 +53,9 @@ async function readBody(request: IncomingMessage): Promise<string> {
 /** Whether the endless stream of the suite was closed after its reader broke off. */
 const streams = { isClosed: false };
 
+/** What the upload endpoint saw: whether its first chunk came before the client made the next. */
+const uploads = { isSecondMade: false, wasFirstEarly: false };
+
 async function answer(request: IncomingMessage, response: ServerResponse): Promise<void> {
   const path = (request.url ?? '/').split('?')[0] ?? '/';
   const json = (status: number, value: unknown): void => {
@@ -123,6 +126,19 @@ async function answer(request: IncomingMessage, response: ServerResponse): Promi
       });
       return;
     }
+    case '/api/upload': {
+      let text = '';
+      let isFirst = true;
+      for await (const chunk of request) {
+        if (isFirst) {
+          uploads.wasFirstEarly = !uploads.isSecondMade;
+          isFirst = false;
+        }
+        text += (chunk as Buffer).toString('utf8');
+      }
+      json(200, { text, contentType: request.headers['content-type'] });
+      return;
+    }
     case '/api/empty':
       response.writeHead(204);
       response.end();
@@ -149,10 +165,17 @@ function close(server: Server): Promise<void> {
   });
 }
 
+/** What a provider can do that the suite checks. */
+export interface HttpClientSuiteOptions {
+  /** Whether a body stream goes out as it comes; `false` for a library that reads it whole first. */
+  readonly streamsUploads?: boolean;
+}
+
 /** Runs the shared tests as file `file` of the provider's tests. */
 export function httpClientSuite(
   file: number,
   attach: (options: HttpClientOptions) => HttpClientProvider,
+  options: HttpClientSuiteOptions = {},
 ): void {
   const id = (suite: number, test?: number): string =>
     `[${String(file)}.${String(suite)}${test === undefined ? '' : `.${String(test)}`}]`;
@@ -282,6 +305,22 @@ export function httpClientSuite(
         break;
       }
       await expect.poll(() => streams.isClosed, { timeout: 1000 }).toBe(true);
+    });
+  });
+
+  describe(`${id(5)} uploads`, () => {
+    it(`${id(5, 1)} a body stream goes out as it comes, as octet-stream`, async () => {
+      uploads.isSecondMade = false;
+      uploads.wasFirstEarly = false;
+      async function* body(): AsyncGenerator<Uint8Array> {
+        yield new TextEncoder().encode('a');
+        await wait(80);
+        uploads.isSecondMade = true;
+        yield new TextEncoder().encode('b');
+      }
+      const answer = await client.post<{ text: string; contentType: string }>('/upload', body());
+      expect(answer.body).toEqual({ text: 'ab', contentType: 'application/octet-stream' });
+      expect(uploads.wasFirstEarly).toBe(options.streamsUploads ?? true);
     });
   });
 

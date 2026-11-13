@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/http-superagent",
-  "version": "4.1.26",
+  "version": "4.1.27",
   "description": "The superagent provider of the Leyyo http-client area; the only package that installs superagent",
   "keywords": [
     "leyyo",

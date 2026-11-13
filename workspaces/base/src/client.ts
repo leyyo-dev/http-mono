@@ -95,8 +95,11 @@ export interface HttpRequestOptions {
   readonly query?: Readonly<Record<string, QueryValue>>;
   readonly headers?: Readonly<Record<string, string>>;
   /**
-   * Sent as JSON; a `Uint8Array` or a string is sent as it is, a `FormData` as a multipart form.
-   * A string goes as `text/plain` unless a `Content-Type` header says otherwise.
+   * Sent as JSON; a `Uint8Array` or a string is sent as it is, a `FormData` as a multipart form,
+   * an async iterable of bytes (a `Readable` of Node.js, a `ReadableStream`) as it comes, without
+   * being read whole first (`application/octet-stream` by default). A string goes as `text/plain`
+   * unless a `Content-Type` header says otherwise. A stream is read once: the request is not sent
+   * again.
    */
   readonly body?: unknown;
   readonly timeoutMs?: number;
@@ -506,7 +509,7 @@ function headerOf(headers: Readonly<Record<string, string>>, name: string): stri
 async function encodeBody(
   body: unknown,
   headers: Record<string, string>,
-): Promise<Uint8Array | undefined> {
+): Promise<Uint8Array | AsyncIterable<Uint8Array> | undefined> {
   if (body === undefined) {
     return undefined;
   }
@@ -528,6 +531,13 @@ async function encodeBody(
       headers['Content-Type'] = 'text/plain; charset=utf-8';
     }
     return ENCODER.encode(body);
+  }
+  if (typeof body === 'object' && body !== null && Symbol.asyncIterator in body) {
+    // An upload as a stream (a Readable of Node.js, a ReadableStream): sent as it comes.
+    if (contentType === undefined) {
+      headers['Content-Type'] = 'application/octet-stream';
+    }
+    return body as AsyncIterable<Uint8Array>;
   }
   if (contentType === undefined) {
     headers['Content-Type'] = 'application/json';
