@@ -113,6 +113,26 @@ Only the application attaches; a second client with a taken name is
   upload as a stream: sent as it comes, never read whole first (`application/octet-stream` unless
   a `Content-Type` says otherwise). superagent cannot send a stream, so it reads it whole. A stream
   is read once: a request with one is never sent again.
+- `retry` tries a request again when the server could not be reached, did not answer in time, or
+  answered 502, 503 or 504; other errors are thrown at once. On the client it covers every request
+  of its `methods` (`GET`, `HEAD`, `PUT`, `DELETE`, `OPTIONS` by default, which change nothing when
+  they arrive twice), other methods go once; on a request it wins over the client's, `false` sends
+  it once. A request's own retry of a method its `methods` leave out is a developer error
+  (`leyyo.http.client.unsafe-retry`): name `POST` or `PATCH` only when the service makes them safe
+  (an idempotency key). It waits `delayMs` (100 ms) doubled every time, up to `maxDelayMs`
+  (30 seconds), or the `Retry-After` of the answer (seconds or a date); a `Retry-After` longer than
+  `maxDelayMs` ends the tries. `times` is 1 to 10. Every try is measured on its own, gets its
+  token again, and the error of the last one is thrown; a signal that aborts during a wait throws
+  `HttpClientCanceledError`. `stream` tries again only until the headers came, and a request
+  whose body is a stream is never sent again. `@Retry` and `@Remote` use the same policy.
+  ```ts
+  const orders = new HttpClient({ baseUrl, timeoutMs: 3000, retry: { times: 2 } });
+  await orders.get('/orders/7'); // up to 3 tries
+  await orders.post('/orders', order, {
+    headers: { 'Idempotency-Key': key },
+    retry: { times: 2, methods: ['POST'] },
+  });
+  ```
 
 ## Errors
 
@@ -187,9 +207,10 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   revived.
 - `baseUrl` may be a function, read on the first call, after the config is loaded.
 - `@Timeout(ms)` and `@Duration({ warnMs, errorMs })` of a route win over the client.
-  `@Retry({ times, delayMs })` tries a `GET`, `PUT` or `DELETE` again on 502, 503, 504, a timeout
-  or a network failure, waiting `delayMs` (100 ms) doubled every time; on `POST` and `PATCH` it
-  is a developer error.
+  `@Retry({ times, delayMs, maxDelayMs, methods })` of a route wins over the `retry` of `@Remote`;
+  both are the `retry` of `HttpClient` (see Requests): a `GET`, `PUT` or `DELETE` is tried again
+  on 502, 503, 504, a timeout or a network failure. `@Retry` on a `POST` or `PATCH` is a developer
+  error (`leyyo.http.remote.unsafe-retry`) unless its `methods` name it.
 - An `@EventStream` route returns an async iterable: its events as they come, each cast to
   `@Output` (`for await (const order of orders.feed({}))`). When the connection breaks, or the
   server cannot be reached for a while, it connects again with the last event id in

@@ -342,6 +342,29 @@ describe('[2.2] route options and errors', () => {
       'PATCH http://gw/notes-service/notes/1 {"text":"b"}',
     ]);
   });
+
+  it('[2.2.6] retry of @Remote tries its idempotent routes; @Retry with methods may retry a POST', async () => {
+    @Remote({ baseUrl: 'http://gw', timeoutMs: 1000, retry: { times: 1, delayMs: 1 } })
+    class RetriedRemote extends OrderApi {
+      @Retry({ times: 1, delayMs: 1, methods: ['POST'] })
+      override create(input: NewOrderDto): Promise<OrderDto> {
+        return contract(input);
+      }
+    }
+    const fake = attach();
+    fake.replies = [reply(503), reply(204)];
+    await new RetriedRemote().remove({ orderId: 1 });
+    expect(fake.sent.map((r) => r.method)).toEqual(['DELETE', 'DELETE']);
+    fake.replies = [reply(502), reply(201, { id: 2, title: 'b' })];
+    expect(await new RetriedRemote().create({ title: 'b' })).toMatchObject({ id: 2 });
+    expect(fake.sent).toHaveLength(4);
+    fake.replies = [reply(503), reply(204)];
+    const image = new File(['png!'], 'a.png', { type: 'image/png' });
+    await expect(
+      new RetriedRemote().avatar({ orderId: 1, caption: 'c', image }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableError);
+    expect(fake.sent).toHaveLength(5);
+  });
 });
 
 class NoteDto {

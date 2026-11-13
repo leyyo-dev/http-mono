@@ -1,13 +1,10 @@
 import {
-  BadGatewayError,
   builtin,
   defineHost,
   DeveloperError,
-  GatewayTimeoutError,
   parseInput,
   registry,
   reviveError,
-  ServiceUnavailableError,
   stereotypes,
   ValidationError,
   type AnyClass,
@@ -22,10 +19,11 @@ import {
   type HttpRequestOptions,
   type QueryValue,
 } from './client.ts';
-import { HttpClientBodyError, HttpClientNetworkError, HttpClientTimeoutError } from './errors.ts';
+import { HttpClientBodyError } from './errors.ts';
 import { checkOptions, type DurationThreshold } from './provider.ts';
 import { remoteEndpoints } from './remote-endpoints.ts';
 import { eventStreamReader } from './event-stream-reader.ts';
+import { httpRetry, type RetryOptions } from './retry.ts';
 
 /** Tries of an event stream to connect again in a row, without `@Retry`. */
 const EVENT_STREAM_RETRIES = 5;
@@ -47,19 +45,8 @@ export interface RemoteOptions extends Omit<HttpClientConfig, 'baseUrl'> {
   readonly remote?: string;
 }
 
-/** Options of `@Retry`. */
-export interface RetryOptions {
-  /** Tries after the first one. */
-  readonly times: number;
-  /** The wait before each try; doubled every time. 100 ms by default. */
-  readonly delayMs?: number;
-}
-
 /** The context of the remote client's decorators. */
 const CONTEXTS = ['http-client'];
-
-/** Methods a retry may send again: they change nothing when they arrive twice. */
-const IDEMPOTENT = ['GET', 'PUT', 'DELETE'];
 
 declare module '@leyyo/core' {
   interface StereotypeMap {
@@ -111,15 +98,8 @@ const retryDef = builtin('leyyo.http.Retry', () =>
     targets: ['method'],
     contexts: CONTEXTS,
     tags: ['http'],
-    validate: ({ times, delayMs }) => {
-      if (!Number.isInteger(times) || times < 1 || times > 10) {
-        throw new DeveloperError('leyyo.http.remote.invalid-retry', '@Retry takes 1 to 10 times', {
-          times,
-          hint: '@Retry tries a route again a whole number of times, 1 to 10, so a failing service is not hammered without end.',
-          fix: 'Give times from 1 to 10, e.g. @Retry({ times: 2 }) or @Retry({ times: 3, delayMs: 200 }); remove @Retry for no retries.',
-        });
-      }
-      checkOptions(delayMs, undefined);
+    validate: (options) => {
+      httpRetry.check(options);
     },
   }),
 );
@@ -134,8 +114,9 @@ export const Duration = durationDef.factory((threshold: DurationThreshold) =>
 
 /**
  * Tries a route of a remote again when the server could not be reached, did not answer in time,
- * or answered 502, 503 or 504: `@Retry({ times: 2 })`. Only `GET`, `PUT` and `DELETE`, which
- * change nothing when they arrive twice.
+ * or answered 502, 503 or 504: `@Retry({ times: 2 })`, over the `retry` of `@Remote`; the policy
+ * of `HttpClient`'s `retry`. Only `GET`, `PUT` and `DELETE` (and the other idempotent methods)
+ * unless `methods` names the route's method.
  */
 export const Retry = retryDef.factory((options: RetryOptions) => retryDef.decorate(options));
 
@@ -198,7 +179,7 @@ function install(cls: AnyClass, options: RemoteOptions): void {
   };
   for (const route of routes) {
     const retry = optionOf(cls, route.member, retryDef);
-    if (retry !== undefined && !IDEMPOTENT.includes(route.method)) {
+    if (retry !== undefined && !httpRetry.allows(retry, route.method)) {
       throw new DeveloperError(
         'leyyo.http.remote.unsafe-retry',
         `@Retry on ${cls.name}.${route.member}: a ${route.method} may change something twice`,
@@ -207,7 +188,7 @@ function install(cls: AnyClass, options: RemoteOptions): void {
           member: route.member,
           method: route.method,
           hint: `A ${route.method} is not idempotent: when a request timed out it may have been done already, and a retry would do it again.`,
-          fix: `Remove @Retry from ${cls.name}.${route.member}; @Retry is only for GET, PUT and DELETE. Retry the call yourself only when the service makes it safe (e.g. an idempotency key).`,
+          fix: `Remove @Retry from ${cls.name}.${route.member}; @Retry is for GET, PUT and DELETE. Only when the service makes it safe (an idempotency key), name the method: @Retry({ times: 2, methods: ['${route.method}'] }).`,
         },
       );
     }
@@ -252,7 +233,10 @@ interface RemoteCall {
   readonly retry: RetryOptions | undefined;
 }
 
-/** Sends one call, tries it again when `@Retry` allows, and casts the answer. */
+/**
+ * Sends one call (tried again as `@Retry`, else the `retry` of `@Remote`, says) and casts the
+ * answer.
+ */
 async function send(client: HttpClient, call: RemoteCall, input: unknown): Promise<unknown> {
   const { route } = call;
   const { path, ...request } = requestOf(route, input);
@@ -261,22 +245,11 @@ async function send(client: HttpClient, call: RemoteCall, input: unknown): Promi
     headers: { ...versionHeaders(route, request.body), ...request.headers },
     ...(call.timeoutMs === undefined ? {} : { timeoutMs: call.timeoutMs }),
     ...(call.durationThreshold === undefined ? {} : { durationThreshold: call.durationThreshold }),
+    ...(call.retry === undefined ? {} : { retry: call.retry }),
   };
-  const times = call.retry?.times ?? 0;
-  for (let attempt = 0; ; attempt++) {
-    let body: unknown;
-    try {
-      body = (await client.request(route.method, path, options)).body;
-    } catch (e) {
-      if (attempt >= times || !isRetryable(e)) {
-        throw e;
-      }
-      await wait((call.retry?.delayMs ?? 100) * 2 ** attempt);
-      continue;
-    }
-    // Outside the retries: an answer that breaks the contract does not get better by asking again.
-    return answerOf(route, body, { method: route.method, url: `${client.baseUrl}${path}` });
-  }
+  const { body } = await client.request(route.method, path, options);
+  // Outside the retries: an answer that breaks the contract does not get better by asking again.
+  return answerOf(route, body, { method: route.method, url: `${client.baseUrl}${path}` });
 }
 
 /**
@@ -315,6 +288,8 @@ async function* events(client: HttpClient, call: RemoteCall, input: unknown): As
           ...(lastId === undefined ? {} : { 'Last-Event-ID': lastId }),
         },
         signal: controller.signal,
+        // The loop below connects again; the client's retry would try a second time inside it.
+        retry: false,
         ...(call.timeoutMs === undefined ? {} : { timeoutMs: call.timeoutMs }),
         ...(call.durationThreshold === undefined
           ? {}
@@ -335,11 +310,11 @@ async function* events(client: HttpClient, call: RemoteCall, input: unknown): As
       }
       return;
     } catch (e) {
-      if (failures >= times || !isRetryable(e)) {
+      if (failures >= times || !httpRetry.isRetryable(e)) {
         throw e;
       }
       failures++;
-      await wait(retryMs);
+      await httpRetry.wait(retryMs);
     } finally {
       controller.abort();
     }
@@ -363,25 +338,6 @@ function versionHeaders(route: HttpRoute, body: unknown): Record<string, string>
     !(body instanceof Uint8Array) &&
     !(Symbol.asyncIterator in body);
   return isJson ? { Accept: json, 'Content-Type': json } : { Accept: json };
-}
-
-function isRetryable(e: unknown): boolean {
-  if (e instanceof HttpClientBodyError) {
-    return false;
-  }
-  return (
-    e instanceof HttpClientNetworkError ||
-    e instanceof HttpClientTimeoutError ||
-    e instanceof BadGatewayError ||
-    e instanceof ServiceUnavailableError ||
-    e instanceof GatewayTimeoutError
-  );
-}
-
-function wait(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
 }
 
 /**

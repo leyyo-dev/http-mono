@@ -27,6 +27,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 - `HttpClient` does everything that is the same for every library (URL, query, headers,
   encoding, errors, duration); a provider only sends and maps its library's failures.
+- Retries have one implementation, `httpRetry` (`workspaces/base/src/retry.ts`, not exported):
+  `HttpClient` runs the tries (`retry` of the client or the request), `@Retry` and `@Remote` only
+  hand it their options, and an event stream's reconnect loop sends with `retry: false` and uses
+  the same `isRetryable` and `wait`. The `Retry-After` of an error answer travels with its error in
+  a `WeakMap`, never in its params.
 - `httpHookTransport` (the HTTP transport of hooks, leyyo/common-mono `docs/hooks.md`) and
   `oidcClientCredentials` (a `tokenProvider`) are built on `HttpClient` only, never on a provider;
   requests of their own (the token endpoint) send nothing of the context.

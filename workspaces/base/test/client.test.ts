@@ -1,16 +1,19 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   asl,
+  BadRequestError,
   config,
   correlation,
   defineAslRules,
   DeveloperError,
   provider,
+  ServiceUnavailableError,
   type ConfigSource,
   type ProviderFactory,
 } from '@leyyo/core';
 import {
   HttpClient,
+  HttpClientCanceledError,
   HttpClientNetworkError,
   HttpClientProvider,
   HttpClientSetup,
@@ -305,5 +308,119 @@ describe('[1.5] basic authentication', () => {
           }),
       ),
     ).toBe('leyyo.http.client.reserved-header');
+  });
+});
+
+describe('[1.6] retries', () => {
+  const status = (code: number, headers: Record<string, string> = {}): HttpClientReply => ({
+    status: code,
+    headers,
+    body: new Uint8Array(),
+  });
+  /** Answers the replies in turn, then 200; a reply that is an error is thrown. */
+  const answers = (fake: FakeProvider, replies: (HttpClientReply | Error)[]): void => {
+    fake.answer = () => {
+      const next = replies.shift() ?? status(200);
+      return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+    };
+  };
+
+  it('[1.6.1] retry of the client tries GET, PUT, DELETE again on 502, 503, 504 and failures; POST goes once', async () => {
+    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({ baseUrl: 'http://gw', retry: { times: 3, delayMs: 1 } });
+    answers(fake, [status(502), new TypeError('socket hang up'), status(504)]);
+    expect((await client.get('/a')).status).toBe(200);
+    expect(fake.sent).toHaveLength(4);
+    answers(fake, [status(503)]);
+    await client.put('/a', { x: 1 });
+    expect(fake.sent).toHaveLength(6);
+    answers(fake, [status(503)]);
+    await expect(client.post('/a', { x: 1 })).rejects.toBeInstanceOf(ServiceUnavailableError);
+    expect(fake.sent).toHaveLength(7);
+    answers(fake, [status(503), status(503), status(503), status(503)]);
+    await expect(client.delete('/a')).rejects.toBeInstanceOf(ServiceUnavailableError);
+    expect(fake.sent).toHaveLength(11);
+  });
+
+  it('[1.6.2] retry of the request wins over the client; false sends once', async () => {
+    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({ baseUrl: 'http://gw' });
+    answers(fake, [status(503)]);
+    await client.get('/a', { retry: { times: 1, delayMs: 1 } });
+    expect(fake.sent).toHaveLength(2);
+    const retried = new HttpClient({ baseUrl: 'http://gw', retry: { times: 2, delayMs: 1 } });
+    answers(fake, [status(503)]);
+    await expect(retried.get('/a', { retry: false })).rejects.toBeInstanceOf(
+      ServiceUnavailableError,
+    );
+    expect(fake.sent).toHaveLength(3);
+  });
+
+  it('[1.6.3] a retry of POST or PATCH must name the method', async () => {
+    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({ baseUrl: 'http://gw' });
+    await expect(client.post('/a', {}, { retry: { times: 1 } })).rejects.toMatchObject({
+      code: 'leyyo.http.client.unsafe-retry',
+    });
+    expect(fake.sent).toHaveLength(0);
+    answers(fake, [status(503)]);
+    await client.post('/a', {}, { retry: { times: 1, delayMs: 1, methods: ['POST'] } });
+    expect(fake.sent).toHaveLength(2);
+  });
+
+  it('[1.6.4] Retry-After of the answer is waited instead of the delay; a longer one than maxDelayMs ends the tries', async () => {
+    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    // A delay of a minute would outlast the test; Retry-After: 0 goes again at once.
+    const client = new HttpClient({ baseUrl: 'http://gw', retry: { times: 1, delayMs: 60_000 } });
+    answers(fake, [status(503, { 'retry-after': '0' })]);
+    expect((await client.get('/a')).status).toBe(200);
+    expect(fake.sent).toHaveLength(2);
+    answers(fake, [status(503, { 'retry-after': new Date(Date.now() - 1000).toUTCString() })]);
+    expect((await client.get('/a')).status).toBe(200);
+    expect(fake.sent).toHaveLength(4);
+    answers(fake, [status(503, { 'retry-after': '120' })]);
+    await expect(client.get('/a')).rejects.toBeInstanceOf(ServiceUnavailableError);
+    expect(fake.sent).toHaveLength(5);
+  });
+
+  it('[1.6.5] other errors, a body that is a stream and a canceled wait are not tried again', async () => {
+    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({ baseUrl: 'http://gw', retry: { times: 2, delayMs: 1 } });
+    answers(fake, [status(400)]);
+    await expect(client.get('/a')).rejects.toBeInstanceOf(BadRequestError);
+    expect(fake.sent).toHaveLength(1);
+    async function* chunks(): AsyncGenerator<Uint8Array> {
+      yield await Promise.resolve(new Uint8Array([1]));
+    }
+    answers(fake, [status(503)]);
+    await expect(client.put('/a', chunks())).rejects.toBeInstanceOf(ServiceUnavailableError);
+    expect(fake.sent).toHaveLength(2);
+    const slow = new HttpClient({ baseUrl: 'http://gw', retry: { times: 2, delayMs: 60_000 } });
+    const controller = new AbortController();
+    answers(fake, [status(503)]);
+    const pending = slow.get('/a', { signal: controller.signal });
+    setTimeout(() => {
+      controller.abort();
+    }, 5);
+    await expect(pending).rejects.toBeInstanceOf(HttpClientCanceledError);
+    expect(fake.sent).toHaveLength(3);
+  });
+
+  it('[1.6.6] stream tries again until the headers came', async () => {
+    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({ baseUrl: 'http://gw', retry: { times: 1, delayMs: 1 } });
+    answers(fake, [status(503)]);
+    expect((await client.stream('GET', '/a')).status).toBe(200);
+    expect(fake.sent).toHaveLength(2);
+  });
+
+  it('[1.6.7] times are 1 to 10, delays positive integers, methods not empty', () => {
+    const of = (retry: object): string | undefined =>
+      codeOf(() => new HttpClient({ baseUrl: 'http://gw', retry: retry as { times: number } }));
+    expect(of({ times: 0 })).toBe('leyyo.http.client.invalid-retry');
+    expect(of({ times: 11 })).toBe('leyyo.http.client.invalid-retry');
+    expect(of({ times: 1, methods: [] })).toBe('leyyo.http.client.invalid-retry');
+    expect(of({ times: 1, delayMs: 0 })).toBe('leyyo.http.client.invalid-options');
+    expect(of({ times: 1, maxDelayMs: 1.5 })).toBe('leyyo.http.client.invalid-options');
   });
 });

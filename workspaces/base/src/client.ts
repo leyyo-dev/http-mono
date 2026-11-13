@@ -27,6 +27,7 @@ import {
   type HttpClientRequest,
   type HttpMethod,
 } from './provider.ts';
+import { httpRetry, type RetryOptions } from './retry.ts';
 
 /** Response header that carries the duration of the request in milliseconds. */
 export const DURATION_HEADER_KEY = 'leyyo-duration-ms';
@@ -88,6 +89,13 @@ export interface HttpClientConfig {
   readonly shouldPropagate?: boolean;
   /** Thresholds of every request of this client; the provider's by default. */
   readonly durationThreshold?: DurationThreshold;
+  /**
+   * Tries every request of the methods it names again (`GET`, `HEAD`, `PUT`, `DELETE`, `OPTIONS`
+   * by default) when the server could not be reached, did not answer in time, or answered 502,
+   * 503 or 504: `retry: { times: 2 }`. Requests of other methods go once; a request may give its
+   * own `retry`.
+   */
+  readonly retry?: RetryOptions;
 }
 
 /** Options of one request. */
@@ -111,6 +119,12 @@ export interface HttpRequestOptions {
    * setting by default.
    */
   readonly shouldSendToken?: boolean;
+  /**
+   * How this request is tried again, over the client's `retry`; `false` sends it once. Its
+   * methods must hold the request's method (`GET`, `HEAD`, `PUT`, `DELETE`, `OPTIONS` by
+   * default). A request whose body is a stream is never sent again.
+   */
+  readonly retry?: RetryOptions | false;
 }
 
 /** Options of a request without a body. */
@@ -175,7 +189,8 @@ export class HttpClient {
    * Checks the options.
    * @throws {DeveloperError} `leyyo.http.client.invalid-base-url`,
    * `leyyo.http.client.invalid-options`, `leyyo.http.client.reserved-header`,
-   * `leyyo.http.client.conflicting-auth`, `leyyo.http.client.invalid-basic-auth`.
+   * `leyyo.http.client.conflicting-auth`, `leyyo.http.client.invalid-basic-auth`,
+   * `leyyo.http.client.invalid-retry`.
    */
   constructor(config: HttpClientConfig) {
     if (!/^https?:\/\/[^/?#]+(\/[^?#]*)?$/.test(config.baseUrl)) {
@@ -191,6 +206,9 @@ export class HttpClient {
     }
     checkOptions(config.timeoutMs, config.durationThreshold);
     checkHeaders(config.headers);
+    if (config.retry !== undefined) {
+      httpRetry.check(config.retry);
+    }
     if (config.tokenProvider !== undefined && config.basicAuth !== undefined) {
       throw new DeveloperError(
         'leyyo.http.client.conflicting-auth',
@@ -265,7 +283,8 @@ export class HttpClient {
   }
 
   /**
-   * Sends a request and gives back the answer of a status below 400.
+   * Sends a request and gives back the answer of a status below 400; tries it again as `retry`
+   * of the request or the client says, the error of the last try thrown.
    * @throws {HttpError} the class of an error status (`NotFoundError`, ...), or the error the
    * service answered when its class is known here.
    * @throws {HttpClientTimeoutError} the server did not answer in time.
@@ -274,12 +293,42 @@ export class HttpClient {
    * @throws {HttpClientBodyError} the answer cannot be read.
    * @throws {DeveloperError} `leyyo.http.client.absolute-path`, `leyyo.http.client.reserved-header`,
    * `leyyo.http.client.missing-timeout`, `leyyo.http.client.invalid-basic-auth`,
+   * `leyyo.http.client.invalid-retry`, `leyyo.http.client.unsafe-retry`,
    * `leyyo.core.provider.missing` without a provider.
    */
-  async request<T = unknown>(
+  request<T = unknown>(
     method: HttpMethod,
     path: string,
     options: HttpRequestOptions = {},
+  ): Promise<HttpResponse<T>> {
+    return this._retried(method, path, options, () => this._requestOnce<T>(method, path, options));
+  }
+
+  /**
+   * Sends a request and gives back the answer of a status below 400 once its headers came, its
+   * body as it comes (server-sent events, a large download): `timeoutMs` is the time until the
+   * headers. The duration in the
+   * headers and the metrics is the time until them. An error status is read whole and thrown like
+   * `request` does. A retry tries again only until the headers came, never while reading.
+   * @throws {HttpError} the class of an error status, or the error the service answered.
+   * @throws {HttpClientTimeoutError} the headers did not come in time.
+   * @throws {HttpClientNetworkError} the server could not be reached; also while reading.
+   * @throws {HttpClientCanceledError} the signal canceled the request; also while reading.
+   * @throws {DeveloperError} the developer errors of `request`.
+   */
+  stream(
+    method: HttpMethod,
+    path: string,
+    options: HttpRequestOptions = {},
+  ): Promise<HttpStreamResponse> {
+    return this._retried(method, path, options, () => this._streamOnce(method, path, options));
+  }
+
+  /** One try of `request`. */
+  private async _requestOnce<T>(
+    method: HttpMethod,
+    path: string,
+    options: HttpRequestOptions,
   ): Promise<HttpResponse<T>> {
     const { sender, request, call, measure } = await this._prepare(method, path, options);
     let reply: HttpClientReply;
@@ -290,7 +339,10 @@ export class HttpClient {
     }
     const duration = measure(String(reply.status));
     if (reply.status >= 400) {
-      throw statusError(reply, { ...call, status: reply.status, ...duration });
+      throw httpRetry.mark(
+        statusError(reply, { ...call, status: reply.status, ...duration }),
+        reply.headers,
+      );
     }
     return {
       status: reply.status,
@@ -303,21 +355,11 @@ export class HttpClient {
     };
   }
 
-  /**
-   * Sends a request and gives back the answer of a status below 400 once its headers came, its
-   * body as it comes (server-sent events, a large download): `timeoutMs` is the time until the
-   * headers. The duration in the headers and the metrics is the time until them. An error status
-   * is read whole and thrown like `request` does.
-   * @throws {HttpError} the class of an error status, or the error the service answered.
-   * @throws {HttpClientTimeoutError} the headers did not come in time.
-   * @throws {HttpClientNetworkError} the server could not be reached; also while reading.
-   * @throws {HttpClientCanceledError} the signal canceled the request; also while reading.
-   * @throws {DeveloperError} the developer errors of `request`.
-   */
-  async stream(
+  /** One try of `stream`. */
+  private async _streamOnce(
     method: HttpMethod,
     path: string,
-    options: HttpRequestOptions = {},
+    options: HttpRequestOptions,
   ): Promise<HttpStreamResponse> {
     const { sender, request, call, measure } = await this._prepare(method, path, options);
     let reply: Awaited<ReturnType<HttpClientProvider['stream']>>;
@@ -337,7 +379,10 @@ export class HttpClient {
         body.set(c, at);
         return at + c.length;
       }, 0);
-      throw statusError({ ...reply, body }, { ...call, status: reply.status, ...duration });
+      throw httpRetry.mark(
+        statusError({ ...reply, body }, { ...call, status: reply.status, ...duration }),
+        reply.headers,
+      );
     }
     return {
       status: reply.status,
@@ -348,6 +393,46 @@ export class HttpClient {
       },
       body: reply.body,
     };
+  }
+
+  /**
+   * Runs the tries of a request as its retry says: the request's, else the client's for the
+   * methods it names; once without one, or with a body that is a stream.
+   * @throws {DeveloperError} `leyyo.http.client.invalid-retry`, `leyyo.http.client.unsafe-retry`.
+   */
+  private async _retried<R>(
+    method: HttpMethod,
+    path: string,
+    options: HttpRequestOptions,
+    attempt: () => Promise<R>,
+  ): Promise<R> {
+    const own = options.retry;
+    if (own !== undefined && own !== false) {
+      httpRetry.check(own);
+      if (!httpRetry.allows(own, method)) {
+        throw new DeveloperError(
+          'leyyo.http.client.unsafe-retry',
+          `A retry of a ${method} may change something twice; name it in methods`,
+          {
+            baseUrl: this.baseUrl,
+            method,
+            hint: `A ${method} is not idempotent: when a request timed out it may have been done already, and a retry would do it again.`,
+            fix: `Leave retry out of the ${method}, or, when the service makes it safe (an idempotency key), name the method: { retry: { times: 2, methods: ['${method}'] } }.`,
+          },
+        );
+      }
+    }
+    const retry = own ?? this._config.retry;
+    const body = options.body;
+    const isStream = typeof body === 'object' && body !== null && Symbol.asyncIterator in body;
+    if (retry === undefined || retry === false || isStream || !httpRetry.allows(retry, method)) {
+      return attempt();
+    }
+    return httpRetry.run(
+      retry,
+      { method, url: () => this._target(path), signal: options.signal },
+      attempt,
+    );
   }
 
   /**
