@@ -8,6 +8,7 @@ import {
   type HttpClientReply,
   type HttpClientRequest,
   type HttpClientSetupOptions,
+  type HttpClientStreamReply,
 } from '@leyyo/http';
 
 /** Options a fetch setup collects. */
@@ -84,6 +85,36 @@ export class FetchProvider extends HttpClientProvider<typeof fetch> {
       return { status: res.status, headers, body: new Uint8Array(await res.arrayBuffer()) };
     } catch (e) {
       throw this._failure(e, request, timeout);
+    }
+  }
+  /**
+   * Gives the answer once its headers came, its body as it comes; the time limit runs until the
+   * headers.
+   */
+  override async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
+    const limit = this.streamLimit(request);
+    const fallback = (e: unknown): Error => this._failure(e, request, limit.signal);
+    try {
+      const res = await this.native(request.url, {
+        ...this._init,
+        method: request.method,
+        headers: { ...request.headers },
+        signal: limit.signal,
+        ...(request.body === undefined ? {} : { body: request.body }),
+      });
+      limit.headersCame();
+      const headers: Record<string, string> = {};
+      res.headers.forEach((value, key) => {
+        headers[key] = value;
+      });
+      const body = (res.body ?? []) as AsyncIterable<Uint8Array> | Uint8Array[];
+      return {
+        status: res.status,
+        headers,
+        body: this.bodyOf(body, (e) => limit.failure(e, fallback), limit.stop),
+      };
+    } catch (e) {
+      throw limit.failure(e, fallback);
     }
   }
 

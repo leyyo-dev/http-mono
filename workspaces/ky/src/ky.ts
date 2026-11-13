@@ -8,6 +8,7 @@ import {
   type HttpClientReply,
   type HttpClientRequest,
   type HttpClientSetupOptions,
+  type HttpClientStreamReply,
 } from '@leyyo/http';
 import ky, { TimeoutError, type KyInstance, type Options } from 'ky';
 
@@ -89,6 +90,38 @@ export class KyProvider extends HttpClientProvider<KyInstance> {
       return { status: res.status, headers, body: new Uint8Array(await res.arrayBuffer()) };
     } catch (e) {
       throw this._failure(e, request);
+    }
+  }
+  /**
+   * Gives the answer once its headers came, its body as it comes; the time limit runs until the
+   * headers.
+   */
+  override async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
+    const limit = this.streamLimit(request);
+    const fallback = (e: unknown): Error => this._failure(e, request);
+    try {
+      const res = await this.native(request.url, {
+        method: request.method,
+        headers: { ...request.headers },
+        timeout: false,
+        retry: 0,
+        throwHttpErrors: false,
+        signal: limit.signal,
+        ...(request.body === undefined ? {} : { body: request.body }),
+      });
+      limit.headersCame();
+      const headers: Record<string, string> = {};
+      res.headers.forEach((value, key) => {
+        headers[key] = value;
+      });
+      const body = (res.body ?? []) as AsyncIterable<Uint8Array> | Uint8Array[];
+      return {
+        status: res.status,
+        headers,
+        body: this.bodyOf(body, (e) => limit.failure(e, fallback), limit.stop),
+      };
+    } catch (e) {
+      throw limit.failure(e, fallback);
     }
   }
 

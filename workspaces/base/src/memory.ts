@@ -5,12 +5,21 @@ import {
   type HttpClientReply,
   type HttpClientRequest,
   type HttpClientSetupOptions,
+  type HttpClientStreamReply,
 } from './provider.ts';
+
+/**
+ * What the handler of the memory provider answers: a reply, its body whole or as chunks (a
+ * stream of server-sent events; a chunk source that throws stands for a broken connection).
+ */
+export interface MemoryHttpClientReply extends Omit<HttpClientReply, 'body'> {
+  readonly body: Uint8Array | AsyncIterable<Uint8Array>;
+}
 
 /** Answers a request of `MemoryHttpClientProvider` without a network. */
 export type MemoryHttpClientHandler = (
   request: HttpClientRequest,
-) => HttpClientReply | Promise<HttpClientReply>;
+) => MemoryHttpClientReply | Promise<MemoryHttpClientReply>;
 
 /** Options of `MemoryHttpClientSetup`, by setup method. */
 export interface MemoryHttpClientSetupOptions extends HttpClientSetupOptions {
@@ -65,8 +74,37 @@ export class MemoryHttpClientProvider extends HttpClientProvider<undefined> {
     this._handle = options.handle;
   }
 
-  /** Gives the request to the handler. */
+  /** Gives the request to the handler; a body of chunks is read whole. */
   async send(request: HttpClientRequest): Promise<HttpClientReply> {
-    return this._handle(request);
+    const reply = await this._handle(request);
+    if (reply.body instanceof Uint8Array) {
+      return { ...reply, body: reply.body };
+    }
+    const chunks: number[] = [];
+    for await (const chunk of reply.body) {
+      chunks.push(...chunk);
+    }
+    return { ...reply, body: new Uint8Array(chunks) };
+  }
+
+  /** Gives the request to the handler; a body of chunks comes as the handler gives them. */
+  override async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
+    const reply = await this._handle(request);
+    const body = reply.body;
+    return {
+      status: reply.status,
+      headers: reply.headers,
+      body: body instanceof Uint8Array ? this._whole(body) : body,
+    };
+  }
+
+  /**
+   * A whole body as one chunk.
+   * @yields {Uint8Array} The body, when it has bytes.
+   */
+  private async *_whole(body: Uint8Array): AsyncGenerator<Uint8Array> {
+    if (body.length > 0) {
+      yield await Promise.resolve(body);
+    }
   }
 }

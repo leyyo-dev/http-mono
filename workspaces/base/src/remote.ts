@@ -6,11 +6,13 @@ import {
   GatewayTimeoutError,
   parseInput,
   registry,
+  reviveError,
   ServiceUnavailableError,
   stereotypes,
   ValidationError,
   type AnyClass,
   type DecoratorDef,
+  type PublicError,
   type UniversalDecorator,
 } from '@leyyo/core';
 import { routesOf, sourcesOf, type HttpRoute } from '@leyyo/common-http';
@@ -23,6 +25,12 @@ import {
 import { HttpClientBodyError, HttpClientNetworkError, HttpClientTimeoutError } from './errors.ts';
 import { checkOptions, type DurationThreshold } from './provider.ts';
 import { remoteEndpoints } from './remote-endpoints.ts';
+import { eventStreamReader } from './event-stream-reader.ts';
+
+/** Tries of an event stream to connect again in a row, without `@Retry`. */
+const EVENT_STREAM_RETRIES = 5;
+/** The wait before an event stream connects again, until the server sends its `retry:`. */
+const EVENT_STREAM_RETRY_MS = 1000;
 
 /** Options of `@Remote`: those of `HttpClient`, with a `baseUrl` that may be read late. */
 export interface RemoteOptions extends Omit<HttpClientConfig, 'baseUrl'> {
@@ -212,10 +220,11 @@ function install(cls: AnyClass, options: RemoteOptions): void {
     const proto = cls.prototype as Record<string, unknown>;
     const own = Object.hasOwn(proto, route.member) ? proto[route.member] : undefined;
     Object.defineProperty(proto, route.member, {
-      value: function (this: unknown, input?: unknown): Promise<unknown> {
+      value: function (this: unknown, input?: unknown): unknown {
         if (typeof own === 'function') {
           try {
-            return Promise.resolve(own.call(this, input) as unknown);
+            const result = own.call(this, input) as unknown;
+            return route.eventStream === undefined ? Promise.resolve(result) : result;
           } catch (e) {
             if (!(e instanceof DeveloperError && e.code === 'leyyo.http.not-implemented')) {
               throw e;
@@ -223,7 +232,9 @@ function install(cls: AnyClass, options: RemoteOptions): void {
           }
         }
         remoteEndpoints.observe(cls, route.member);
-        return send(clientOf(), call, input);
+        return route.eventStream === undefined
+          ? send(clientOf(), call, input)
+          : events(clientOf(), call, input);
       },
       writable: true,
       configurable: true,
@@ -262,6 +273,72 @@ async function send(client: HttpClient, call: RemoteCall, input: unknown): Promi
     }
     // Outside the retries: an answer that breaks the contract does not get better by asking again.
     return answerOf(route, body, { method: route.method, url: `${client.baseUrl}${path}` });
+  }
+}
+
+/**
+ * The events of an `@EventStream` route, each cast to its `@Output` type, as they come. When the
+ * connection breaks (or the server cannot be reached for a while) it connects again with the last
+ * id in `Last-Event-ID`, after the server's `retry:` (1 second until it sends one, or the delay of
+ * `@Retry`), up to 5 times in a row (`@Retry` times); an event resets the count. The server
+ * ending the stream ends it; an `error` event is thrown as the error it holds. Breaking off the
+ * loop ends the request.
+ * @yields {unknown} The data of each event.
+ */
+async function* events(client: HttpClient, call: RemoteCall, input: unknown): AsyncGenerator {
+  const { route } = call;
+  const { path, ...request } = requestOf(route, input);
+  const given = Object.entries(request.headers ?? {}).find(
+    ([name]) => name.toLowerCase() === 'last-event-id',
+  );
+  const headers = Object.fromEntries(
+    Object.entries(request.headers ?? {}).filter(
+      ([name]) => name.toLowerCase() !== 'last-event-id',
+    ),
+  );
+  let lastId = given?.[1];
+  let retryMs = call.retry?.delayMs ?? EVENT_STREAM_RETRY_MS;
+  const times = call.retry?.times ?? EVENT_STREAM_RETRIES;
+  const params = { method: route.method, url: `${client.baseUrl}${path}` };
+  for (let failures = 0; ;) {
+    const controller = new AbortController();
+    try {
+      const answer = await client.stream(route.method, path, {
+        ...request,
+        headers: {
+          ...headers,
+          Accept: 'text/event-stream',
+          ...(lastId === undefined ? {} : { 'Last-Event-ID': lastId }),
+        },
+        signal: controller.signal,
+        ...(call.timeoutMs === undefined ? {} : { timeoutMs: call.timeoutMs }),
+        ...(call.durationThreshold === undefined
+          ? {}
+          : { durationThreshold: call.durationThreshold }),
+      });
+      const read = eventStreamReader.read(answer.body, (ms) => {
+        retryMs = ms;
+      });
+      for await (const event of read) {
+        if (event.id !== undefined) {
+          lastId = event.id;
+        }
+        if (event.event === 'error') {
+          throw reviveError(JSON.parse(event.data) as PublicError);
+        }
+        failures = 0;
+        yield answerOf(route, JSON.parse(event.data) as unknown, params);
+      }
+      return;
+    } catch (e) {
+      if (failures >= times || !isRetryable(e)) {
+        throw e;
+      }
+      failures++;
+      await wait(retryMs);
+    } finally {
+      controller.abort();
+    }
   }
 }
 

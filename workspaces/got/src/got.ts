@@ -8,6 +8,7 @@ import {
   type HttpClientReply,
   type HttpClientRequest,
   type HttpClientSetupOptions,
+  type HttpClientStreamReply,
 } from '@leyyo/http';
 import got, { AbortError, TimeoutError, type ExtendOptions, type Got } from 'got';
 
@@ -88,6 +89,45 @@ export class GotProvider extends HttpClientProvider<Got> {
       return { status: res.statusCode, headers, body: new Uint8Array(res.body) };
     } catch (e) {
       throw this._failure(e, request);
+    }
+  }
+  /**
+   * Gives the answer once its headers came, its body as it comes; the time limit runs until the
+   * headers.
+   */
+  override async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
+    const limit = this.streamLimit(request);
+    const fallback = (e: unknown): Error => this._failure(e, request);
+    try {
+      const body = this.native.stream(request.url, {
+        method: request.method,
+        headers: { ...request.headers },
+        throwHttpErrors: false,
+        retry: { limit: 0 },
+        signal: limit.signal,
+        ...(request.body === undefined ? {} : { body: Buffer.from(request.body) }),
+      });
+      const res = await new Promise<{
+        statusCode: number;
+        headers: Record<string, string | string[] | undefined>;
+      }>((resolve, reject) => {
+        body.once('response', resolve);
+        body.once('error', reject);
+      });
+      limit.headersCame();
+      const headers: Record<string, string> = {};
+      for (const [key, value] of Object.entries(res.headers)) {
+        if (value !== undefined) {
+          headers[key.toLowerCase()] = Array.isArray(value) ? value.join(', ') : value;
+        }
+      }
+      return {
+        status: res.statusCode,
+        headers,
+        body: this.bodyOf(body, (e) => limit.failure(e, fallback), limit.stop),
+      };
+    } catch (e) {
+      throw limit.failure(e, fallback);
     }
   }
 

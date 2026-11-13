@@ -8,6 +8,7 @@ import {
   type HttpClientReply,
   type HttpClientRequest,
   type HttpClientSetupOptions,
+  type HttpClientStreamReply,
 } from '@leyyo/http';
 import { Agent, request as undiciRequest } from 'undici';
 
@@ -70,6 +71,39 @@ export class UndiciProvider extends HttpClientProvider<Agent> {
       };
     } catch (e) {
       throw this._failure(e, request, timeout);
+    }
+  }
+  /**
+   * Gives the answer once its headers came, its body as it comes; the time limit runs until the
+   * headers.
+   */
+  override async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
+    const limit = this.streamLimit(request);
+    const fallback = (e: unknown): Error => this._failure(e, request, limit.signal);
+    try {
+      const res = await undiciRequest(request.url, {
+        dispatcher: this.native,
+        method: request.method,
+        headers: { ...request.headers },
+        signal: limit.signal,
+        // A stream may wait long for its next event; the limit ends at the headers.
+        bodyTimeout: 0,
+        ...(request.body === undefined ? {} : { body: request.body }),
+      });
+      limit.headersCame();
+      const headers: Record<string, string> = {};
+      for (const [key, value] of Object.entries(res.headers)) {
+        if (value !== undefined) {
+          headers[key.toLowerCase()] = Array.isArray(value) ? value.join(', ') : value;
+        }
+      }
+      return {
+        status: res.statusCode,
+        headers,
+        body: this.bodyOf(res.body, (e) => limit.failure(e, fallback), limit.stop),
+      };
+    } catch (e) {
+      throw limit.failure(e, fallback);
     }
   }
 

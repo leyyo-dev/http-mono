@@ -8,7 +8,10 @@ import {
   type HttpClientReply,
   type HttpClientRequest,
   type HttpClientSetupOptions,
+  type HttpClientStreamReply,
 } from '@leyyo/http';
+import type { IncomingMessage } from 'node:http';
+import { PassThrough } from 'node:stream';
 import superagent, { type Response, type SuperAgentRequest } from 'superagent';
 
 /** The agent of superagent: its cookies, TLS options and defaults are shared by the requests. */
@@ -68,6 +71,59 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
       throw this._failure(e, request);
     } finally {
       request.signal?.removeEventListener('abort', onAbort);
+    }
+  }
+  /**
+   * Gives the answer once its headers came, its body as it comes; the time limit runs until the
+   * headers.
+   */
+  override async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
+    const limit = this.streamLimit(request);
+    const fallback = (e: unknown): Error => this._failure(e, request);
+    let req = this.native[this._methodOf(request)](request.url).set({ ...request.headers });
+    if (request.body !== undefined) {
+      const asIs = (data: unknown): string => data as string;
+      req = req.serialize(asIs).send(Buffer.from(request.body));
+    }
+    const onAbort = (): void => {
+      req.abort();
+    };
+    limit.signal.addEventListener('abort', onAbort, { once: true });
+    const body = new PassThrough();
+    try {
+      // `pipe` hands the raw answer on as it comes, whatever its status.
+      const res = await new Promise<IncomingMessage>((resolve, reject) => {
+        req.once('response', resolve);
+        req.once('error', reject);
+        limit.signal.addEventListener(
+          'abort',
+          () => {
+            reject(limit.failure(limit.signal.reason, fallback));
+          },
+          { once: true },
+        );
+        req.pipe(body);
+      });
+      limit.headersCame();
+      const headers: Record<string, string> = {};
+      for (const [key, value] of Object.entries(res.headers)) {
+        if (value !== undefined) {
+          headers[key.toLowerCase()] = Array.isArray(value) ? value.join(', ') : value;
+        }
+      }
+      res.once('error', (e) => body.destroy(e));
+      res.once('aborted', () =>
+        body.destroy(
+          new HttpClientNetworkError({ method: request.method, url: request.url.split('?')[0] }),
+        ),
+      );
+      return {
+        status: res.statusCode ?? 0,
+        headers,
+        body: this.bodyOf(body, (e) => limit.failure(e, fallback), limit.stop),
+      };
+    } catch (e) {
+      throw limit.failure(e, fallback);
     }
   }
 

@@ -17,6 +17,7 @@ import {
   contract,
   Cookie,
   Delete,
+  EventStream,
   Get,
   Header,
   HttpApi,
@@ -35,6 +36,8 @@ import {
   HttpClientBodyError,
   HttpClientProvider,
   HttpClientSetup,
+  HttpClientNetworkError,
+  MemoryHttpClientProvider,
   Remote,
   Retry,
   Timeout,
@@ -344,3 +347,108 @@ class NoteDto {
   @Field('integer') noteId!: number;
   @Field('text') text!: string;
 }
+
+class FeedQuery {
+  @Field('text | undefined') kind?: string;
+  @Header('Last-Event-ID') @Field('text | undefined') lastEventId?: string;
+}
+
+@HttpApi('/feeds')
+class FeedApi {
+  @Get('/orders')
+  @EventStream({ id: 'id' })
+  @Input(FeedQuery)
+  @Output(OrderDto)
+  orders(input: FeedQuery): AsyncIterable<OrderDto> {
+    return contract(input);
+  }
+}
+
+@Remote({ baseUrl: 'http://gw/feed-service', timeoutMs: 100 })
+class FeedRemote extends FeedApi {}
+
+/**
+ * Chunks of an answer, one after another; a chunk `null` breaks the connection there.
+ * @yields {Uint8Array} Each chunk.
+ */
+async function* chunksOf(parts: readonly (string | null)[]): AsyncGenerator<Uint8Array> {
+  for (const part of parts) {
+    await Promise.resolve();
+    if (part === null) {
+      throw new HttpClientNetworkError({ method: 'GET', url: 'http://gw/feed-service' });
+    }
+    yield ENCODER.encode(part);
+  }
+}
+
+/** A memory provider that answers each connection with the next parts; keeps the requests. */
+function feed(connections: (readonly (string | null)[])[]): HttpClientRequest[] {
+  const sent: HttpClientRequest[] = [];
+  MemoryHttpClientProvider.create()
+    .client({ timeoutMs: 100 })
+    .handle((request) => {
+      sent.push(request);
+      return {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+        body: chunksOf(connections.shift() ?? []),
+      };
+    })
+    .attach();
+  return sent;
+}
+
+async function all<T>(items: AsyncIterable<T>): Promise<T[]> {
+  const got: T[] = [];
+  for await (const item of items) {
+    got.push(item);
+  }
+  return got;
+}
+
+describe('[2.3] event streams', () => {
+  it('[2.3.1] reads the events as they come, cast to @Output; comments and other fields are skipped', async () => {
+    const sent = feed([
+      [
+        'retry: 5\n\n: keep-alive\n\nid: 1\ndata: {"id":1,',
+        '"title":"a"}\n\nid: 2\r\n',
+        'data: {"id":2,"title":"b"}\r\n\r\n',
+      ],
+    ]);
+    const orders = await all(new FeedRemote().orders({ kind: 'new', lastEventId: '0' }));
+    expect(orders).toEqual([
+      { id: 1, title: 'a' },
+      { id: 2, title: 'b' },
+    ]);
+    expect(orders[0]).toBeInstanceOf(OrderDto);
+    expect(sent[0]?.url).toBe('http://gw/feed-service/feeds/orders?kind=new');
+    expect(sent[0]?.headers).toMatchObject({ Accept: 'text/event-stream', 'Last-Event-ID': '0' });
+  });
+
+  it('[2.3.2] a broken connection connects again with the last id, after the retry of the server', async () => {
+    const sent = feed([
+      ['retry: 5\n\nid: 1\ndata: {"id":1,"title":"a"}\n\n', null],
+      [null],
+      ['id: 2\ndata: {"id":2,"title":"b"}\n\n'],
+    ]);
+    const orders = await all(new FeedRemote().orders({}));
+    expect(orders.map((o) => o.id)).toEqual([1, 2]);
+    expect(sent.map((r) => r.headers['Last-Event-ID'])).toEqual([undefined, '1', '1']);
+  });
+
+  it('[2.3.3] an error event is thrown as its error; too many breaks in a row give up', async () => {
+    const locked = JSON.stringify(new OrderLockedError({ orderId: 7 }).toPublicJSON());
+    feed([['id: 1\ndata: {"id":1,"title":"a"}\n\n', `event: error\ndata: ${locked}\n\n`]]);
+    const got: unknown[] = [];
+    const failed = await (async () => {
+      for await (const order of new FeedRemote().orders({})) {
+        got.push(order);
+      }
+    })().catch((e: unknown) => e);
+    expect(got).toHaveLength(1);
+    expect(failed).toBeInstanceOf(OrderLockedError);
+    provider.$testClear('http-client');
+    feed([['retry: 1\n\n', null], [null], [null], [null], [null], [null], [null]]);
+    await expect(all(new FeedRemote().orders({}))).rejects.toBeInstanceOf(HttpClientNetworkError);
+  });
+});

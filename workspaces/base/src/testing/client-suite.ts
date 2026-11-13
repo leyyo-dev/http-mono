@@ -50,6 +50,9 @@ async function readBody(request: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+/** Whether the endless stream of the suite was closed after its reader broke off. */
+const streams = { isClosed: false };
+
 async function answer(request: IncomingMessage, response: ServerResponse): Promise<void> {
   const path = (request.url ?? '/').split('?')[0] ?? '/';
   const json = (status: number, value: unknown): void => {
@@ -97,6 +100,29 @@ async function answer(request: IncomingMessage, response: ServerResponse): Promi
       response.writeHead(200, { 'Content-Type': 'application/json' });
       response.end('{"a":');
       return;
+    case '/api/stream':
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      response.write('a');
+      await wait(100);
+      response.end('b');
+      return;
+    case '/api/stream-break':
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      response.write('a');
+      await wait(20);
+      response.socket?.destroy();
+      return;
+    case '/api/stream-endless': {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const timer = setInterval(() => {
+        response.write('x');
+      }, 10);
+      response.on('close', () => {
+        clearInterval(timer);
+        streams.isClosed = true;
+      });
+      return;
+    }
     case '/api/empty':
       response.writeHead(204);
       response.end();
@@ -209,6 +235,53 @@ export function httpClientSuite(
 
     it(`${id(2, 3)} a body that cannot be read is HttpClientBodyError`, async () => {
       await expect(client.get('/broken')).rejects.toBeInstanceOf(HttpClientBodyError);
+    });
+  });
+
+  describe(`${id(4)} streams`, () => {
+    const text = (chunks: readonly Uint8Array[]): string =>
+      chunks.map((c) => new TextDecoder().decode(c)).join('');
+
+    it(`${id(4, 1)} gives the body as it comes; the time limit runs until the headers`, async () => {
+      const started = performance.now();
+      const answer = await client.stream('GET', '/stream', { timeoutMs: 50 });
+      expect(answer.status).toBe(200);
+      expect(answer.headers['content-type']).toBe('text/event-stream');
+      const chunks: Uint8Array[] = [];
+      let firstAt = 0;
+      for await (const chunk of answer.body) {
+        firstAt ||= performance.now() - started;
+        chunks.push(chunk);
+      }
+      expect(text(chunks)).toBe('ab');
+      expect(firstAt).toBeLessThan(90);
+    });
+
+    it(`${id(4, 2)} an error status is thrown like a request's; headers too late time out`, async () => {
+      await expect(client.stream('GET', '/locked')).rejects.toBeInstanceOf(SuiteLockedError);
+      await expect(client.stream('GET', '/slow', { timeoutMs: 30 })).rejects.toBeInstanceOf(
+        HttpClientTimeoutError,
+      );
+    });
+
+    it(`${id(4, 3)} a connection that breaks while reading is HttpClientNetworkError`, async () => {
+      const answer = await client.stream('GET', '/stream-break');
+      const read = async (): Promise<void> => {
+        for await (const chunk of answer.body) {
+          expect(chunk.length).toBeGreaterThan(0);
+        }
+      };
+      await expect(read()).rejects.toBeInstanceOf(HttpClientNetworkError);
+    });
+
+    it(`${id(4, 4)} breaking off the loop ends the request`, async () => {
+      streams.isClosed = false;
+      const answer = await client.stream('GET', '/stream-endless');
+      for await (const chunk of answer.body) {
+        expect(chunk.length).toBeGreaterThan(0);
+        break;
+      }
+      await expect.poll(() => streams.isClosed, { timeout: 1000 }).toBe(true);
     });
   });
 

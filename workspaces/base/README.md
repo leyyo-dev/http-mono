@@ -104,6 +104,11 @@ Only the application attaches; a second client with a taken name is
 - Answers are read by their content type: JSON parsed, text as a string, bytes otherwise; an empty
   body is `undefined`. Headers are lowercase, with `DURATION_HEADER_KEY` and
   `DURATION_KIND_HEADER_KEY` (`expected`, `warn`, `error` against `durationThreshold`) added.
+- `client.stream(method, path, options)` gives the answer once its headers came, its body as it
+  comes (`for await (const chunk of answer.body)`): the timeout runs until the headers, the
+  duration is the time until them, and breaking off the loop ends the request. An error status is
+  read whole and thrown like a request's; a connection that breaks while reading is
+  `HttpClientNetworkError`.
 
 ## Errors
 
@@ -123,8 +128,10 @@ body of an error answer goes to `sensitive`.
 
 Extend `HttpClientProvider` and its setup `HttpClientSetup` (the leyyo `prv` rule): `send(request)`
 gets the full URL, the headers, the encoded body, the timeout and the signal, answers every status
-as `{ status, headers, body }` and throws only the timeout, network and canceled errors. Run the
-shared tests in the provider's own tests:
+as `{ status, headers, body }` and throws only the timeout, network and canceled errors.
+`stream(request)` reads the whole body through `send` by default; a library that can stream
+overrides it, with `this.streamLimit(request)` for a time limit that ends at the headers and
+`this.bodyOf(...)` for the chunks. Run the shared tests in the provider's own tests:
 
 ```ts
 import { httpClientSuite } from '@leyyo/http/testing';
@@ -138,7 +145,8 @@ httpClientSuite(1, (client) => MyProvider.create().client(client).attach());
 `MemoryHttpClientProvider.create().client({ timeoutMs: 1000 }).handle((request) => reply).attach()`.
 A setup without `.handle(...)` fails at `.attach()` (`leyyo.http.client.no-handler`). The test kit
 (`@leyyo/test`, `remote: true`) points it at its in-memory server, so the remotes of a service call
-the service itself.
+the service itself. A handler may give the body as chunks (an async iterable; one that throws
+breaks the connection there), which `stream` hands on as they come.
 
 ## Remote services
 
@@ -177,6 +185,13 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   `@Retry({ times, delayMs })` tries a `GET`, `PUT` or `DELETE` again on 502, 503, 504, a timeout
   or a network failure, waiting `delayMs` (100 ms) doubled every time; on `POST` and `PATCH` it
   is a developer error.
+- An `@EventStream` route returns an async iterable: its events as they come, each cast to
+  `@Output` (`for await (const order of orders.feed({}))`). When the connection breaks, or the
+  server cannot be reached for a while, it connects again with the last event id in
+  `Last-Event-ID`, after the server's `retry:` (1 second until it sends one, or the `delayMs` of
+  `@Retry`), up to 5 times in a row (`@Retry` times); an event resets the count. The server ending
+  the stream ends it, an `error` event is thrown as its error, and breaking off the loop ends the
+  request.
 - A route the class really writes (not `return contract(input)`) runs as it is.
 
 ## Call endpoints on the hub

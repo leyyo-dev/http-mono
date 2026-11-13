@@ -1,4 +1,5 @@
 import { DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
+import { HttpClientCanceledError, HttpClientTimeoutError } from './errors.ts';
 
 /** Methods `HttpClient` sends. */
 export type HttpMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS';
@@ -54,6 +55,37 @@ export interface HttpClientReply {
 }
 
 /**
+ * What the provider got back for a stream: the status and the headers once they came, the body
+ * as it comes. Breaking off the loop over `body` ends the request; reading it fails with
+ * `HttpClientNetworkError` when the connection breaks, `HttpClientCanceledError` when the signal
+ * canceled it.
+ */
+export interface HttpClientStreamReply {
+  readonly status: number;
+  /** Header names in lowercase; repeated headers joined with `, `. */
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: AsyncIterable<Uint8Array>;
+}
+
+/**
+ * The time limit of a stream, which runs only until the headers came, and the end of a stream
+ * whose reader stopped: a provider passes `signal` to its library.
+ */
+export interface HttpClientStreamLimit {
+  /** Aborted when the time ran out before the headers, the request's signal aborted, or `stop`. */
+  readonly signal: AbortSignal;
+  /** The headers came: the time limit stops. */
+  readonly headersCame: () => void;
+  /** The reader broke off: the request ends. */
+  readonly stop: () => void;
+  /**
+   * The error of a failure: `HttpClientTimeoutError` when the time ran out,
+   * `HttpClientCanceledError` when the request's signal aborted, else the provider's own.
+   */
+  readonly failure: (e: unknown, fallback: (e: unknown) => Error) => Error;
+}
+
+/**
  * Sends the requests of every `HttpClient` through an HTTP library (axios, ...). One per process;
  * the clients of target services share it. `send` answers every status the server gives; it
  * throws only `HttpClientTimeoutError`, `HttpClientNetworkError` and `HttpClientCanceledError`,
@@ -77,6 +109,90 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
 
   /** Sends the request and gives back the server's answer, also for an error status. */
   abstract send(request: HttpClientRequest): Promise<HttpClientReply>;
+
+  /**
+   * Sends the request and gives back the answer once its headers came, its body as it comes (a
+   * stream of server-sent events); `timeoutMs` is the time until the headers, not of the whole
+   * body. By default the body is read whole first (`send`); the providers of a library that can
+   * stream override it.
+   */
+  async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
+    const reply = await this.send(request);
+    return { ...reply, body: this._once(reply.body) };
+  }
+
+  /** The time limit of a stream request, until its headers came. */
+  protected streamLimit(request: HttpClientRequest): HttpClientStreamLimit {
+    const limit = new AbortController();
+    const stopped = new AbortController();
+    const timer = setTimeout(() => {
+      limit.abort();
+    }, request.timeoutMs);
+    const params = { method: request.method, url: request.url.split('?')[0] };
+    return {
+      signal: AbortSignal.any([
+        limit.signal,
+        stopped.signal,
+        ...(request.signal === undefined ? [] : [request.signal]),
+      ]),
+      headersCame: () => {
+        clearTimeout(timer);
+      },
+      stop: () => {
+        clearTimeout(timer);
+        stopped.abort();
+      },
+      failure: (e, fallback) => {
+        clearTimeout(timer);
+        if (e instanceof HttpClientTimeoutError || e instanceof HttpClientCanceledError) {
+          return e;
+        }
+        if (request.signal?.aborted === true) {
+          return HttpClientCanceledError.from(e, params);
+        }
+        if (limit.signal.aborted) {
+          return HttpClientTimeoutError.from(e, { ...params, timeoutMs: request.timeoutMs });
+        }
+        return fallback(e);
+      },
+    };
+  }
+
+  /**
+   * The chunks of a library's body as bytes: an error while reading is `failure(e)`, and a loop
+   * broken off before the end calls `stop` (the request ends).
+   * @yields {Uint8Array} Each chunk as it comes.
+   */
+  protected async *bodyOf(
+    source: AsyncIterable<unknown> | Iterable<unknown>,
+    failure: (e: unknown) => Error,
+    stop: () => void,
+  ): AsyncGenerator<Uint8Array> {
+    let isDone = false;
+    try {
+      for await (const chunk of source) {
+        yield chunk instanceof Uint8Array ? chunk : new TextEncoder().encode(String(chunk));
+      }
+      isDone = true;
+    } catch (e) {
+      isDone = true;
+      throw failure(e);
+    } finally {
+      if (!isDone) {
+        stop();
+      }
+    }
+  }
+
+  /**
+   * A body read whole, as one chunk.
+   * @yields {Uint8Array} The body, when it has bytes.
+   */
+  private async *_once(body: Uint8Array): AsyncGenerator<Uint8Array> {
+    if (body.length > 0) {
+      yield await Promise.resolve(body);
+    }
+  }
 }
 
 /**

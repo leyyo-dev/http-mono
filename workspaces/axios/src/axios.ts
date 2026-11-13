@@ -9,6 +9,7 @@ import {
   type HttpClientReply,
   type HttpClientRequest,
   type HttpClientSetupOptions,
+  type HttpClientStreamReply,
 } from '@leyyo/http';
 
 /** Options an axios setup collects. */
@@ -100,6 +101,45 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
       };
     } catch (e) {
       throw failure(e, request);
+    }
+  }
+  /**
+   * Gives the answer once its headers came, its body as it comes; the time limit runs until the
+   * headers.
+   */
+  override async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
+    const limit = this.streamLimit(request);
+    const fallback = (e: unknown): Error => failure(e, request);
+    try {
+      const res = await this.native.request<AsyncIterable<Uint8Array>>({
+        method: request.method,
+        url: request.url,
+        headers: { ...request.headers },
+        // The limit ends at the headers; axios's own would end the stream too.
+        timeout: 0,
+        responseType: 'stream',
+        validateStatus: () => true,
+        transformRequest: [(data: unknown) => data],
+        transformResponse: [(data: unknown) => data],
+        signal: limit.signal,
+        ...(request.body === undefined
+          ? {}
+          : {
+              data: Buffer.from(
+                request.body.buffer,
+                request.body.byteOffset,
+                request.body.byteLength,
+              ),
+            }),
+      });
+      limit.headersCame();
+      return {
+        status: res.status,
+        headers: headersOf(res.headers),
+        body: this.bodyOf(res.data, (e) => limit.failure(e, fallback), limit.stop),
+      };
+    } catch (e) {
+      throw limit.failure(e, fallback);
     }
   }
 }

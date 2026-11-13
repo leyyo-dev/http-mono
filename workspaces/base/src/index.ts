@@ -14,6 +14,7 @@ export {
   type HttpClientConfig,
   type HttpRequestOptions,
   type HttpResponse,
+  type HttpStreamResponse,
   type QueryValue,
   type TokenProvider,
 } from './client.ts';
@@ -48,6 +49,7 @@ export {
   MemoryHttpClientProvider,
   MemoryHttpClientSetup,
   type MemoryHttpClientHandler,
+  type MemoryHttpClientReply,
   type MemoryHttpClientSetupOptions,
 } from './memory.ts';
 export { httpClientMetrics, type HttpClientMetrics, type MetricFactory } from './metrics.ts';
@@ -59,5 +61,7 @@ export {
   type HttpClientReply,
   type HttpClientRequest,
   type HttpClientSetupOptions,
+  type HttpClientStreamLimit,
+  type HttpClientStreamReply,
   type HttpMethod,
 } from './provider.ts';

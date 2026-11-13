@@ -24,6 +24,7 @@ import {
   HttpClientProvider,
   type DurationThreshold,
   type HttpClientReply,
+  type HttpClientRequest,
   type HttpMethod,
 } from './provider.ts';
 
@@ -123,6 +124,23 @@ export interface HttpResponse<T = unknown> {
    * The body: parsed for JSON, a string for text, bytes otherwise; `undefined` when empty.
    */
   readonly body: T;
+}
+
+/** An answer read as it comes (`HttpClient.stream`); its status is below 400. */
+export interface HttpStreamResponse {
+  readonly status: number;
+  /** Header names in lowercase, with the duration until the headers came. */
+  readonly headers: Readonly<Record<string, string>>;
+  /** The chunks of the body as they come; breaking off the loop ends the request. */
+  readonly body: AsyncIterable<Uint8Array>;
+}
+
+/** A request ready for the provider, with what measures it. */
+interface PreparedRequest {
+  readonly sender: HttpClientProvider;
+  readonly request: HttpClientRequest;
+  readonly call: { readonly method: HttpMethod; readonly url: string };
+  readonly measure: (status: string) => { durationMs: number; durationKind: DurationKind };
 }
 
 /**
@@ -260,6 +278,84 @@ export class HttpClient {
     path: string,
     options: HttpRequestOptions = {},
   ): Promise<HttpResponse<T>> {
+    const { sender, request, call, measure } = await this._prepare(method, path, options);
+    let reply: HttpClientReply;
+    try {
+      reply = await sender.send(request);
+    } catch (e) {
+      throw failure(e, { ...call, timeoutMs: request.timeoutMs, ...measure('error') });
+    }
+    const duration = measure(String(reply.status));
+    if (reply.status >= 400) {
+      throw statusError(reply, { ...call, status: reply.status, ...duration });
+    }
+    return {
+      status: reply.status,
+      headers: {
+        ...reply.headers,
+        [DURATION_HEADER_KEY]: String(duration.durationMs),
+        [DURATION_KIND_HEADER_KEY]: duration.durationKind,
+      },
+      body: decodeBody(method, reply, { ...call, status: reply.status, ...duration }) as T,
+    };
+  }
+
+  /**
+   * Sends a request and gives back the answer of a status below 400 once its headers came, its
+   * body as it comes (server-sent events, a large download): `timeoutMs` is the time until the
+   * headers. The duration in the headers and the metrics is the time until them. An error status
+   * is read whole and thrown like `request` does.
+   * @throws {HttpError} the class of an error status, or the error the service answered.
+   * @throws {HttpClientTimeoutError} the headers did not come in time.
+   * @throws {HttpClientNetworkError} the server could not be reached; also while reading.
+   * @throws {HttpClientCanceledError} the signal canceled the request; also while reading.
+   * @throws {DeveloperError} the developer errors of `request`.
+   */
+  async stream(
+    method: HttpMethod,
+    path: string,
+    options: HttpRequestOptions = {},
+  ): Promise<HttpStreamResponse> {
+    const { sender, request, call, measure } = await this._prepare(method, path, options);
+    let reply: Awaited<ReturnType<HttpClientProvider['stream']>>;
+    try {
+      reply = await sender.stream(request);
+    } catch (e) {
+      throw failure(e, { ...call, timeoutMs: request.timeoutMs, ...measure('error') });
+    }
+    const duration = measure(String(reply.status));
+    if (reply.status >= 400) {
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of reply.body) {
+        chunks.push(chunk);
+      }
+      const body = new Uint8Array(chunks.reduce((size, c) => size + c.length, 0));
+      chunks.reduce((at, c) => {
+        body.set(c, at);
+        return at + c.length;
+      }, 0);
+      throw statusError({ ...reply, body }, { ...call, status: reply.status, ...duration });
+    }
+    return {
+      status: reply.status,
+      headers: {
+        ...reply.headers,
+        [DURATION_HEADER_KEY]: String(duration.durationMs),
+        [DURATION_KIND_HEADER_KEY]: duration.durationKind,
+      },
+      body: reply.body,
+    };
+  }
+
+  /**
+   * The request as the provider takes it, and what measures it.
+   * @throws {DeveloperError} `leyyo.http.client.missing-timeout` and the checks of the options.
+   */
+  private async _prepare(
+    method: HttpMethod,
+    path: string,
+    options: HttpRequestOptions,
+  ): Promise<PreparedRequest> {
     checkOptions(options.timeoutMs, options.durationThreshold);
     checkHeaders(options.headers);
     const sender = provider.get(HttpClientProvider);
@@ -280,39 +376,24 @@ export class HttpClient {
       options.durationThreshold ?? this._config.durationThreshold ?? sender.durationThreshold;
     const headers = await this._headers(options);
     const body = await encodeBody(options.body, headers);
-    const call = { method, url: target };
     const startedAt = performance.now();
-    const measure = (status: string): { durationMs: number; durationKind: DurationKind } => {
-      const elapsedMs = performance.now() - startedAt;
-      httpClientMetrics.requested(this.name, method, status, elapsedMs / 1000);
-      const durationMs = Math.round(elapsedMs);
-      return { durationMs, durationKind: kindOf(durationMs, threshold) };
-    };
-    let reply: HttpClientReply;
-    try {
-      reply = await sender.send({
+    return {
+      sender,
+      call: { method, url: target },
+      request: {
         method,
         url: withQuery(target, options.query),
         headers,
         timeoutMs,
         ...(body === undefined ? {} : { body }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
-      });
-    } catch (e) {
-      throw failure(e, { ...call, timeoutMs, ...measure('error') });
-    }
-    const duration = measure(String(reply.status));
-    if (reply.status >= 400) {
-      throw statusError(reply, { ...call, status: reply.status, ...duration });
-    }
-    return {
-      status: reply.status,
-      headers: {
-        ...reply.headers,
-        [DURATION_HEADER_KEY]: String(duration.durationMs),
-        [DURATION_KIND_HEADER_KEY]: duration.durationKind,
       },
-      body: decodeBody(method, reply, { ...call, status: reply.status, ...duration }) as T,
+      measure: (status) => {
+        const elapsedMs = performance.now() - startedAt;
+        httpClientMetrics.requested(this.name, method, status, elapsedMs / 1000);
+        const durationMs = Math.round(elapsedMs);
+        return { durationMs, durationKind: kindOf(durationMs, threshold) };
+      },
     };
   }
 
