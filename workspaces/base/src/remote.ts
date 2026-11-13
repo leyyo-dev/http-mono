@@ -15,7 +15,7 @@ import {
   type PublicError,
   type UniversalDecorator,
 } from '@leyyo/core';
-import { routesOf, sourcesOf, type HttpRoute } from '@leyyo/common-http';
+import { mediaVersion, routesOf, sourcesOf, type HttpRoute } from '@leyyo/common-http';
 import {
   HttpClient,
   type HttpClientConfig,
@@ -142,6 +142,8 @@ export const Retry = retryDef.factory((options: RetryOptions) => retryDef.decora
 /**
  * Makes a class that extends an HTTP contract (`@HttpApi`) call it on another service: every
  * route method sends its request through an `HttpClient` and answers the route's `@Output` type.
+ * A route of `@Version(2)` names its version in `Accept` and in the `Content-Type` of its JSON
+ * body (`application/json; version=2`); version 1 names none.
  * A route written again with `return contract(input)` (to add `@Timeout`, `@Retry`, ...) still
  * goes out; a route the class really writes runs as it is. The class is injectable.
  * ```ts
@@ -256,6 +258,7 @@ async function send(client: HttpClient, call: RemoteCall, input: unknown): Promi
   const { path, ...request } = requestOf(route, input);
   const options: HttpRequestOptions = {
     ...request,
+    headers: { ...versionHeaders(route, request.body), ...request.headers },
     ...(call.timeoutMs === undefined ? {} : { timeoutMs: call.timeoutMs }),
     ...(call.durationThreshold === undefined ? {} : { durationThreshold: call.durationThreshold }),
   };
@@ -306,8 +309,9 @@ async function* events(client: HttpClient, call: RemoteCall, input: unknown): As
       const answer = await client.stream(route.method, path, {
         ...request,
         headers: {
+          ...versionHeaders(route, request.body),
           ...headers,
-          Accept: 'text/event-stream',
+          Accept: mediaVersion.of('text/event-stream', route.version),
           ...(lastId === undefined ? {} : { 'Last-Event-ID': lastId }),
         },
         signal: controller.signal,
@@ -340,6 +344,25 @@ async function* events(client: HttpClient, call: RemoteCall, input: unknown): As
       controller.abort();
     }
   }
+}
+
+/**
+ * The version of the route in the media types, from version 2 (`@Version`): `Accept` names it
+ * for the answer, `Content-Type` for a JSON body. Version 1 names none, as before versioning;
+ * the server reads no version as 1. A header field of the input wins over them.
+ */
+function versionHeaders(route: HttpRoute, body: unknown): Record<string, string> {
+  if (route.version === 1) {
+    return {};
+  }
+  const json = mediaVersion.of('application/json', route.version);
+  const isJson =
+    typeof body === 'object' &&
+    body !== null &&
+    !(body instanceof FormData) &&
+    !(body instanceof Uint8Array) &&
+    !(Symbol.asyncIterator in body);
+  return isJson ? { Accept: json, 'Content-Type': json } : { Accept: json };
 }
 
 function isRetryable(e: unknown): boolean {

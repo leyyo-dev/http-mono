@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/http-superagent",
-  "version": "4.1.28",
+  "version": "4.1.29",
   "description": "The superagent provider of the Leyyo http-client area; the only package that installs superagent",
   "keywords": [
     "leyyo",
@@ -55,11 +55,11 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.207",
+    "@leyyo/core": "^4.1.212",
     "@leyyo/http": "^4.1.20"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.207",
+    "@leyyo/core": "^4.1.212",
     "@leyyo/http": "*",
     "@types/superagent": "^8.1.11"
   },

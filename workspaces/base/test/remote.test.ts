@@ -29,6 +29,7 @@ import {
   Put,
   Throws,
   Upload,
+  Version,
   type HttpFile,
 } from '@leyyo/common-http';
 import {
@@ -450,5 +451,74 @@ describe('[2.3] event streams', () => {
     provider.$testClear('http-client');
     feed([['retry: 1\n\n', null], [null], [null], [null], [null], [null], [null]]);
     await expect(all(new FeedRemote().orders({}))).rejects.toBeInstanceOf(HttpClientNetworkError);
+  });
+});
+
+@HttpApi('/versioned')
+class VersionedApi {
+  @Post()
+  @Input(NewOrderDto)
+  @Output(OrderDto)
+  create(input: NewOrderDto): Promise<OrderDto> {
+    return contract(input);
+  }
+
+  @Post()
+  @Version(2)
+  @Input(NewOrderDto)
+  @Output(OrderDto)
+  createV2(input: NewOrderDto): Promise<OrderDto> {
+    return contract(input);
+  }
+
+  @Get('/:orderId')
+  @Version(2)
+  @Input(OrderIdDto)
+  @Output(OrderDto)
+  oneV2(input: OrderIdDto): Promise<OrderDto> {
+    return contract(input);
+  }
+
+  @Get('/feed')
+  @Version(3)
+  @EventStream()
+  @Output(OrderDto)
+  feed(): AsyncIterable<OrderDto> {
+    return contract();
+  }
+}
+
+@Remote({ baseUrl: 'http://gw/versioned-service', timeoutMs: 100 })
+class VersionedRemote extends VersionedApi {}
+
+describe('[2.4] versions', () => {
+  it('[2.4.1] a route of version 2 names it in Accept and in the Content-Type of its JSON body; version 1 names none', async () => {
+    const fake = attach();
+    fake.replies = [
+      reply(201, { id: 1, title: 'a' }),
+      reply(201, { id: 2, title: 'b' }),
+      reply(200, { id: 3, title: 'c' }),
+    ];
+    const remote = new VersionedRemote();
+    await remote.create({ title: 'a' });
+    await remote.createV2({ title: 'b' });
+    await remote.oneV2({ orderId: 3 });
+    expect(fake.sent[0]?.headers).toMatchObject({
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    });
+    expect(fake.sent[1]?.headers).toMatchObject({
+      Accept: 'application/json; version=2',
+      'Content-Type': 'application/json; version=2',
+    });
+    expect(textOf(fake.sent[1])).toBe('{"title":"b"}');
+    expect(fake.sent[2]?.headers['Accept']).toBe('application/json; version=2');
+    expect(fake.sent[2]?.headers['Content-Type']).toBeUndefined();
+  });
+
+  it('[2.4.2] an event stream of version 3 asks for text/event-stream of version 3', async () => {
+    const sent = feed([['id: 1\ndata: {"id":1,"title":"a"}\n\n']]);
+    await all(new VersionedRemote().feed());
+    expect(sent[0]?.headers['Accept']).toBe('text/event-stream; version=3');
   });
 });

@@ -197,6 +197,12 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   `@Retry`), up to 5 times in a row (`@Retry` times); an event resets the count. The server ending
   the stream ends it, an `error` event is thrown as its error, and breaking off the loop ends the
   request.
+- A route of `@Version(2)` (of `@leyyo/common-http`; its README has the rules) names its version
+  in `Accept` and in the `Content-Type` of a JSON body (`application/json; version=2`), an event
+  stream in `Accept: text/event-stream; version=2`; a route of version 1 names none, so it sends
+  what it sent before versioning. A server without that version answers 406 or 415, revived as
+  `UnacceptableVersionError` and `UnsupportedVersionError`. The answer is read as before; its
+  version is not checked.
 - A route the class really writes (not `return contract(input)`) runs as it is.
 
 ## Call endpoints on the hub
