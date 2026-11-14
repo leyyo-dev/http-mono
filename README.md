@@ -31,8 +31,8 @@
 
 Outgoing HTTP of the Leyyo platform for Node.js: the `http-client` area, `HttpClient` and its
 errors (`@leyyo/http`), and the providers that send the requests through an HTTP library. The core
-(`@leyyo/core`) lives in leyyo/common-mono and is installed from the registry. All workspaces
-share one version.
+(`@leyyo/core`) lives in leyyo/common-mono and is installed from the registry. Each workspace
+versions on its own.
 
 | Workspace  | Folder                  | Package                  | What it is                                                          |
 | ---------- | ----------------------- | ------------------------ | ------------------------------------------------------------------- |
