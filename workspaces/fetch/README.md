@@ -41,11 +41,13 @@ the `fetch` of Node.js, without a library.
 import { FetchProvider } from '@leyyo/http-fetch';
 
 FetchProvider.create()
-  .fetch({ redirect: 'manual' }) // options of every fetch call
+  .fetch({ keepalive: true }) // options of every fetch call
   .client({ timeoutMs: 5000 }) // defaults of every HttpClient
   .attach();
 ```
 
-`HttpClient` sets `method`, `headers`, `body` and `signal` on every request (`LEYYO_FETCH_OPTIONS`);
-given to `.fetch(...)`, they are ignored and the start warns. The time limit is an
+`HttpClient` sets `method`, `headers`, `body`, `signal` and `redirect` on every request
+(`LEYYO_FETCH_OPTIONS`); given to `.fetch(...)`, they are ignored and the start warns. Redirects
+are not followed (`redirect: 'manual'`): a 3xx is the answer, so the token, the correlation id and
+the baggage never reach another host. The time limit is an
 `AbortSignal.timeout` joined with the caller's signal. `native` is the `fetch` function.

@@ -53,6 +53,9 @@ async function readBody(request: IncomingMessage): Promise<string> {
 /** Whether the endless stream of the suite was closed after its reader broke off. */
 const streams = { isClosed: false };
 
+/** Where the redirect endpoint sends the client, and how many requests reached that other host. */
+const redirects = { target: '', hits: 0 };
+
 /** What the upload endpoint saw: whether its first chunk came before the client made the next. */
 const uploads = { isSecondMade: false, wasFirstEarly: false };
 
@@ -143,6 +146,10 @@ async function answer(request: IncomingMessage, response: ServerResponse): Promi
       response.writeHead(204);
       response.end();
       return;
+    case '/api/redirect':
+      response.writeHead(302, { Location: redirects.target });
+      response.end();
+      return;
     default:
       json(500, { name: 'InternalError', message: 'Internal error', params: {} });
   }
@@ -182,11 +189,18 @@ export function httpClientSuite(
   const server = createServer((request, response) => {
     void answer(request, response);
   });
+  // Another host: a redirect to it must never be followed.
+  const other = createServer((_request, response) => {
+    redirects.hits++;
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end('{}');
+  });
   let origin = '';
   let client: HttpClient;
 
   beforeAll(async () => {
     origin = await listen(server);
+    redirects.target = `${await listen(other)}/steal`;
     attach({ timeoutMs: 1000 });
     client = new HttpClient({ baseUrl: `${origin}/api` });
   });
@@ -194,6 +208,7 @@ export function httpClientSuite(
   afterAll(async () => {
     provider.$testClear('http-client');
     await close(server);
+    await close(other);
   });
 
   describe(`${id(1)} requests`, () => {
@@ -376,6 +391,29 @@ export function httpClientSuite(
         'stock-service',
         'order-service',
       ]);
+    });
+  });
+
+  describe(`${id(6)} redirects`, () => {
+    it(`${id(6, 1)} a redirect is the answer, never followed to another host`, async () => {
+      redirects.hits = 0;
+      const withToken = new HttpClient({
+        baseUrl: `${origin}/api`,
+        tokenProvider: () => 'secret',
+      });
+      await asl.run('test', async () => {
+        const res = await withToken.get('/redirect');
+        expect(res.status).toBe(302);
+        expect(res.headers['location']).toBe(redirects.target);
+        const posted = await withToken.post('/redirect', { a: 1 });
+        expect(posted.status).toBe(302);
+        const streamed = await withToken.stream('GET', '/redirect');
+        expect(streamed.status).toBe(302);
+        for await (const chunk of streamed.body) {
+          expect(chunk).toBeDefined();
+        }
+      });
+      expect(redirects.hits).toBe(0);
     });
   });
 }

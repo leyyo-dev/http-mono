@@ -1,4 +1,5 @@
 import { DeveloperError, type ProviderFactory } from '@leyyo/core';
+import { chunkReader } from './chunk-reader.ts';
 import {
   HttpClientProvider,
   HttpClientSetup,
@@ -80,11 +81,7 @@ export class MemoryHttpClientProvider extends HttpClientProvider<undefined> {
     if (reply.body instanceof Uint8Array) {
       return { ...reply, body: reply.body };
     }
-    const chunks: number[] = [];
-    for await (const chunk of reply.body) {
-      chunks.push(...chunk);
-    }
-    return { ...reply, body: new Uint8Array(chunks) };
+    return { ...reply, body: await chunkReader.readAll(reply.body) };
   }
 
   /** Gives the request to the handler; a body of chunks comes as the handler gives them. */

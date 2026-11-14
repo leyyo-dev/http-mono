@@ -34,11 +34,13 @@ It is the only package that installs got; applications that need got itself impo
 import { GotProvider } from '@leyyo/http-got';
 
 GotProvider.create()
-  .got({ followRedirect: false }) // options of got.extend
+  .got({ http2: true }) // options of got.extend
   .client({ timeoutMs: 5000 }) // defaults of every HttpClient
   .attach();
 ```
 
-`HttpClient` sets `prefixUrl`, `timeout`, `signal`, `responseType`, `throwHttpErrors`, `retry` and
-`resolveBodyOnly` on every request (`LEYYO_GOT_OPTIONS`); given to `.got(...)`, they are ignored and
-the start warns. Retries are off: `@Retry` of a remote owns them. `native` is the extended got.
+`HttpClient` sets `prefixUrl`, `timeout`, `signal`, `responseType`, `throwHttpErrors`, `retry`,
+`resolveBodyOnly` and `followRedirect` on every request (`LEYYO_GOT_OPTIONS`); given to `.got(...)`,
+they are ignored and the start warns. Retries are off: `@Retry` of a remote owns them. Redirects
+are not followed: a 3xx is the answer, so the token, the correlation id and the baggage never
+reach another host. `native` is the extended got.

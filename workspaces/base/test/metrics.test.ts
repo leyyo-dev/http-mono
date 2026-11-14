@@ -1,43 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { config, Output, provider, type ProviderFactory } from '@leyyo/core';
+import { config, Output, provider } from '@leyyo/core';
 import { MetricsService } from '@leyyo/app-infra';
 import { contract, Get, HttpApi } from '@leyyo/common-http';
-import {
-  HttpClient,
-  httpClientMetrics,
-  HttpClientNetworkError,
-  HttpClientProvider,
-  HttpClientSetup,
-  Remote,
-  type HttpClientReply,
-  type HttpClientRequest,
-  type HttpClientSetupOptions,
-} from '@leyyo/http';
-
-/** Answers 200, 404 or fails, by the path of the request. */
-class FakeProvider extends HttpClientProvider<undefined> {
-  readonly native = undefined;
-
-  static create(): HttpClientSetup<FakeProvider> {
-    const factory: ProviderFactory<FakeProvider, HttpClientSetupOptions> = (o, n) =>
-      new FakeProvider(n, o);
-    return new HttpClientSetup(undefined, factory);
-  }
-
-  protected constructor(name: string | undefined, options: Readonly<HttpClientSetupOptions>) {
-    super('fake', name, options.client);
-  }
-
-  send(request: HttpClientRequest): Promise<HttpClientReply> {
-    if (request.url.endsWith('/down')) {
-      return Promise.reject(
-        new HttpClientNetworkError({ method: request.method, url: request.url }),
-      );
-    }
-    const status = request.url.endsWith('/missing') ? 404 : 200;
-    return Promise.resolve({ status, headers: {}, body: new Uint8Array() });
-  }
-}
+import { HttpClient, httpClientMetrics, HttpClientNetworkError, Remote } from '@leyyo/http';
+import { FakeHttpClientProvider } from '@leyyo/http/testing';
 
 @HttpApi('/stock')
 class StockApi {
@@ -63,7 +29,14 @@ describe('[3.1] metrics', () => {
     const service = new MetricsService();
     httpClientMetrics.attach(service);
     httpClientMetrics.attach(service);
-    FakeProvider.create().attach();
+    const fake = FakeHttpClientProvider.create().attach();
+    // 200, 404 or a failure, by the path of the request.
+    fake.answer = (request) => {
+      if (request.url.endsWith('/down')) {
+        throw new HttpClientNetworkError({ method: request.method, url: request.url });
+      }
+      return FakeHttpClientProvider.reply(request.url.endsWith('/missing') ? 404 : 200);
+    };
     const orders = new HttpClient({
       name: 'order-service',
       baseUrl: 'http://gw/orders',

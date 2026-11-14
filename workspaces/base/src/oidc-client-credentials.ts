@@ -1,6 +1,12 @@
-import { DeveloperError, HttpError } from '@leyyo/core';
-import { HttpClient, type TokenProvider } from './client.ts';
-import { OidcAnswerError, OidcTokenRefusedError } from './errors.ts';
+import { DeveloperError, HTTP_ERROR_CLASSES, HttpError } from '@leyyo/core';
+import { HTTP_URL_PATTERN, HttpClient, type TokenProvider } from './client.ts';
+import {
+  HttpClientBodyError,
+  HttpClientNetworkError,
+  HttpClientTimeoutError,
+  OidcAnswerError,
+  OidcTokenRefusedError,
+} from './errors.ts';
 
 /** Options of `oidcClientCredentials`. */
 export interface OidcClientCredentialsOptions {
@@ -30,7 +36,6 @@ interface CachedToken {
 const DEFAULT_EARLY_REFRESH_MS = 60_000;
 /** How long a token is kept when its answer has no `expires_in`. */
 const DEFAULT_LIFETIME_MS = 300_000;
-const URL_PATTERN = /^https?:\/\/[^/?#]+(\/[^?#]*)?$/;
 
 /**
  * A `tokenProvider` of `HttpClient` that takes a token by the OAuth 2.0 client-credentials grant
@@ -97,12 +102,12 @@ function checkOidcOptions(options: OidcClientCredentialsOptions): void {
   }
   for (const option of ['issuer', 'tokenUrl'] as const) {
     const value = options[option];
-    if (value !== undefined && !URL_PATTERN.test(value)) {
+    if (value !== undefined && !HTTP_URL_PATTERN.test(value)) {
       throw invalid(
         option,
-        `${option} must be an http(s) address without a query`,
-        `${option} is the base of the requests for a token; a query or a fragment would be lost and another scheme cannot be called.`,
-        `Give ${option} as http(s)://host/path without ?query or #fragment, e.g. from the config of the environment; put scopes into scope and the audience into audience.`,
+        `${option} must be an http(s) address without credentials or a query`,
+        `${option} is the base of the requests for a token; a query or a fragment would be lost, another scheme cannot be called, and user:password@ would show in errors and logs.`,
+        `Give ${option} as http(s)://host/path without user:password@, ?query or #fragment, e.g. from the config of the environment; the client authenticates with clientId and clientSecret, put scopes into scope and the audience into audience.`,
       );
     }
   }
@@ -130,13 +135,17 @@ async function discover(issuer: string): Promise<string> {
   const url = `${issuer.replace(/\/+$/, '')}/.well-known/openid-configuration`;
   const response = await clientOf(url).get<Record<string, unknown> | undefined>('');
   const endpoint = response.body?.['token_endpoint'];
-  if (typeof endpoint !== 'string' || !URL_PATTERN.test(endpoint)) {
+  if (typeof endpoint !== 'string' || !HTTP_URL_PATTERN.test(endpoint)) {
     throw new OidcAnswerError({ url, field: 'token_endpoint' });
   }
   return endpoint;
 }
 
-/** Posts the grant; an error status is `OidcTokenRefusedError`. */
+/**
+ * Posts the grant; a 4xx is `OidcTokenRefusedError`. A 5xx keeps the class of its status
+ * (`ServiceUnavailableError`, ...), and a token endpoint that cannot be reached, does not answer in
+ * time or answers a body that cannot be read keeps its own error: the endpoint is unavailable.
+ */
 async function post(
   tokenUrl: string,
   options: OidcClientCredentialsOptions,
@@ -159,15 +168,33 @@ async function post(
     });
     return response.body;
   } catch (e) {
-    if (e instanceof HttpError) {
-      throw OidcTokenRefusedError.from(e, {
-        tokenUrl,
-        clientId: options.clientId,
-        status: e.params['status'],
-      });
+    // Only a 4xx of the token endpoint is a refusal. A 5xx is the endpoint being unavailable and
+    // keeps its class (retried as any 502, 503, 504); the client's own failures extend HttpError
+    // too (502, 504) but say nothing about the client.
+    const isFailure =
+      e instanceof HttpClientNetworkError ||
+      e instanceof HttpClientTimeoutError ||
+      e instanceof HttpClientBodyError;
+    const status = e instanceof HttpError && !isFailure ? statusOf(e) : undefined;
+    if (status !== undefined && status >= 400 && status < 500) {
+      throw OidcTokenRefusedError.from(e, { tokenUrl, clientId: options.clientId, status });
     }
     throw e;
   }
+}
+
+/** The status of an error answer: its `status` param, else the status of its class. */
+function statusOf(e: HttpError): number | undefined {
+  const given = e.params['status'];
+  if (typeof given === 'number') {
+    return given;
+  }
+  for (const [status, ErrorClass] of HTTP_ERROR_CLASSES) {
+    if (e instanceof ErrorClass) {
+      return status;
+    }
+  }
+  return undefined;
 }
 
 /** A client of one address, which sends nothing of the context. */

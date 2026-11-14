@@ -46,7 +46,8 @@ const CHANNEL = /^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$/;
 const PATH = /^(\/[A-Za-z0-9._~-]+)+$/;
 /** A group or an instance: kebab-case. */
 const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const MODES: readonly string[] = ['shared', 'broadcast'];
+/** The modes of `HookConsumeOptions` (a type of `@leyyo/core`), to check a mode given at runtime. */
+const MODES: readonly NonNullable<HookConsumeOptions['mode']>[] = ['shared', 'broadcast'];
 
 const log = logger.named('leyyo.http.hooks');
 

@@ -42,11 +42,13 @@ here (`import { axios } from '@leyyo/http-axios'`), never from `axios`.
 import { AxiosProvider } from '@leyyo/http-axios';
 
 AxiosProvider.create()
-  .axios({ maxRedirects: 0 }) // options of axios.create
+  .axios({ maxBodyLength: 10_000_000 }) // options of axios.create
   .client({ timeoutMs: 5000 }) // defaults of every HttpClient
   .attach();
 ```
 
 `HttpClient` sets `baseURL`, `timeout`, `signal`, `responseType`, `validateStatus`,
-`transformRequest` and `transformResponse` on every request (`LEYYO_AXIOS_OPTIONS`); given to
-`.axios(...)`, they are ignored and the start warns. `native` is the axios instance.
+`transformRequest`, `transformResponse`, `maxRedirects` and `beforeRedirect` on every request
+(`LEYYO_AXIOS_OPTIONS`); given to `.axios(...)`, they are ignored and the start warns. Redirects
+are not followed (`maxRedirects: 0`): a 3xx is the answer, so the token, the correlation id and the
+baggage never reach another host. `native` is the axios instance.

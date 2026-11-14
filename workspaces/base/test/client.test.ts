@@ -9,41 +9,14 @@ import {
   provider,
   ServiceUnavailableError,
   type ConfigSource,
-  type ProviderFactory,
 } from '@leyyo/core';
 import {
   HttpClient,
   HttpClientCanceledError,
   HttpClientNetworkError,
-  HttpClientProvider,
-  HttpClientSetup,
   type HttpClientReply,
-  type HttpClientRequest,
-  type HttpClientSetupOptions,
 } from '@leyyo/http';
-
-/** Answers what the test gives it, and keeps the requests. */
-class FakeProvider extends HttpClientProvider<undefined> {
-  readonly native = undefined;
-  readonly sent: HttpClientRequest[] = [];
-  answer: (request: HttpClientRequest) => Promise<HttpClientReply> = () =>
-    Promise.resolve({ status: 200, headers: {}, body: new Uint8Array() });
-
-  static create(): HttpClientSetup<FakeProvider> {
-    const factory: ProviderFactory<FakeProvider, HttpClientSetupOptions> = (o, n) =>
-      new FakeProvider(n, o);
-    return new HttpClientSetup(undefined, factory);
-  }
-
-  protected constructor(name: string | undefined, options: Readonly<HttpClientSetupOptions>) {
-    super('fake', name, options.client);
-  }
-
-  send(request: HttpClientRequest): Promise<HttpClientReply> {
-    this.sent.push(request);
-    return this.answer(request);
-  }
-}
+import { FakeHttpClientProvider } from '@leyyo/http/testing';
 
 const codeOf = (fn: () => unknown): string | undefined => {
   try {
@@ -83,7 +56,7 @@ describe('[1.1] client options', () => {
     );
     expect(
       codeOf(() =>
-        FakeProvider.create()
+        FakeHttpClientProvider.create()
           .client({ durationThreshold: { warnMs: 1.5 } })
           .attach(),
       ),
@@ -95,20 +68,40 @@ describe('[1.1] client options', () => {
       codeOf(() => new HttpClient({ baseUrl: 'http://gw', headers: { authorization: 'x' } })),
     ).toBe('leyyo.http.client.reserved-header');
   });
+
+  it('[1.1.4] a baseUrl with credentials is refused, without showing them', () => {
+    for (const baseUrl of [
+      'http://user:s3cret@gw/orders',
+      'https://s3cret@gw',
+      'http://u:s3cret@gw?a',
+    ]) {
+      let error: unknown;
+      try {
+        new HttpClient({ baseUrl });
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(DeveloperError);
+      expect((error as DeveloperError).code).toBe('leyyo.http.client.credentials-in-base-url');
+      expect(
+        JSON.stringify({ ...(error as DeveloperError).params, m: String(error) }),
+      ).not.toContain('s3cret');
+    }
+  });
 });
 
 describe('[1.2] requests', () => {
   it('[1.2.1] a request needs a provider and a timeout', async () => {
     const client = new HttpClient({ baseUrl: 'http://gw' });
     await expect(client.get('/a')).rejects.toThrow(DeveloperError);
-    FakeProvider.create().attach();
+    FakeHttpClientProvider.create().attach();
     await expect(client.get('/a')).rejects.toMatchObject({
       code: 'leyyo.http.client.missing-timeout',
     });
   });
 
   it('[1.2.2] the path is below baseUrl, never an address of its own', async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw/orders' });
     await client.get('lines/1');
     expect(fake.sent[0]?.url).toBe('http://gw/orders/lines/1');
@@ -123,7 +116,7 @@ describe('[1.2] requests', () => {
   });
 
   it('[1.2.3] the timeout of the request wins over the client and the provider', async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     await new HttpClient({ baseUrl: 'http://gw' }).get('/a');
     await new HttpClient({ baseUrl: 'http://gw', timeoutMs: 50 }).get('/a');
     await new HttpClient({ baseUrl: 'http://gw', timeoutMs: 50 }).get('/a', { timeoutMs: 20 });
@@ -131,7 +124,7 @@ describe('[1.2] requests', () => {
   });
 
   it('[1.2.4] anything else a provider throws is a network error', async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     fake.answer = () => Promise.reject(new TypeError('socket hang up'));
     const error: unknown = await new HttpClient({ baseUrl: 'http://gw' })
       .post('/a', { x: 1 })
@@ -145,19 +138,32 @@ describe('[1.2] requests', () => {
   });
 
   it('[1.2.5] an unknown error status is a plain HttpError with that status', async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     fake.answer = () => Promise.resolve({ status: 418, headers: {}, body: new Uint8Array() });
     await expect(new HttpClient({ baseUrl: 'http://gw' }).get('/tea')).rejects.toMatchObject({
       name: 'HttpError',
       params: { status: 418 },
     });
   });
+
+  it('[1.2.6] the url of an error never carries the query, whatever the provider put', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({ baseUrl: 'http://gw' });
+    const query = { token: 's3cret' };
+    fake.answer = () => Promise.resolve({ status: 404, headers: {}, body: new Uint8Array() });
+    const missing: unknown = await client.get('/a', { query }).catch((e: unknown) => e);
+    expect((missing as HttpClientNetworkError).params['url']).toBe('http://gw/a');
+    fake.answer = (r) => Promise.reject(new HttpClientNetworkError({ method: 'GET', url: r.url }));
+    const failed: unknown = await client.get('/a', { query }).catch((e: unknown) => e);
+    expect(fake.sent[1]?.url).toBe('http://gw/a?token=s3cret');
+    expect((failed as HttpClientNetworkError).params['url']).toBe('http://gw/a');
+  });
 });
 
 describe('[1.3] correlation header', () => {
   it('[1.3.1] goes under the name of CORRELATION_HEADER, which is then reserved', async () => {
     config.load({ sources: [source({ CORRELATION_HEADER: 'X-Request-Id' })] });
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw' });
     await asl.$test({ correlationId: 'run-1' }, async () => {
       await client.get('/a');
@@ -173,7 +179,7 @@ describe('[1.3] correlation header', () => {
 
   it('[1.3.2] CORRELATION=off sends none and frees the old name', async () => {
     config.load({ sources: [source({ CORRELATION: 'off' })] });
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw', headers: { 'Correlation-Id': 'own' } });
     await asl.$test({ correlationId: 'run-2' }, async () => {
       await client.get('/a');
@@ -185,7 +191,7 @@ describe('[1.3] correlation header', () => {
   it('[1.3.3] the name given in code wins over the environment', async () => {
     config.load({ sources: [source({ CORRELATION_HEADER: 'X-Request-Id' })] });
     correlation.configure({ header: 'Trace-Id' });
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     await asl.$test({ correlationId: 'run-3' }, async () => {
       await new HttpClient({ baseUrl: 'http://gw' }).get('/a');
     });
@@ -201,7 +207,7 @@ const tenant = defineAslRules<{ tenantId: string }>('test.http.Tenant', {
 
 describe('[1.4] propagation', () => {
   it("[1.4.1] the propagated fields go in the baggage header, after the request's own entries", async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw' });
     await asl.$test({}, async () => {
       tenant.set('tenantId', 't-5');
@@ -213,7 +219,7 @@ describe('[1.4] propagation', () => {
   });
 
   it('[1.4.2] a client without the correlation id sends no baggage either, unless asked', async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     await asl.$test({}, async () => {
       tenant.set('tenantId', 't-6');
       await new HttpClient({ baseUrl: 'http://x', shouldSendCorrelationId: false }).get('/a');
@@ -230,7 +236,7 @@ describe('[1.4] propagation', () => {
 
 describe('[1.5] basic authentication', () => {
   it('[1.5.1] basicAuth sends Authorization: Basic of user:password in UTF-8', async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     await new HttpClient({
       baseUrl: 'http://druid',
       basicAuth: { user: 'admin', password: 'pässword' },
@@ -241,7 +247,7 @@ describe('[1.5] basic authentication', () => {
   });
 
   it('[1.5.2] a function is read for every request; undefined sends none', async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     let calls = 0;
     const client = new HttpClient({
       baseUrl: 'http://pinot',
@@ -258,7 +264,7 @@ describe('[1.5] basic authentication', () => {
   });
 
   it('[1.5.3] shouldSendToken: false leaves the credentials out', async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const credentials = { user: 'u', password: 'p' };
     await new HttpClient({ baseUrl: 'http://x', basicAuth: credentials }).get('/a', {
       shouldSendToken: false,
@@ -288,7 +294,7 @@ describe('[1.5] basic authentication', () => {
         () => new HttpClient({ baseUrl: 'http://x', basicAuth: { user: 'a:b', password: 'p' } }),
       ),
     ).toBe('leyyo.http.client.invalid-basic-auth');
-    FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     await expect(
       new HttpClient({
         baseUrl: 'http://x',
@@ -318,7 +324,7 @@ describe('[1.6] retries', () => {
     body: new Uint8Array(),
   });
   /** Answers the replies in turn, then 200; a reply that is an error is thrown. */
-  const answers = (fake: FakeProvider, replies: (HttpClientReply | Error)[]): void => {
+  const answers = (fake: FakeHttpClientProvider, replies: (HttpClientReply | Error)[]): void => {
     fake.answer = () => {
       const next = replies.shift() ?? status(200);
       return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
@@ -326,7 +332,7 @@ describe('[1.6] retries', () => {
   };
 
   it('[1.6.1] retry of the client tries GET, PUT, DELETE again on 502, 503, 504 and failures; POST goes once', async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw', retry: { times: 3, delayMs: 1 } });
     answers(fake, [status(502), new TypeError('socket hang up'), status(504)]);
     expect((await client.get('/a')).status).toBe(200);
@@ -343,7 +349,7 @@ describe('[1.6] retries', () => {
   });
 
   it('[1.6.2] retry of the request wins over the client; false sends once', async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw' });
     answers(fake, [status(503)]);
     await client.get('/a', { retry: { times: 1, delayMs: 1 } });
@@ -357,7 +363,7 @@ describe('[1.6] retries', () => {
   });
 
   it('[1.6.3] a retry of POST or PATCH must name the method', async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw' });
     await expect(client.post('/a', {}, { retry: { times: 1 } })).rejects.toMatchObject({
       code: 'leyyo.http.client.unsafe-retry',
@@ -369,7 +375,7 @@ describe('[1.6] retries', () => {
   });
 
   it('[1.6.4] Retry-After of the answer is waited instead of the delay; a longer one than maxDelayMs ends the tries', async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     // A delay of a minute would outlast the test; Retry-After: 0 goes again at once.
     const client = new HttpClient({ baseUrl: 'http://gw', retry: { times: 1, delayMs: 60_000 } });
     answers(fake, [status(503, { 'retry-after': '0' })]);
@@ -384,7 +390,7 @@ describe('[1.6] retries', () => {
   });
 
   it('[1.6.5] other errors, a body that is a stream and a canceled wait are not tried again', async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw', retry: { times: 2, delayMs: 1 } });
     answers(fake, [status(400)]);
     await expect(client.get('/a')).rejects.toBeInstanceOf(BadRequestError);
@@ -410,7 +416,7 @@ describe('[1.6] retries', () => {
   });
 
   it('[1.6.6] stream tries again until the headers came', async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw', retry: { times: 1, delayMs: 1 } });
     answers(fake, [status(503)]);
     expect((await client.stream('GET', '/a')).status).toBe(200);
@@ -428,7 +434,7 @@ describe('[1.6] retries', () => {
   });
 
   it('[1.6.8] the waits are fully jittered by default; jitter is checked with the client', async () => {
-    const fake = FakeProvider.create().client({ timeoutMs: 100 }).attach();
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const random = vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
       // A delay of a minute would outlast the test; the full jitter with random 0 waits nothing.

@@ -1,16 +1,13 @@
-import type { ErrorParams, ProviderFactory } from '@leyyo/core';
+import type { ProviderFactory } from '@leyyo/core';
 import {
-  HttpClientCanceledError,
-  HttpClientNetworkError,
   HttpClientProvider,
   HttpClientSetup,
-  HttpClientTimeoutError,
   type HttpClientReply,
   type HttpClientRequest,
   type HttpClientSetupOptions,
   type HttpClientStreamReply,
 } from '@leyyo/http';
-import { Readable } from 'node:stream';
+import type { Readable } from 'node:stream';
 import { Agent, request as undiciRequest } from 'undici';
 
 /** Options an undici setup collects. */
@@ -57,21 +54,11 @@ export class UndiciProvider extends HttpClientProvider<Agent> {
         method: request.method,
         headers: { ...request.headers },
         signal,
-        ...(request.body === undefined
-          ? {}
-          : {
-              body: request.body instanceof Uint8Array ? request.body : Readable.from(request.body),
-            }),
+        ...this._bodyOf(request),
       });
-      const headers: Record<string, string> = {};
-      for (const [key, value] of Object.entries(res.headers)) {
-        if (value !== undefined) {
-          headers[key.toLowerCase()] = Array.isArray(value) ? value.join(', ') : value;
-        }
-      }
       return {
         status: res.statusCode,
-        headers,
+        headers: this.headersOf(res.headers),
         body: new Uint8Array(await res.body.arrayBuffer()),
       };
     } catch (e) {
@@ -93,22 +80,12 @@ export class UndiciProvider extends HttpClientProvider<Agent> {
         signal: limit.signal,
         // A stream may wait long for its next event; the limit ends at the headers.
         bodyTimeout: 0,
-        ...(request.body === undefined
-          ? {}
-          : {
-              body: request.body instanceof Uint8Array ? request.body : Readable.from(request.body),
-            }),
+        ...this._bodyOf(request),
       });
       limit.headersCame();
-      const headers: Record<string, string> = {};
-      for (const [key, value] of Object.entries(res.headers)) {
-        if (value !== undefined) {
-          headers[key.toLowerCase()] = Array.isArray(value) ? value.join(', ') : value;
-        }
-      }
       return {
         status: res.statusCode,
-        headers,
+        headers: this.headersOf(res.headers),
         body: this.bodyOf(res.body, (e) => limit.failure(e, fallback), limit.stop),
       };
     } catch (e) {
@@ -118,14 +95,15 @@ export class UndiciProvider extends HttpClientProvider<Agent> {
 
   /** The error class of a failed request: canceled by the caller, timed out, or the network. */
   private _failure(e: unknown, request: HttpClientRequest, timeout: AbortSignal): Error {
-    const params: ErrorParams = { method: request.method, url: request.url.split('?')[0] };
-    if (request.signal?.aborted === true) {
-      return HttpClientCanceledError.from(e, params);
-    }
     const name = e instanceof Error ? e.name : '';
-    if (timeout.aborted || name.endsWith('TimeoutError')) {
-      return HttpClientTimeoutError.from(e, { ...params, timeoutMs: request.timeoutMs });
-    }
-    return HttpClientNetworkError.from(e, params);
+    return this.failure(e, request, {
+      isTimeout: timeout.aborted || name.endsWith('TimeoutError'),
+    });
+  }
+
+  /** The body of the request for undici. */
+  private _bodyOf(request: HttpClientRequest): { body?: Buffer | Readable } {
+    const body = this.nodeBodyOf(request);
+    return body === undefined ? {} : { body };
   }
 }

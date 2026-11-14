@@ -1,0 +1,30 @@
+import { describe, expect, it, vi } from 'vitest';
+import { DeveloperError, packageGuard } from '@leyyo/core';
+
+/**
+ * The guard tests of a package of this repository (`src/guard.ts`, the first import of its entry
+ * point): the package is registered once, and loading a second copy fails with
+ * `leyyo.core.package.duplicate`. `file` is the number of the test file.
+ * `guardSuite(3, '@leyyo/http-axios', () => import('@leyyo/http-axios'))`.
+ */
+export function guardSuite(file: number, packageName: string, load: () => Promise<unknown>): void {
+  describe(`[${String(file)}.1] one copy per process`, () => {
+    it(`[${String(file)}.1.1] the package is registered`, async () => {
+      await load();
+      expect(packageGuard.has(packageName)).toBe(true);
+    });
+
+    it(`[${String(file)}.1.2] loading a second copy throws a duplicate-package error with its name`, async () => {
+      await load();
+      vi.resetModules();
+      packageGuard.$testReset('@leyyo/core');
+      const error = await load().then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(DeveloperError);
+      expect((error as DeveloperError).code).toBe('leyyo.core.package.duplicate');
+      expect((error as DeveloperError).params['packageName']).toBe(packageName);
+    });
+  });
+}

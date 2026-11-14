@@ -6,15 +6,14 @@ import {
   ConflictError,
   DeveloperError,
   provider,
+  resolveType,
+  ServiceUnavailableError,
   systemInfo,
   UnauthorizedError,
-  type ProviderFactory,
 } from '@leyyo/core';
 import * as http from '@leyyo/http';
 import {
   HttpClient,
-  HttpClientProvider,
-  HttpClientSetup,
   httpHookTransport,
   OidcAnswerError,
   oidcClientCredentials,
@@ -22,43 +21,13 @@ import {
   type HookPollResponse,
   type HttpClientReply,
   type HttpClientRequest,
-  type HttpClientSetupOptions,
 } from '@leyyo/http';
+import { FakeHttpClientProvider } from '@leyyo/http/testing';
 
-/** A server in process: routes each request to the test's handler and keeps the requests. */
-class FakeServer extends HttpClientProvider<undefined> {
-  readonly native = undefined;
-  readonly sent: HttpClientRequest[] = [];
-  route: (request: HttpClientRequest) => Promise<HttpClientReply> | HttpClientReply = () =>
-    json(204, undefined);
-
-  static create(): HttpClientSetup<FakeServer> {
-    const factory: ProviderFactory<FakeServer, HttpClientSetupOptions> = (o, n) =>
-      new FakeServer(n, o);
-    return new HttpClientSetup(undefined, factory);
-  }
-
-  protected constructor(name: string | undefined, options: Readonly<HttpClientSetupOptions>) {
-    super('fake', name, options.client);
-  }
-
-  async send(request: HttpClientRequest): Promise<HttpClientReply> {
-    this.sent.push(request);
-    if (request.signal?.aborted === true) {
-      throw new http.HttpClientCanceledError({ method: request.method, url: request.url });
-    }
-    return this.route(request);
-  }
-}
-
-const json = (status: number, body: unknown): HttpClientReply => ({
-  status,
-  headers: body === undefined ? {} : { 'content-type': 'application/json' },
-  body: body === undefined ? new Uint8Array() : new TextEncoder().encode(JSON.stringify(body)),
-});
-
+const json = (status: number, body?: unknown): HttpClientReply =>
+  FakeHttpClientProvider.reply(status, body);
 const textOf = (request: HttpClientRequest | undefined): string =>
-  new TextDecoder().decode((request?.body as Uint8Array | undefined) ?? new Uint8Array());
+  FakeHttpClientProvider.textOf(request);
 
 const wait = (ms: number): Promise<void> =>
   new Promise((resolve) => {
@@ -74,7 +43,11 @@ const codeOf = (fn: () => unknown): string | undefined => {
   return undefined;
 };
 
-const server = (): FakeServer => FakeServer.create().client({ timeoutMs: 1000 }).attach();
+const server = (): FakeHttpClientProvider => {
+  const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+  fake.answer = () => json(204);
+  return fake;
+};
 
 afterEach(() => {
   provider.$testClear('http-client');
@@ -96,7 +69,7 @@ describe('[4.1] httpHookTransport', () => {
 
   it('[4.1.2] request posts to {path}/{channel}/request and gives back the answer body', async () => {
     const fake = server();
-    fake.route = (r) => json(200, { echo: JSON.parse(textOf(r)) as unknown });
+    fake.answer = (r) => json(200, { echo: JSON.parse(textOf(r)) as unknown });
     const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }));
     const answer = await transport.request<{ echo: unknown }>('scheduler.state', { job: 'a' });
     expect(fake.sent[0]?.method).toBe('POST');
@@ -106,7 +79,7 @@ describe('[4.1] httpHookTransport', () => {
 
   it("[4.1.3] failures are the client's own errors", async () => {
     const fake = server();
-    fake.route = () => json(401, { error: 'no' });
+    fake.answer = () => json(401, { error: 'no' });
     const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }));
     await expect(transport.send('sql.opened', {})).rejects.toBeInstanceOf(UnauthorizedError);
     await expect(transport.request('sql.state')).rejects.toBeInstanceOf(UnauthorizedError);
@@ -119,7 +92,7 @@ describe('[4.1] httpHookTransport', () => {
       { items: [] },
       { items: [{ n: 3 }], cursor: 'c3' },
     ];
-    fake.route = () => json(200, pages.shift() ?? { items: [] });
+    fake.answer = () => json(200, pages.shift() ?? { items: [] });
     const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
       pollMs: 10,
       group: 'billing',
@@ -151,7 +124,7 @@ describe('[4.1] httpHookTransport', () => {
   it('[4.1.5] a failed poll or handler is logged and polling goes on', async () => {
     const fake = server();
     let calls = 0;
-    fake.route = () => {
+    fake.answer = () => {
       calls++;
       return calls === 1 ? json(503, undefined) : json(200, { items: ['a', 'b'], cursor: 'x' });
     };
@@ -213,7 +186,7 @@ describe('[4.1] httpHookTransport', () => {
   it('[4.1.8] a shared poll sends mode, group and instance, and never a cursor', async () => {
     const fake = server();
     let calls = 0;
-    fake.route = () => {
+    fake.answer = () => {
       calls++;
       return json(200, calls === 1 ? { items: ['a'], cursor: 'c1' } : { items: [] });
     };
@@ -242,7 +215,7 @@ describe('[4.1] httpHookTransport', () => {
 
   it('[4.1.9] a broadcast poll keeps its own cursor; the instance is the host name by default', async () => {
     const fake = server();
-    fake.route = () => json(200, { items: [], cursor: 'c9' });
+    fake.answer = () => json(200, { items: [], cursor: 'c9' });
     const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
       pollMs: 10,
       group: 'billing-service',
@@ -278,7 +251,7 @@ describe('[4.1] httpHookTransport', () => {
 
   it('[4.1.11] a refusal of the other side rejects the request with the revived class', async () => {
     const fake = server();
-    fake.route = () =>
+    fake.answer = () =>
       json(409, {
         name: 'ConflictError',
         message: 'the job is running',
@@ -300,10 +273,10 @@ describe('[4.2] oidcClientCredentials', () => {
   const TOKEN_URL = 'https://idp.example/realms/leyyo/protocol/openid-connect/token';
 
   /** An identity provider: discovery and tokens `t1`, `t2`, ... */
-  const idp = (expiresIn = 3600): FakeServer => {
+  const idp = (expiresIn = 3600): FakeHttpClientProvider => {
     const fake = server();
     let issued = 0;
-    fake.route = async (r) => {
+    fake.answer = async (r) => {
       if (r.url === `${ISSUER}/.well-known/openid-configuration`) {
         return json(200, { issuer: ISSUER, token_endpoint: TOKEN_URL });
       }
@@ -320,7 +293,7 @@ describe('[4.2] oidcClientCredentials', () => {
     };
     return fake;
   };
-  const tokenCalls = (fake: FakeServer): HttpClientRequest[] =>
+  const tokenCalls = (fake: FakeHttpClientProvider): HttpClientRequest[] =>
     fake.sent.filter((r) => r.url === TOKEN_URL);
 
   it('[4.2.1] discovers the token endpoint once and posts the grant with Basic auth', async () => {
@@ -375,7 +348,7 @@ describe('[4.2] oidcClientCredentials', () => {
   it('[4.2.4] a refusal is OidcTokenRefusedError, and the next call tries again', async () => {
     const fake = server();
     let calls = 0;
-    fake.route = () => {
+    fake.answer = () => {
       calls++;
       return calls === 1
         ? json(401, { error: 'invalid_client' })
@@ -398,7 +371,7 @@ describe('[4.2] oidcClientCredentials', () => {
 
   it('[4.2.5] an answer without token_endpoint or access_token is OidcAnswerError', async () => {
     const fake = server();
-    fake.route = (r) => (r.method === 'GET' ? json(200, { issuer: ISSUER }) : json(200, {}));
+    fake.answer = (r) => (r.method === 'GET' ? json(200, { issuer: ISSUER }) : json(200, {}));
     await expect(
       Promise.resolve(
         oidcClientCredentials({ issuer: ISSUER, clientId: 'a', clientSecret: 'b' })(),
@@ -432,8 +405,8 @@ describe('[4.2] oidcClientCredentials', () => {
 
   it('[4.2.7] it plugs into tokenProvider; the token requests carry nothing of the context', async () => {
     const fake = idp();
-    fake.route = ((inner) => (r: HttpClientRequest) =>
-      r.url.startsWith('http://registry') ? json(204, undefined) : inner(r))(fake.route);
+    fake.answer = ((inner) => (r: HttpClientRequest) =>
+      r.url.startsWith('http://registry') ? json(204, undefined) : inner(r))(fake.answer);
     const client = new HttpClient({
       baseUrl: 'http://registry',
       shouldSendCorrelationId: false,
@@ -446,6 +419,81 @@ describe('[4.2] oidcClientCredentials', () => {
     expect(hook?.headers['Authorization']).toBe('Bearer t1');
     for (const request of fake.sent) {
       expect(Object.values(request.headers)).not.toContain('work-2');
+    }
+  });
+
+  it('[4.2.8] a token endpoint that cannot be reached or does not answer is no refusal', async () => {
+    const fake = server();
+    const token = oidcClientCredentials({
+      tokenUrl: TOKEN_URL,
+      clientId: 'svc',
+      clientSecret: 'x',
+    });
+    fake.answer = (r) => {
+      throw new http.HttpClientNetworkError({ method: r.method, url: r.url });
+    };
+    const down: unknown = await Promise.resolve(token()).catch((e: unknown) => e);
+    expect(down).toBeInstanceOf(http.HttpClientNetworkError);
+    expect(down).not.toBeInstanceOf(OidcTokenRefusedError);
+    fake.answer = (r) => {
+      throw new http.HttpClientTimeoutError({ method: r.method, url: r.url, timeoutMs: 1000 });
+    };
+    const late: unknown = await Promise.resolve(token()).catch((e: unknown) => e);
+    expect(late).toBeInstanceOf(http.HttpClientTimeoutError);
+    expect(late).not.toBeInstanceOf(OidcTokenRefusedError);
+  });
+
+  it('[4.2.9] a refusal or an answer without a token is not tried again by retry', async () => {
+    const fake = server();
+    let answer: HttpClientReply = json(401, { error: 'invalid_client' });
+    fake.answer = (r) => (r.url.startsWith('http://registry') ? json(204, undefined) : answer);
+    const client = new HttpClient({
+      baseUrl: 'http://registry',
+      retry: { times: 3, delayMs: 1 },
+      tokenProvider: oidcClientCredentials({
+        tokenUrl: TOKEN_URL,
+        clientId: 'a',
+        clientSecret: 'b',
+      }),
+    });
+    await expect(client.get('/x')).rejects.toBeInstanceOf(OidcTokenRefusedError);
+    expect(tokenCalls(fake)).toHaveLength(1);
+    answer = json(200, {});
+    await expect(client.get('/x')).rejects.toBeInstanceOf(OidcAnswerError);
+    expect(tokenCalls(fake)).toHaveLength(2);
+    expect(fake.sent.some((r) => r.url.startsWith('http://registry'))).toBe(false);
+  });
+
+  it('[4.2.10] a 5xx of the token endpoint keeps its class and is tried again; a 4xx is not', async () => {
+    const fake = server();
+    const answers = [json(503, undefined), json(502, undefined)];
+    fake.answer = (r) => {
+      if (r.url.startsWith('http://registry')) {
+        return json(204, undefined);
+      }
+      return answers.shift() ?? json(200, { access_token: 'ok', expires_in: 60 });
+    };
+    const client = new HttpClient({
+      baseUrl: 'http://registry',
+      retry: { times: 3, delayMs: 1 },
+      tokenProvider: oidcClientCredentials({
+        tokenUrl: TOKEN_URL,
+        clientId: 'a',
+        clientSecret: 'b',
+      }),
+    });
+    expect((await client.get('/x')).status).toBe(204);
+    expect(tokenCalls(fake)).toHaveLength(3);
+    const alone = oidcClientCredentials({ tokenUrl: TOKEN_URL, clientId: 'a', clientSecret: 'b' });
+    answers.push(json(503, undefined));
+    const down: unknown = await Promise.resolve(alone()).catch((e: unknown) => e);
+    expect(down).toBeInstanceOf(ServiceUnavailableError);
+    expect(down).not.toBeInstanceOf(OidcTokenRefusedError);
+    for (const status of [400, 403]) {
+      answers.push(json(status, { error: 'invalid_client' }));
+      const refused: unknown = await Promise.resolve(alone()).catch((e: unknown) => e);
+      expect(refused).toBeInstanceOf(OidcTokenRefusedError);
+      expect((refused as OidcTokenRefusedError).params['status']).toBe(status);
     }
   });
 });
@@ -461,6 +509,20 @@ describe('[4.3] texts', () => {
     expect(names).toContain('OidcTokenRefusedError');
     for (const name of names) {
       expect(texts['leyyo.http.error']?.[name], name).toBeTypeOf('string');
+    }
+  });
+
+  it('[4.3.2] every value of every literal is registered under its FQN and has its en text', () => {
+    const texts = JSON.parse(
+      readFileSync(new URL('../src/assets/i18n/en.json', import.meta.url), 'utf8'),
+    ) as Record<string, Record<string, string>>;
+    const literals: [string, readonly string[]][] = [
+      ['leyyo.http.HttpMethod', http.HttpMethodItems],
+      ['leyyo.http.DurationKind', http.DurationKindItems],
+    ];
+    for (const [fqn, items] of literals) {
+      expect(resolveType(fqn).name, fqn).toBe(fqn);
+      expect(Object.keys(texts[fqn] ?? {}).sort(), fqn).toEqual([...items].sort());
     }
   });
 });

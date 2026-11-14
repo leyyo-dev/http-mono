@@ -1,12 +1,9 @@
-import { Readable } from 'node:stream';
+import type { Readable } from 'node:stream';
 import axios, { AxiosError, type AxiosInstance, type CreateAxiosDefaults } from 'axios';
-import { logger, type ErrorParams, type ProviderFactory } from '@leyyo/core';
+import type { ProviderFactory } from '@leyyo/core';
 import {
-  HttpClientCanceledError,
-  HttpClientNetworkError,
   HttpClientProvider,
   HttpClientSetup,
-  HttpClientTimeoutError,
   type HttpClientReply,
   type HttpClientRequest,
   type HttpClientSetupOptions,
@@ -27,7 +24,8 @@ export class AxiosSetup extends HttpClientSetup<AxiosProvider, AxiosSetupOptions
 }
 
 /**
- * Options of axios that every request of `HttpClient` sets itself; given to `.axios(...)`, they
+ * Options of axios that every request of `HttpClient` sets itself (`maxRedirects: 0`: redirects
+ * are never followed); given to `.axios(...)`, they
  * are ignored and the start warns about them.
  */
 export const LEYYO_AXIOS_OPTIONS: readonly string[] = Object.freeze([
@@ -38,6 +36,8 @@ export const LEYYO_AXIOS_OPTIONS: readonly string[] = Object.freeze([
   'validateStatus',
   'transformRequest',
   'transformResponse',
+  'maxRedirects',
+  'beforeRedirect',
 ]);
 
 /** Timeout codes of axios: its own, and the one with `transitional.clarifyTimeoutError`. */
@@ -45,8 +45,9 @@ const TIMEOUT_CODES = ['ECONNABORTED', 'ETIMEDOUT'];
 
 /**
  * Sends the requests of every `HttpClient` through axios:
- * `AxiosProvider.create().axios({ maxRedirects: 0 }).client({ timeoutMs: 5000 }).attach()`.
- * `native` is the axios instance; Leyyo never uses it beyond `request`.
+ * `AxiosProvider.create().axios({ maxBodyLength: 10_000_000 }).client({ timeoutMs: 5000 }).attach()`.
+ * `native` is the axios instance; Leyyo never uses it beyond `request`. Redirects are not
+ * followed: a 3xx is the answer, so the token and the context never reach another host.
  */
 export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
   readonly native: AxiosInstance;
@@ -60,16 +61,7 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
 
   protected constructor(name: string | undefined, options: Readonly<AxiosSetupOptions>) {
     super('axios', name, options.client);
-    const given = options.axios ?? {};
-    const ignored = LEYYO_AXIOS_OPTIONS.filter((key) => Object.hasOwn(given, key));
-    if (ignored.length > 0) {
-      logger
-        .named('leyyo.http.axios')
-        .warn('axios options are set by the http client; ignored', { options: ignored });
-    }
-    this.native = axios.create(
-      Object.fromEntries(Object.entries(given).filter(([key]) => !ignored.includes(key))),
-    );
+    this.native = axios.create(this.ownOptions(options.axios, LEYYO_AXIOS_OPTIONS));
   }
 
   /** Sends the request with axios; every status is an answer. */
@@ -82,18 +74,19 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
         timeout: request.timeoutMs,
         responseType: 'arraybuffer',
         validateStatus: () => true,
+        maxRedirects: 0,
         transformRequest: [(data: unknown) => data],
         transformResponse: [(data: unknown) => data],
-        ...dataOf(request),
+        ...this._dataOf(request),
         ...(request.signal === undefined ? {} : { signal: request.signal }),
       });
       return {
         status: res.status,
-        headers: headersOf(res.headers),
+        headers: this.headersOf(res.headers),
         body: res.data instanceof Uint8Array ? res.data : new Uint8Array(res.data),
       };
     } catch (e) {
-      throw failure(e, request);
+      throw this._failure(e, request);
     }
   }
   /**
@@ -102,7 +95,7 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
    */
   override async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
     const limit = this.streamLimit(request);
-    const fallback = (e: unknown): Error => failure(e, request);
+    const fallback = (e: unknown): Error => this._failure(e, request);
     try {
       const res = await this.native.request<AsyncIterable<Uint8Array>>({
         method: request.method,
@@ -112,54 +105,34 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
         timeout: 0,
         responseType: 'stream',
         validateStatus: () => true,
+        maxRedirects: 0,
         transformRequest: [(data: unknown) => data],
         transformResponse: [(data: unknown) => data],
         signal: limit.signal,
-        ...dataOf(request),
+        ...this._dataOf(request),
       });
       limit.headersCame();
       return {
         status: res.status,
-        headers: headersOf(res.headers),
+        headers: this.headersOf(res.headers),
         body: this.bodyOf(res.data, (e) => limit.failure(e, fallback), limit.stop),
       };
     } catch (e) {
       throw limit.failure(e, fallback);
     }
   }
-}
 
-/** Header names in lowercase, lists joined with `, `. */
-function headersOf(headers: object): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [name, value] of Object.entries(headers)) {
-    if (value === undefined || value === null) {
-      continue;
-    }
-    out[name.toLowerCase()] = Array.isArray(value) ? value.map(String).join(', ') : String(value);
+  /** The error class of an axios failure. */
+  private _failure(e: unknown, request: HttpClientRequest): Error {
+    return this.failure(e, request, {
+      isTimeout: e instanceof AxiosError && TIMEOUT_CODES.includes(e.code ?? ''),
+      isCanceled: axios.isCancel(e) || (e instanceof AxiosError && e.code === 'ERR_CANCELED'),
+    });
   }
-  return out;
-}
 
-/** The error class of an axios failure. */
-function failure(e: unknown, request: HttpClientRequest): Error {
-  const params: ErrorParams = { method: request.method, url: request.url.split('?')[0] };
-  if (axios.isCancel(e) || (e instanceof AxiosError && e.code === 'ERR_CANCELED')) {
-    return HttpClientCanceledError.from(e, params);
+  /** The body of the request for axios. */
+  private _dataOf(request: HttpClientRequest): { data?: Buffer | Readable } {
+    const data = this.nodeBodyOf(request);
+    return data === undefined ? {} : { data };
   }
-  if (e instanceof AxiosError && TIMEOUT_CODES.includes(e.code ?? '')) {
-    return HttpClientTimeoutError.from(e, { ...params, timeoutMs: request.timeoutMs });
-  }
-  return HttpClientNetworkError.from(e, params);
-}
-
-/** The body of the request for axios: bytes as a Buffer, a stream as a Readable. */
-function dataOf(request: HttpClientRequest): { data?: Buffer | Readable } {
-  const body = request.body;
-  if (body === undefined) {
-    return {};
-  }
-  return body instanceof Uint8Array
-    ? { data: Buffer.from(body.buffer, body.byteOffset, body.byteLength) }
-    : { data: Readable.from(body) };
 }

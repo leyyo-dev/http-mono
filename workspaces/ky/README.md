@@ -34,11 +34,13 @@ itself import it from here (`import { ky } from '@leyyo/http-ky'`), never from `
 import { KyProvider } from '@leyyo/http-ky';
 
 KyProvider.create()
-  .ky({ redirect: 'manual' }) // options of ky.create
+  .ky({ keepalive: true }) // options of ky.create
   .client({ timeoutMs: 5000 }) // defaults of every HttpClient
   .attach();
 ```
 
-`HttpClient` sets the address, `method`, `headers`, `body`, `json`, `timeout`, `signal`, `retry` and
-`throwHttpErrors` on every request (`LEYYO_KY_OPTIONS`); given to `.ky(...)`, they are ignored and
-the start warns. Retries are off: `@Retry` of a remote owns them. `native` is the ky instance.
+`HttpClient` sets the address, `method`, `headers`, `body`, `json`, `timeout`, `signal`, `retry`,
+`throwHttpErrors` and `redirect` on every request (`LEYYO_KY_OPTIONS`); given to `.ky(...)`, they
+are ignored and the start warns. Retries are off: `@Retry` of a remote owns them. Redirects are not
+followed (`redirect: 'manual'`): a 3xx is the answer, so the token, the correlation id and the
+baggage never reach another host. `native` is the ky instance.

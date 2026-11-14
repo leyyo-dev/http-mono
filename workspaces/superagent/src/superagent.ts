@@ -1,10 +1,8 @@
-import type { ErrorParams, ProviderFactory } from '@leyyo/core';
+import type { ProviderFactory } from '@leyyo/core';
 import {
-  HttpClientCanceledError,
   HttpClientNetworkError,
   HttpClientProvider,
   HttpClientSetup,
-  HttpClientTimeoutError,
   type HttpClientReply,
   type HttpClientRequest,
   type HttpClientSetupOptions,
@@ -26,7 +24,8 @@ export interface SuperagentSetupOptions extends HttpClientSetupOptions {
 export class SuperagentSetup extends HttpClientSetup<SuperagentProvider, SuperagentSetupOptions> {
   /**
    * The agent the requests go through, prepared by the application
-   * (`superagent.agent().redirects(0).ca(cert)`); a new one by default.
+   * (`superagent.agent().ca(cert)`); a new one by default. Its `redirects` setting is overridden:
+   * redirects are never followed.
    */
   agent(agent: SuperagentAgent): this {
     return this.set('agent', agent);
@@ -38,8 +37,9 @@ const TIMEOUT_CODES = ['ECONNABORTED', 'ETIMEDOUT'];
 
 /**
  * Sends the requests of every `HttpClient` through superagent:
- * `SuperagentProvider.create().agent(superagent.agent().redirects(0)).client({ timeoutMs: 5000 })
- * .attach()`. `native` is the agent.
+ * `SuperagentProvider.create().agent(superagent.agent().ca(cert)).client({ timeoutMs: 5000 })
+ * .attach()`. `native` is the agent. Redirects are not followed: a 3xx is the answer, so the token
+ * and the context never reach another host.
  */
 export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
   readonly native: SuperagentAgent;
@@ -56,7 +56,6 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
     this.native = options.agent ?? superagent.agent();
   }
 
-  /** Sends the request with superagent; every status is an answer. */
   /** Sends the request; superagent sends no stream, so a stream body is read whole first. */
   async send(given: HttpClientRequest): Promise<HttpClientReply> {
     const request = await this.wholeBody(given);
@@ -68,7 +67,11 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
     try {
       // An aborted request never settles in superagent; the signal ends the wait instead.
       const res = await Promise.race([req.then((r) => r), this._aborted(request)]);
-      return { status: res.status, headers: this._headersOf(res), body: this._bodyOf(res) };
+      return {
+        status: res.status,
+        headers: this.headersOf(res.headers),
+        body: this._bodyOf(res),
+      };
     } catch (e) {
       throw this._failure(e, request);
     } finally {
@@ -83,7 +86,9 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
     const request = await this.wholeBody(given);
     const limit = this.streamLimit(request);
     const fallback = (e: unknown): Error => this._failure(e, request);
-    let req = this.native[this._methodOf(request)](request.url).set({ ...request.headers });
+    let req = this.native[this._methodOf(request)](request.url)
+      .set({ ...request.headers })
+      .redirects(0);
     if (request.body !== undefined) {
       const asIs = (data: unknown): string => data as string;
       req = req.serialize(asIs).send(Buffer.from(request.body));
@@ -108,12 +113,6 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
         req.pipe(body);
       });
       limit.headersCame();
-      const headers: Record<string, string> = {};
-      for (const [key, value] of Object.entries(res.headers)) {
-        if (value !== undefined) {
-          headers[key.toLowerCase()] = Array.isArray(value) ? value.join(', ') : value;
-        }
-      }
       res.once('error', (e) => body.destroy(e));
       res.once('aborted', () =>
         body.destroy(
@@ -122,7 +121,7 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
       );
       return {
         status: res.statusCode ?? 0,
-        headers,
+        headers: this.headersOf(res.headers),
         body: this.bodyOf(body, (e) => limit.failure(e, fallback), limit.stop),
       };
     } catch (e) {
@@ -134,6 +133,7 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
   private _request(request: HttpClientRequest & { readonly body?: Uint8Array }): SuperAgentRequest {
     const req = this.native[this._methodOf(request)](request.url)
       .set({ ...request.headers })
+      .redirects(0)
       .ok(() => true)
       .timeout({ deadline: request.timeoutMs })
       .buffer(true)
@@ -177,18 +177,6 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
     });
   }
 
-  /** Header names in lowercase, lists joined with `, `. */
-  private _headersOf(res: Response): Record<string, string> {
-    const headers: Record<string, string> = {};
-    const given = res.headers as Record<string, string | readonly string[] | undefined>;
-    for (const [key, value] of Object.entries(given)) {
-      if (value !== undefined) {
-        headers[key.toLowerCase()] = typeof value === 'string' ? value : value.join(', ');
-      }
-    }
-    return headers;
-  }
-
   /** The body the parser collected; empty for a HEAD or a 204. */
   private _bodyOf(res: Response): Uint8Array {
     const body: unknown = res.body;
@@ -197,18 +185,10 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
 
   /** The error class of a failed request: canceled by the caller, timed out, or the network. */
   private _failure(e: unknown, request: HttpClientRequest): Error {
-    if (e instanceof HttpClientCanceledError) {
-      return e;
-    }
-    const params: ErrorParams = { method: request.method, url: request.url.split('?')[0] };
-    if (request.signal?.aborted === true) {
-      return HttpClientCanceledError.from(e, params);
-    }
     const code = (e as { code?: unknown } | null)?.code;
     const isTimeout = (e as { timeout?: unknown } | null)?.timeout !== undefined;
-    if (isTimeout || (typeof code === 'string' && TIMEOUT_CODES.includes(code))) {
-      return HttpClientTimeoutError.from(e, { ...params, timeoutMs: request.timeoutMs });
-    }
-    return HttpClientNetworkError.from(e, params);
+    return this.failure(e, request, {
+      isTimeout: isTimeout || (typeof code === 'string' && TIMEOUT_CODES.includes(code)),
+    });
   }
 }

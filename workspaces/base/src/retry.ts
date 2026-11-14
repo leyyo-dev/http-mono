@@ -10,8 +10,11 @@ import {
   HttpClientCanceledError,
   HttpClientNetworkError,
   HttpClientTimeoutError,
+  OidcAnswerError,
+  OidcTokenRefusedError,
 } from './errors.ts';
-import { checkOptions, type HttpMethod } from './provider.ts';
+import type { HttpMethod } from './http-method.ts';
+import { checkOptions } from './provider.ts';
 
 /**
  * How a request is tried again: the options of `@Retry`, of `HttpClient` (`retry`) and of one
@@ -55,7 +58,10 @@ export interface HttpRetry {
   check(options: RetryOptions): void;
   /** Whether the options try `method` again. */
   allows(options: RetryOptions, method: HttpMethod): boolean;
-  /** Whether a failure is worth another try: not reached, no answer in time, 502, 503, 504. */
+  /**
+   * Whether a failure is worth another try: not reached, no answer in time, 502, 503, 504; never a
+   * body that cannot be read, nor a token endpoint that refused or answered without a token.
+   */
   isRetryable(e: unknown): boolean;
   /** Keeps the `Retry-After` of the answer with its error, so the next try waits for it. */
   mark<E extends object>(error: E, headers: Readonly<Record<string, string>>): E;
@@ -99,7 +105,13 @@ class HttpRetryImpl implements HttpRetry {
   }
 
   isRetryable(e: unknown): boolean {
-    if (e instanceof HttpClientBodyError) {
+    // 502 too, but asking again gives the same answer: a refused client (a 4xx of the token
+    // endpoint) is refused again. A 5xx of the token endpoint keeps its class and is retried.
+    if (
+      e instanceof HttpClientBodyError ||
+      e instanceof OidcTokenRefusedError ||
+      e instanceof OidcAnswerError
+    ) {
       return false;
     }
     return (

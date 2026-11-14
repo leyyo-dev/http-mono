@@ -1,10 +1,7 @@
-import { logger, type ErrorParams, type ProviderFactory } from '@leyyo/core';
+import type { ProviderFactory } from '@leyyo/core';
 import {
-  HttpClientCanceledError,
-  HttpClientNetworkError,
   HttpClientProvider,
   HttpClientSetup,
-  HttpClientTimeoutError,
   type HttpClientReply,
   type HttpClientRequest,
   type HttpClientSetupOptions,
@@ -18,7 +15,7 @@ export interface FetchSetupOptions extends HttpClientSetupOptions {
 
 /** The setup of `FetchProvider`: `.fetch(...)`, `.client(...)`, `.attach()`. */
 export class FetchSetup extends HttpClientSetup<FetchProvider, FetchSetupOptions> {
-  /** Options of every `fetch` call (`redirect`, `keepalive`...); Leyyo overrides `LEYYO_FETCH_OPTIONS`. */
+  /** Options of every `fetch` call (`keepalive`, `dispatcher`...); Leyyo overrides `LEYYO_FETCH_OPTIONS`. */
   fetch(options: RequestInit): this {
     return this.set('fetch', options);
   }
@@ -33,12 +30,14 @@ export const LEYYO_FETCH_OPTIONS: readonly string[] = Object.freeze([
   'headers',
   'body',
   'signal',
+  'redirect',
 ]);
 
 /**
  * Sends the requests of every `HttpClient` through the `fetch` of Node.js, without a library:
- * `FetchProvider.create().fetch({ redirect: 'manual' }).client({ timeoutMs: 5000 }).attach()`.
- * `native` is the `fetch` function.
+ * `FetchProvider.create().fetch({ keepalive: true }).client({ timeoutMs: 5000 }).attach()`.
+ * `native` is the `fetch` function. Redirects are not followed (`redirect: 'manual'`): a 3xx is
+ * the answer, so the token and the context never reach another host.
  */
 export class FetchProvider extends HttpClientProvider<typeof fetch> {
   readonly native: typeof fetch = globalThis.fetch.bind(globalThis);
@@ -53,16 +52,7 @@ export class FetchProvider extends HttpClientProvider<typeof fetch> {
 
   protected constructor(name: string | undefined, options: Readonly<FetchSetupOptions>) {
     super('fetch', name, options.client);
-    const given = options.fetch ?? {};
-    const ignored = LEYYO_FETCH_OPTIONS.filter((key) => Object.hasOwn(given, key));
-    if (ignored.length > 0) {
-      logger
-        .named('leyyo.http.fetch')
-        .warn('fetch options are set by the http client; ignored', { options: ignored });
-    }
-    this._init = Object.fromEntries(
-      Object.entries(given).filter(([key]) => !ignored.includes(key)),
-    );
+    this._init = this.ownOptions(options.fetch, LEYYO_FETCH_OPTIONS);
   }
 
   /** Sends the request with `fetch`; every status is an answer. */
@@ -75,14 +65,15 @@ export class FetchProvider extends HttpClientProvider<typeof fetch> {
         ...this._init,
         method: request.method,
         headers: { ...request.headers },
+        redirect: 'manual',
         signal,
-        ...this._bodyOf(request),
+        ...this.fetchBodyOf(request),
       });
-      const headers: Record<string, string> = {};
-      res.headers.forEach((value, key) => {
-        headers[key] = value;
-      });
-      return { status: res.status, headers, body: new Uint8Array(await res.arrayBuffer()) };
+      return {
+        status: res.status,
+        headers: this.headersOf(res.headers),
+        body: new Uint8Array(await res.arrayBuffer()),
+      };
     } catch (e) {
       throw this._failure(e, request, timeout);
     }
@@ -99,18 +90,15 @@ export class FetchProvider extends HttpClientProvider<typeof fetch> {
         ...this._init,
         method: request.method,
         headers: { ...request.headers },
+        redirect: 'manual',
         signal: limit.signal,
-        ...this._bodyOf(request),
+        ...this.fetchBodyOf(request),
       });
       limit.headersCame();
-      const headers: Record<string, string> = {};
-      res.headers.forEach((value, key) => {
-        headers[key] = value;
-      });
       const body = (res.body ?? []) as AsyncIterable<Uint8Array> | Uint8Array[];
       return {
         status: res.status,
-        headers,
+        headers: this.headersOf(res.headers),
         body: this.bodyOf(body, (e) => limit.failure(e, fallback), limit.stop),
       };
     } catch (e) {
@@ -120,27 +108,6 @@ export class FetchProvider extends HttpClientProvider<typeof fetch> {
 
   /** The error class of a failed `fetch`: canceled by the caller, timed out, or the network. */
   private _failure(e: unknown, request: HttpClientRequest, timeout: AbortSignal): Error {
-    const params: ErrorParams = { method: request.method, url: request.url.split('?')[0] };
-    if (request.signal?.aborted === true) {
-      return HttpClientCanceledError.from(e, params);
-    }
-    if (timeout.aborted) {
-      return HttpClientTimeoutError.from(e, { ...params, timeoutMs: request.timeoutMs });
-    }
-    return HttpClientNetworkError.from(e, params);
-  }
-
-  /** The body of the request; a stream goes as a `ReadableStream`, half duplex. */
-  private _bodyOf(request: HttpClientRequest): {
-    body?: NonNullable<RequestInit['body']>;
-    duplex?: 'half';
-  } {
-    const body = request.body;
-    if (body === undefined) {
-      return {};
-    }
-    return body instanceof Uint8Array
-      ? { body }
-      : { body: ReadableStream.from(body), duplex: 'half' };
+    return this.failure(e, request, { isTimeout: timeout.aborted });
   }
 }

@@ -29,8 +29,8 @@ export class HttpClientCanceledError extends BaseError {}
 export class HttpClientBodyError extends BadGatewayError {}
 
 /**
- * The token endpoint of `oidcClientCredentials` refused to give a token (an error status, e.g.
- * `invalid_client`); its answer is in `sensitive`.
+ * The token endpoint of `oidcClientCredentials` refused to give a token (a 4xx, e.g.
+ * `invalid_client`); its answer is in `sensitive`. Never tried again.
  */
 @ErrorDef({
   message: 'the token endpoint {{tokenUrl}} refused the client {{clientId}} with {{status}}',

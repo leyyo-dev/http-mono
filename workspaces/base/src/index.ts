@@ -1,7 +1,5 @@
-// @leyyo/core first: it loads the Symbol.metadata polyfill the decorators below need.
-import { packageGuard } from '@leyyo/core';
-
-packageGuard.register('@leyyo/http', import.meta.url);
+import './guard.ts';
+import './literals.ts';
 
 export {
   DURATION_HEADER_KEY,
@@ -9,7 +7,6 @@ export {
   HttpClient,
   type BasicAuthProvider,
   type BasicCredentials,
-  type DurationKind,
   type HttpBodilessOptions,
   type HttpClientConfig,
   type HttpRequestOptions,
@@ -18,6 +15,8 @@ export {
   type QueryValue,
   type TokenProvider,
 } from './client.ts';
+export { DurationKindItems, type DurationKind } from './duration-kind.ts';
+export { HttpMethodItems, type HttpMethod } from './http-method.ts';
 export { httpClients, type HttpClients } from './clients.ts';
 export { Duration, Remote, Retry, Timeout, type RemoteOptions } from './remote.ts';
 export type { RetryOptions } from './retry.ts';
@@ -51,11 +50,11 @@ export {
   HttpClientProvider,
   HttpClientSetup,
   type DurationThreshold,
+  type FailureKind,
   type HttpClientOptions,
   type HttpClientReply,
   type HttpClientRequest,
   type HttpClientSetupOptions,
   type HttpClientStreamLimit,
   type HttpClientStreamReply,
-  type HttpMethod,
 } from './provider.ts';

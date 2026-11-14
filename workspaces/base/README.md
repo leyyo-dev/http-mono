@@ -76,6 +76,14 @@ Only the application attaches; a second client with a taken name is
 
 - `get`, `head`, `delete` take a path and options; `post`, `put`, `patch` a path, a body and
   options; `request(method, path, options)` is behind all of them. The path is below `baseUrl`.
+- `baseUrl` is `http(s)://host[:port][/base-path]`, without a query and without credentials:
+  `user:password@host` is a developer error (`leyyo.http.client.credentials-in-base-url`), since
+  the address goes into errors, logs and metrics; pass them through `basicAuth`, `tokenProvider`
+  or `headers`. The `url` in the params of an error is the address without the query.
+- Redirects are never followed, by every provider: a 3xx is the answer (its status below 400, the
+  `location` header in `headers`). So the token, the correlation id and the baggage never reach
+  another host; a caller that wants to follow one checks the target and sends it with a client of
+  its own.
 - `query`: lists repeat their name (`?status=a&status=b`), `undefined` and `null` are left out.
 - `body`: objects go as JSON, a string as text, a `Uint8Array` as it is.
 - `timeoutMs` of the request, else of the client, else of the provider (`.client({ timeoutMs })`);
@@ -103,7 +111,7 @@ Only the application attaches; a second client with a taken name is
   `shouldSendCorrelationId` when it is not given, so a third-party client sends neither.
 - Answers are read by their content type: JSON parsed, text as a string, bytes otherwise; an empty
   body is `undefined`. Headers are lowercase, with `DURATION_HEADER_KEY` and
-  `DURATION_KIND_HEADER_KEY` (`expected`, `warn`, `error` against `durationThreshold`) added.
+  `DURATION_KIND_HEADER_KEY` (a `DurationKind`: `expected`, `warn`, `error` against `durationThreshold`) added.
 - `client.stream(method, path, options)` gives the answer once its headers came, its body as it
   comes (`for await (const chunk of answer.body)`): the timeout runs until the headers, the
   duration is the time until them, and breaking off the loop ends the request. An error status is
@@ -160,12 +168,23 @@ as `{ status, headers, body }` and throws only the timeout, network and canceled
 `request.body` is bytes or a stream of them (a library that cannot send a stream takes
 `this.wholeBody(request)`). `stream(request)` reads the whole body through `send` by default; a library that can stream
 overrides it, with `this.streamLimit(request)` for a time limit that ends at the headers and
-`this.bodyOf(...)` for the chunks. Run the shared tests in the provider's own tests:
+`this.bodyOf(...)` for the chunks. The base has the rest a provider needs:
+
+| Method                              | Does                                                                                               |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `this.ownOptions(given, leyyoKeys)` | the library's options without the ones `HttpClient` sets itself; a warning names the ignored ones  |
+| `this.failure(e, request, kind)`    | `HttpClientCanceledError`, `HttpClientTimeoutError` (`kind.isTimeout`) or `HttpClientNetworkError` |
+| `this.headersOf(headers)`           | the answer's headers (a `Headers` or a record): names in lowercase, lists joined with `, `         |
+| `this.fetchBodyOf(request)`         | the body for a `fetch`-based library (a stream as a `ReadableStream`, half duplex)                 |
+| `this.nodeBodyOf(request)`          | the body for a Node.js library (a `Buffer`, a stream as a `Readable`)                              |
+
+Run the shared tests in the provider's own tests:
 
 ```ts
-import { httpClientSuite } from '@leyyo/http/testing';
+import { guardSuite, httpClientSuite } from '@leyyo/http/testing';
 
 httpClientSuite(1, (client) => MyProvider.create().client(client).attach());
+guardSuite(3, '@acme/http-my', () => import('@acme/http-my'));
 ```
 
 ## In tests
@@ -176,6 +195,11 @@ A setup without `.handle(...)` fails at `.attach()` (`leyyo.http.client.no-handl
 (`@leyyo/test`, `remote: true`) points it at its in-memory server, so the remotes of a service call
 the service itself. A handler may give the body as chunks (an async iterable; one that throws
 breaks the connection there), which `stream` hands on as they come.
+
+`FakeHttpClientProvider` of `@leyyo/http/testing` keeps every request in `sent` and answers the
+next of `replies`, else what `answer` gives (200 without a body by default):
+`const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+fake.replies = [FakeHttpClientProvider.reply(201, { id: 1 })];`.
 
 ## Remote services
 
@@ -324,8 +348,12 @@ As every `HttpClient`: a bearer token through `tokenProvider`, or a header.
   (`client_secret_basic`; a server that takes the secret only in the body is not supported), keeps
   the token until `expires_in` minus `earlyRefreshMs` (60 s by default; 5 minutes when the answer
   has no `expires_in`) and shares one request between concurrent callers. Its requests carry
-  nothing of the context. A refusal (an error status) is `OidcTokenRefusedError` (502, the answer
-  in `sensitive`); a discovery document without `token_endpoint` or an answer without
-  `access_token` is `OidcAnswerError` (502). A failed request is not kept; the next call tries
-  again.
+  nothing of the context. A refusal (a 4xx of the token endpoint, e.g. `invalid_client`) is
+  `OidcTokenRefusedError` (502, the answer in `sensitive`); a discovery document without
+  `token_endpoint` or an answer without `access_token` is `OidcAnswerError` (502). Neither is
+  tried again by `retry`: asking again gives the same answer. A token endpoint that is
+  unavailable keeps its own error, which `retry` tries again like any other: a 5xx is the class of
+  its status (`ServiceUnavailableError`, `BadGatewayError`, `GatewayTimeoutError`; a 500 is
+  `InternalServerError`, which `retry` never tries again), and one that cannot be reached or does
+  not answer in time is `HttpClientNetworkError` / `HttpClientTimeoutError`. A failed request is not kept; the next call tries again.
 - An API key is a header of the client, no code: `headers: { 'Api-Key': key }` (no `X-` prefix).

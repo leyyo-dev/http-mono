@@ -45,11 +45,12 @@ never from `superagent`.
 import { superagent, SuperagentProvider } from '@leyyo/http-superagent';
 
 SuperagentProvider.create()
-  .agent(superagent.agent().redirects(0)) // the agent the requests go through
+  .agent(superagent.agent().ca(cert)) // the agent the requests go through
   .client({ timeoutMs: 5000 }) // defaults of every HttpClient
   .attach();
 ```
 
-Every request sets its headers, `ok`, the `deadline` timeout and a parser that keeps the body as
-bytes; the encoded body is sent as it is. An aborted request is ended by the caller's signal.
+Every request sets its headers, `redirects(0)`, `ok`, the `deadline` timeout and a parser that
+keeps the body as bytes; redirects are not followed (a 3xx is the answer), so the token, the
+correlation id and the baggage never reach another host; the encoded body is sent as it is. An aborted request is ended by the caller's signal.
 `native` is the agent (a new one by default).

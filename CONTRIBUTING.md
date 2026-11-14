@@ -29,6 +29,12 @@ The code rules of leyyo/common-mono's `CONTRIBUTING.md` apply here as they are: 
 every export, `.ts` extensions in relative imports, `import type`, full strictness, no `any`,
 standard TC39 decorators, `@leyyo/core` imported first.
 
+- Literals (`HttpMethod`, `DurationKind`) have a file of their own and are registered in
+  `src/literals.ts` under `leyyo.http.*`; their texts are in `src/assets/i18n/en.json`, checked
+  by a test.
+- What every provider does the same way (ignored library options, the error of a failure, the
+  answer's headers, the request body) is a protected method of `HttpClientProvider`; a provider
+  only says what its library reports.
 - `HttpClient` does everything that is the same for every library (URL, query, headers,
   encoding, errors, duration); a provider only sends and maps its library's failures.
 - Retries have one implementation, `httpRetry` (`workspaces/base/src/retry.ts`, not exported):
@@ -49,6 +55,9 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids
   (`[1.1.2] ...`).
 - Every provider runs `httpClientSuite` against a local server; no test reaches the network.
+- Every package has `src/guard.ts` as the first import of its entry point and runs `guardSuite`.
+- Tests of the base use `FakeHttpClientProvider` of `@leyyo/http/testing` when they need a
+  provider that records the requests; no test file declares its own.
 - Test runs are quiet: console output shows only for failing tests, and test workers write
   nothing to stdout (`vitest.setup.ts`).
 

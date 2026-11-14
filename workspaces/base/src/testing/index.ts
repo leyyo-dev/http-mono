@@ -1,2 +1,5 @@
-// The shared tests of HTTP client providers; only for their test files (needs Vitest).
+// The shared tests of HTTP client providers and a fake provider; only for test files (the suite
+// needs Vitest).
 export { httpClientSuite, type HttpClientSuiteOptions } from './client-suite.ts';
+export { FakeHttpClientProvider } from './fake-provider.ts';
+export { guardSuite } from './guard-suite.ts';

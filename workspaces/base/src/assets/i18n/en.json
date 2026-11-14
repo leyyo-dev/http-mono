@@ -1,4 +1,18 @@
 {
+  "leyyo.http.HttpMethod": {
+    "GET": "GET",
+    "HEAD": "HEAD",
+    "POST": "POST",
+    "PUT": "PUT",
+    "PATCH": "PATCH",
+    "DELETE": "DELETE",
+    "OPTIONS": "OPTIONS"
+  },
+  "leyyo.http.DurationKind": {
+    "expected": "Expected",
+    "warn": "Slow",
+    "error": "Too slow"
+  },
   "leyyo.http.error": {
     "HttpClientBodyError": "{{method}} {{url}} answered a body that cannot be read",
     "HttpClientCanceledError": "{{method}} {{url}} was canceled",

@@ -1,8 +1,12 @@
-import { DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
-import { HttpClientCanceledError, HttpClientTimeoutError } from './errors.ts';
-
-/** Methods `HttpClient` sends. */
-export type HttpMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS';
+import { Readable } from 'node:stream';
+import { DeveloperError, logger, provider, Provider, ProviderSetup } from '@leyyo/core';
+import { chunkReader } from './chunk-reader.ts';
+import {
+  HttpClientCanceledError,
+  HttpClientNetworkError,
+  HttpClientTimeoutError,
+} from './errors.ts';
+import type { HttpMethod } from './http-method.ts';
 
 /** Thresholds a request's duration is compared to; a request at or above one is that kind. */
 export interface DurationThreshold {
@@ -84,6 +88,14 @@ export interface HttpClientStreamLimit {
    * `HttpClientCanceledError` when the request's signal aborted, else the provider's own.
    */
   readonly failure: (e: unknown, fallback: (e: unknown) => Error) => Error;
+}
+
+/** What the library said of a failure (`HttpClientProvider.failure`). */
+export interface FailureKind {
+  /** The library timed out. */
+  readonly isTimeout: boolean;
+  /** The library canceled the request; a request whose signal aborted is canceled anyway. */
+  readonly isCanceled?: boolean;
 }
 
 /**
@@ -173,15 +185,7 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
     if (body instanceof Uint8Array) {
       return { ...rest, body };
     }
-    const chunks: Uint8Array[] = [];
-    for await (const chunk of body) {
-      chunks.push(chunk);
-    }
-    const whole = new Uint8Array(chunks.reduce((size, c) => size + c.length, 0));
-    chunks.reduce((at, c) => {
-      whole.set(c, at);
-      return at + c.length;
-    }, 0);
+    const whole = await chunkReader.readAll(body);
     return { ...rest, body: whole };
   }
 
@@ -209,6 +213,99 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
         stop();
       }
     }
+  }
+
+  /**
+   * The library's options without those every request of `HttpClient` sets itself (`leyyoKeys`);
+   * the ones given are left out, and a warning names them.
+   */
+  protected ownOptions<T extends object>(given: T | undefined, leyyoKeys: readonly string[]): T {
+    const options = given ?? ({} as T);
+    const ignored = leyyoKeys.filter((key) => Object.hasOwn(options, key));
+    if (ignored.length === 0) {
+      return options;
+    }
+    logger
+      .named(`leyyo.http.${this.tech}`)
+      .warn(`${this.tech} options are set by the http client; ignored`, { options: ignored });
+    return Object.fromEntries(
+      Object.entries(options).filter(([key]) => !ignored.includes(key)),
+    ) as T;
+  }
+
+  /**
+   * The error of a failed request, with `{ method, url }` (without the query) in params:
+   * `HttpClientCanceledError` when the request's signal aborted (or the library says so),
+   * `HttpClientTimeoutError` when the library timed out, else `HttpClientNetworkError`. An error
+   * of these three stays as it is.
+   */
+  protected failure(e: unknown, request: HttpClientRequest, kind: FailureKind): Error {
+    if (
+      e instanceof HttpClientCanceledError ||
+      e instanceof HttpClientTimeoutError ||
+      e instanceof HttpClientNetworkError
+    ) {
+      return e;
+    }
+    const params = { method: request.method, url: request.url.split('?')[0] };
+    if (kind.isCanceled === true || request.signal?.aborted === true) {
+      return HttpClientCanceledError.from(e, params);
+    }
+    if (kind.isTimeout) {
+      return HttpClientTimeoutError.from(e, { ...params, timeoutMs: request.timeoutMs });
+    }
+    return HttpClientNetworkError.from(e, params);
+  }
+
+  /**
+   * The headers of a library's answer as `HttpClientReply` gives them: names in lowercase,
+   * repeated values joined with `, `, missing ones left out.
+   */
+  protected headersOf(source: Headers | object): Record<string, string> {
+    const entries: Iterable<[string, unknown]> =
+      source instanceof Headers ? source.entries() : Object.entries(source);
+    const headers: Record<string, string> = {};
+    for (const [name, value] of entries) {
+      if (value === undefined || value === null) {
+        continue;
+      }
+      const values: unknown[] = Array.isArray(value) ? value : [value];
+      headers[name.toLowerCase()] = values.map((v) => this._headerText(v)).join(', ');
+    }
+    return headers;
+  }
+
+  /** A header value as text: strings as they are, numbers and booleans written out. */
+  private _headerText(value: unknown): string {
+    if (typeof value === 'string') {
+      return value;
+    }
+    return typeof value === 'number' || typeof value === 'boolean' ? String(value) : '';
+  }
+
+  /** The body of the request for `fetch`: bytes as they are, a stream as a `ReadableStream`, half duplex. */
+  protected fetchBodyOf(request: HttpClientRequest): {
+    body?: NonNullable<RequestInit['body']>;
+    duplex?: 'half';
+  } {
+    const body = request.body;
+    if (body === undefined) {
+      return {};
+    }
+    return body instanceof Uint8Array
+      ? { body }
+      : { body: ReadableStream.from(body), duplex: 'half' };
+  }
+
+  /** The body of the request for a Node.js library: bytes as a `Buffer` (no copy), a stream as a `Readable`. */
+  protected nodeBodyOf(request: HttpClientRequest): Buffer | Readable | undefined {
+    const body = request.body;
+    if (body === undefined) {
+      return undefined;
+    }
+    return body instanceof Uint8Array
+      ? Buffer.from(body.buffer, body.byteOffset, body.byteLength)
+      : Readable.from(body);
   }
 
   /**

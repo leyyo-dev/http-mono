@@ -48,5 +48,5 @@ UndiciProvider.create()
   .attach();
 ```
 
-Redirects are not followed. The time limit of a request is an `AbortSignal.timeout` joined with
+Redirects are not followed: a 3xx is the answer, as with every provider. The time limit of a request is an `AbortSignal.timeout` joined with
 the caller's signal. `native` is the `Agent`.

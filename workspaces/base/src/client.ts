@@ -17,6 +17,9 @@ import {
   HttpClientNetworkError,
   HttpClientTimeoutError,
 } from './errors.ts';
+import { chunkReader } from './chunk-reader.ts';
+import type { DurationKind } from './duration-kind.ts';
+import type { HttpMethod } from './http-method.ts';
 import { httpClients } from './clients.ts';
 import { httpClientMetrics } from './metrics.ts';
 import {
@@ -25,7 +28,6 @@ import {
   type DurationThreshold,
   type HttpClientReply,
   type HttpClientRequest,
-  type HttpMethod,
 } from './provider.ts';
 import { httpRetry, type RetryOptions } from './retry.ts';
 
@@ -34,8 +36,8 @@ export const DURATION_HEADER_KEY = 'leyyo-duration-ms';
 /** Response header that carries the kind of the duration: `expected`, `warn` or `error`. */
 export const DURATION_KIND_HEADER_KEY = 'leyyo-duration-kind';
 
-/** How a request's duration compares to its thresholds. */
-export type DurationKind = 'expected' | 'warn' | 'error';
+/** An http(s) address without credentials, a query or a fragment. */
+export const HTTP_URL_PATTERN = /^https?:\/\/[^/?#@]+(\/[^?#]*)?$/;
 
 /** Gives the token of our own services; it caches and refreshes it, the client never stores it. */
 export type TokenProvider = () => string | undefined | Promise<string | undefined>;
@@ -63,7 +65,11 @@ export interface HttpClientConfig {
    * `@Remote` gives its class name.
    */
   readonly name?: string;
-  /** The address of the target service, e.g. `http://gateway/order-service`. */
+  /**
+   * The address of the target service, e.g. `http://gateway/order-service`; without a query and
+   * without credentials (`user:password@`), which go through `basicAuth`, `tokenProvider` or
+   * `headers`.
+   */
   readonly baseUrl: string;
   /** Timeout of every request of this client; the provider's by default. */
   readonly timeoutMs?: number;
@@ -187,13 +193,25 @@ export class HttpClient {
 
   /**
    * Checks the options.
-   * @throws {DeveloperError} `leyyo.http.client.invalid-base-url`,
-   * `leyyo.http.client.invalid-options`, `leyyo.http.client.reserved-header`,
-   * `leyyo.http.client.conflicting-auth`, `leyyo.http.client.invalid-basic-auth`,
+   * @throws {DeveloperError} `leyyo.http.client.credentials-in-base-url`,
+   * `leyyo.http.client.invalid-base-url`, `leyyo.http.client.invalid-options`,
+   * `leyyo.http.client.reserved-header`, `leyyo.http.client.conflicting-auth`, `leyyo.http.client.invalid-basic-auth`,
    * `leyyo.http.client.invalid-retry`.
    */
   constructor(config: HttpClientConfig) {
-    if (!/^https?:\/\/[^/?#]+(\/[^?#]*)?$/.test(config.baseUrl)) {
+    if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i.test(config.baseUrl)) {
+      // The address is left out of the error: it holds the credentials.
+      throw new DeveloperError(
+        'leyyo.http.client.credentials-in-base-url',
+        'baseUrl cannot hold a user or a password (user:password@host)',
+        {
+          name: config.name,
+          hint: 'The address of a request goes into its errors, its logs and its metrics, so credentials written into baseUrl would be shown wherever a call fails.',
+          fix: 'Remove user:password@ from baseUrl and pass the credentials through the client: new HttpClient({ baseUrl, basicAuth: () => config.get(XConfig).credentials }) for Basic, tokenProvider for a token, or headers for another scheme.',
+        },
+      );
+    }
+    if (!HTTP_URL_PATTERN.test(config.baseUrl)) {
       throw new DeveloperError(
         'leyyo.http.client.invalid-base-url',
         `baseUrl must be an http(s) address without a query: ${config.baseUrl}`,
@@ -370,15 +388,7 @@ export class HttpClient {
     }
     const duration = measure(String(reply.status));
     if (reply.status >= 400) {
-      const chunks: Uint8Array[] = [];
-      for await (const chunk of reply.body) {
-        chunks.push(chunk);
-      }
-      const body = new Uint8Array(chunks.reduce((size, c) => size + c.length, 0));
-      chunks.reduce((at, c) => {
-        body.set(c, at);
-        return at + c.length;
-      }, 0);
+      const body = await chunkReader.readAll(reply.body);
       throw httpRetry.mark(
         statusError({ ...reply, body }, { ...call, status: reply.status, ...duration }),
         reply.headers,
@@ -493,7 +503,7 @@ export class HttpClient {
         `The path is below baseUrl, not an address of its own: ${path}`,
         {
           path,
-          hint: 'An HttpClient calls one target service; its paths are added to baseUrl, so the token and the context never reach another host.',
+          hint: 'An HttpClient calls one target service; its paths are added to baseUrl and no provider follows a redirect, so the token and the context never reach another host.',
           fix: "Pass the path below baseUrl, e.g. client.get('/orders/42'); for another host create a client of its own: new HttpClient({ name: 'other', baseUrl }).",
         },
       );
@@ -682,9 +692,11 @@ function failure(e: unknown, params: ErrorParams): BaseError {
   if (!known) {
     return HttpClientNetworkError.from(e, params);
   }
+  // The address without the query, whatever the provider put: a query may hold a secret.
   e.params = {
     ...params,
     ...e.params,
+    url: params['url'],
     durationMs: params['durationMs'],
     durationKind: params['durationKind'],
   };

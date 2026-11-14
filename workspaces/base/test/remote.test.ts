@@ -10,7 +10,6 @@ import {
   provider,
   ServiceUnavailableError,
   stereotypes,
-  type ProviderFactory,
 } from '@leyyo/core';
 import {
   Body,
@@ -35,8 +34,6 @@ import {
 import {
   Duration,
   HttpClientBodyError,
-  HttpClientProvider,
-  HttpClientSetup,
   HttpClientNetworkError,
   MemoryHttpClientProvider,
   Remote,
@@ -44,39 +41,14 @@ import {
   Timeout,
   type HttpClientReply,
   type HttpClientRequest,
-  type HttpClientSetupOptions,
 } from '@leyyo/http';
-
-/** Answers what the test gives it, and keeps the requests. */
-class FakeProvider extends HttpClientProvider<undefined> {
-  readonly native = undefined;
-  readonly sent: HttpClientRequest[] = [];
-  replies: HttpClientReply[] = [];
-
-  static create(): HttpClientSetup<FakeProvider> {
-    const factory: ProviderFactory<FakeProvider, HttpClientSetupOptions> = (o, n) =>
-      new FakeProvider(n, o);
-    return new HttpClientSetup(undefined, factory);
-  }
-
-  protected constructor(name: string | undefined, options: Readonly<HttpClientSetupOptions>) {
-    super('fake', name, options.client);
-  }
-
-  send(request: HttpClientRequest): Promise<HttpClientReply> {
-    this.sent.push(request);
-    return Promise.resolve(this.replies.shift() ?? reply(204));
-  }
-}
+import { FakeHttpClientProvider } from '@leyyo/http/testing';
 
 const ENCODER = new TextEncoder();
-const reply = (status: number, body?: unknown): HttpClientReply => ({
-  status,
-  headers: body === undefined ? {} : { 'content-type': 'application/json' },
-  body: body === undefined ? new Uint8Array() : ENCODER.encode(JSON.stringify(body)),
-});
+const reply = (status: number, body?: unknown): HttpClientReply =>
+  FakeHttpClientProvider.reply(status, body);
 const textOf = (request: HttpClientRequest | undefined): string =>
-  new TextDecoder().decode((request?.body as Uint8Array | undefined) ?? new Uint8Array());
+  FakeHttpClientProvider.textOf(request);
 
 @ErrorDef({ message: 'Order {{orderId}} is locked', fqn: 'test.remote.OrderLockedError' })
 class OrderLockedError extends ConflictError {}
@@ -161,7 +133,11 @@ class OrderRemote extends OrderApi {
   }
 }
 
-const attach = (): FakeProvider => FakeProvider.create().attach();
+const attach = (): FakeHttpClientProvider => {
+  const fake = FakeHttpClientProvider.create().attach();
+  fake.answer = () => reply(204);
+  return fake;
+};
 
 afterEach(() => {
   provider.$testClear('http-client');
