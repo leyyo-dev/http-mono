@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DeveloperError, packageGuard } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 
 /**
  * The guard tests of a package of this repository (`src/guard.ts`, the first import of its entry
@@ -18,10 +19,7 @@ export function guardSuite(file: number, packageName: string, load: () => Promis
       await load();
       vi.resetModules();
       packageGuard.$testReset('@leyyo/core');
-      const error = await load().then(
-        () => undefined,
-        (e: unknown) => e,
-      );
+      const error = await testTool.rejectionOf(load());
       expect(error).toBeInstanceOf(DeveloperError);
       expect((error as DeveloperError).code).toBe('leyyo.core.package.duplicate');
       expect((error as DeveloperError).params['packageName']).toBe(packageName);

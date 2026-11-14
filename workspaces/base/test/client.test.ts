@@ -8,8 +8,8 @@ import {
   DeveloperError,
   provider,
   ServiceUnavailableError,
-  type ConfigSource,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   HttpClient,
   HttpClientCanceledError,
@@ -17,21 +17,6 @@ import {
   type HttpClientReply,
 } from '@leyyo/http';
 import { FakeHttpClientProvider } from '@leyyo/http/testing';
-
-const codeOf = (fn: () => unknown): string | undefined => {
-  try {
-    fn();
-  } catch (e) {
-    return e instanceof DeveloperError ? e.code : undefined;
-  }
-  return undefined;
-};
-
-const source = (values: Record<string, string>): ConfigSource => ({
-  name: 'test',
-  keys: () => Object.keys(values),
-  get: (key) => values[key],
-});
 
 afterEach(() => {
   provider.$testClear('http-client');
@@ -41,21 +26,21 @@ afterEach(() => {
 
 describe('[1.1] client options', () => {
   it('[1.1.1] baseUrl is an http(s) address without a query', () => {
-    expect(codeOf(() => new HttpClient({ baseUrl: 'gateway/orders' }))).toBe(
+    expect(testTool.codeOf(() => new HttpClient({ baseUrl: 'gateway/orders' }))).toBe(
       'leyyo.http.client.invalid-base-url',
     );
-    expect(codeOf(() => new HttpClient({ baseUrl: 'http://gw/orders?a=1' }))).toBe(
+    expect(testTool.codeOf(() => new HttpClient({ baseUrl: 'http://gw/orders?a=1' }))).toBe(
       'leyyo.http.client.invalid-base-url',
     );
     expect(new HttpClient({ baseUrl: 'https://gw/orders/' }).baseUrl).toBe('https://gw/orders');
   });
 
   it('[1.1.2] timeouts and thresholds are positive integers', () => {
-    expect(codeOf(() => new HttpClient({ baseUrl: 'http://gw', timeoutMs: 0 }))).toBe(
+    expect(testTool.codeOf(() => new HttpClient({ baseUrl: 'http://gw', timeoutMs: 0 }))).toBe(
       'leyyo.http.client.invalid-options',
     );
     expect(
-      codeOf(() =>
+      testTool.codeOf(() =>
         FakeHttpClientProvider.create()
           .client({ durationThreshold: { warnMs: 1.5 } })
           .attach(),
@@ -65,7 +50,9 @@ describe('[1.1] client options', () => {
 
   it('[1.1.3] Authorization and Correlation-Id are never set by hand', () => {
     expect(
-      codeOf(() => new HttpClient({ baseUrl: 'http://gw', headers: { authorization: 'x' } })),
+      testTool.codeOf(
+        () => new HttpClient({ baseUrl: 'http://gw', headers: { authorization: 'x' } }),
+      ),
     ).toBe('leyyo.http.client.reserved-header');
   });
 
@@ -75,12 +62,7 @@ describe('[1.1] client options', () => {
       'https://s3cret@gw',
       'http://u:s3cret@gw?a',
     ]) {
-      let error: unknown;
-      try {
-        new HttpClient({ baseUrl });
-      } catch (e) {
-        error = e;
-      }
+      const error = testTool.errorOf(() => new HttpClient({ baseUrl }));
       expect(error).toBeInstanceOf(DeveloperError);
       expect((error as DeveloperError).code).toBe('leyyo.http.client.credentials-in-base-url');
       expect(
@@ -126,9 +108,9 @@ describe('[1.2] requests', () => {
   it('[1.2.4] anything else a provider throws is a network error', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     fake.answer = () => Promise.reject(new TypeError('socket hang up'));
-    const error: unknown = await new HttpClient({ baseUrl: 'http://gw' })
-      .post('/a', { x: 1 })
-      .catch((e: unknown) => e);
+    const error: unknown = await testTool.rejectionOf(
+      new HttpClient({ baseUrl: 'http://gw' }).post('/a', { x: 1 }),
+    );
     expect(error).toBeInstanceOf(HttpClientNetworkError);
     expect((error as HttpClientNetworkError).params).toMatchObject({
       method: 'POST',
@@ -151,10 +133,10 @@ describe('[1.2] requests', () => {
     const client = new HttpClient({ baseUrl: 'http://gw' });
     const query = { token: 's3cret' };
     fake.answer = () => Promise.resolve({ status: 404, headers: {}, body: new Uint8Array() });
-    const missing: unknown = await client.get('/a', { query }).catch((e: unknown) => e);
+    const missing: unknown = await testTool.rejectionOf(client.get('/a', { query }));
     expect((missing as HttpClientNetworkError).params['url']).toBe('http://gw/a');
     fake.answer = (r) => Promise.reject(new HttpClientNetworkError({ method: 'GET', url: r.url }));
-    const failed: unknown = await client.get('/a', { query }).catch((e: unknown) => e);
+    const failed: unknown = await testTool.rejectionOf(client.get('/a', { query }));
     expect(fake.sent[1]?.url).toBe('http://gw/a?token=s3cret');
     expect((failed as HttpClientNetworkError).params['url']).toBe('http://gw/a');
   });
@@ -162,7 +144,7 @@ describe('[1.2] requests', () => {
 
 describe('[1.3] correlation header', () => {
   it('[1.3.1] goes under the name of CORRELATION_HEADER, which is then reserved', async () => {
-    config.load({ sources: [source({ CORRELATION_HEADER: 'X-Request-Id' })] });
+    config.load({ sources: [testTool.source({ CORRELATION_HEADER: 'X-Request-Id' })] });
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw' });
     await asl.$test({ correlationId: 'run-1' }, async () => {
@@ -173,12 +155,14 @@ describe('[1.3] correlation header', () => {
     expect(fake.sent[0]?.headers['Correlation-Id']).toBeUndefined();
     expect(fake.sent[1]?.headers['Correlation-Id']).toBe('own');
     expect(
-      codeOf(() => new HttpClient({ baseUrl: 'http://gw', headers: { 'x-request-id': 'x' } })),
+      testTool.codeOf(
+        () => new HttpClient({ baseUrl: 'http://gw', headers: { 'x-request-id': 'x' } }),
+      ),
     ).toBe('leyyo.http.client.reserved-header');
   });
 
   it('[1.3.2] CORRELATION=off sends none and frees the old name', async () => {
-    config.load({ sources: [source({ CORRELATION: 'off' })] });
+    config.load({ sources: [testTool.source({ CORRELATION: 'off' })] });
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw', headers: { 'Correlation-Id': 'own' } });
     await asl.$test({ correlationId: 'run-2' }, async () => {
@@ -189,7 +173,7 @@ describe('[1.3] correlation header', () => {
   });
 
   it('[1.3.3] the name given in code wins over the environment', async () => {
-    config.load({ sources: [source({ CORRELATION_HEADER: 'X-Request-Id' })] });
+    config.load({ sources: [testTool.source({ CORRELATION_HEADER: 'X-Request-Id' })] });
     correlation.configure({ header: 'Trace-Id' });
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     await asl.$test({ correlationId: 'run-3' }, async () => {
@@ -280,7 +264,7 @@ describe('[1.5] basic authentication', () => {
 
   it('[1.5.4] tokenProvider with basicAuth, or a user with a colon, is a developer error', async () => {
     expect(
-      codeOf(
+      testTool.codeOf(
         () =>
           new HttpClient({
             baseUrl: 'http://x',
@@ -290,7 +274,7 @@ describe('[1.5] basic authentication', () => {
       ),
     ).toBe('leyyo.http.client.conflicting-auth');
     expect(
-      codeOf(
+      testTool.codeOf(
         () => new HttpClient({ baseUrl: 'http://x', basicAuth: { user: 'a:b', password: 'p' } }),
       ),
     ).toBe('leyyo.http.client.invalid-basic-auth');
@@ -305,7 +289,7 @@ describe('[1.5] basic authentication', () => {
 
   it('[1.5.5] Authorization stays reserved with basicAuth', () => {
     expect(
-      codeOf(
+      testTool.codeOf(
         () =>
           new HttpClient({
             baseUrl: 'http://x',
@@ -425,7 +409,9 @@ describe('[1.6] retries', () => {
 
   it('[1.6.7] times are 1 to 10, delays positive integers, methods not empty', () => {
     const of = (retry: object): string | undefined =>
-      codeOf(() => new HttpClient({ baseUrl: 'http://gw', retry: retry as { times: number } }));
+      testTool.codeOf(
+        () => new HttpClient({ baseUrl: 'http://gw', retry: retry as { times: number } }),
+      );
     expect(of({ times: 0 })).toBe('leyyo.http.client.invalid-retry');
     expect(of({ times: 11 })).toBe('leyyo.http.client.invalid-retry');
     expect(of({ times: 1, methods: [] })).toBe('leyyo.http.client.invalid-retry');
@@ -447,7 +433,9 @@ describe('[1.6] retries', () => {
       random.mockRestore();
     }
     const of = (retry: object): string | undefined =>
-      codeOf(() => new HttpClient({ baseUrl: 'http://gw', retry: retry as { times: number } }));
+      testTool.codeOf(
+        () => new HttpClient({ baseUrl: 'http://gw', retry: retry as { times: number } }),
+      );
     expect(of({ times: 1, jitter: 'none' })).toBeUndefined();
     expect(of({ times: 1, jitter: 0.2 })).toBeUndefined();
     expect(of({ times: 1, jitter: 1.5 })).toBe('leyyo.util.retry.invalid-options');

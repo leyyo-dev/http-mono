@@ -4,13 +4,13 @@ import {
   asl,
   BaseError,
   ConflictError,
-  DeveloperError,
   provider,
   resolveType,
   ServiceUnavailableError,
   systemInfo,
   UnauthorizedError,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import * as http from '@leyyo/http';
 import {
   HttpClient,
@@ -28,20 +28,6 @@ const json = (status: number, body?: unknown): HttpClientReply =>
   FakeHttpClientProvider.reply(status, body);
 const textOf = (request: HttpClientRequest | undefined): string =>
   FakeHttpClientProvider.textOf(request);
-
-const wait = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-
-const codeOf = (fn: () => unknown): string | undefined => {
-  try {
-    fn();
-  } catch (e) {
-    return e instanceof DeveloperError ? e.code : undefined;
-  }
-  return undefined;
-};
 
 const server = (): FakeHttpClientProvider => {
   const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
@@ -107,10 +93,10 @@ describe('[4.1] httpHookTransport', () => {
       },
       { mode: 'broadcast' },
     );
-    await wait(80);
+    await testTool.settle(80);
     await stop();
     const count = fake.sent.length;
-    await wait(40);
+    await testTool.settle(40);
     expect(seen).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
     expect(fake.sent.length).toBe(count);
     expect(fake.sent[0]?.method).toBe('GET');
@@ -145,7 +131,7 @@ describe('[4.1] httpHookTransport', () => {
       },
       { mode: 'broadcast' },
     );
-    await wait(50);
+    await testTool.settle(50);
     await stop();
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((d) => d === 'b')).toBe(true);
@@ -156,10 +142,10 @@ describe('[4.1] httpHookTransport', () => {
 
   it('[4.1.6] channels and options are checked', async () => {
     const client = new HttpClient({ baseUrl: 'http://registry' });
-    expect(codeOf(() => httpHookTransport(client, { path: 'leyyo/hooks?x' }))).toBe(
+    expect(testTool.codeOf(() => httpHookTransport(client, { path: 'leyyo/hooks?x' }))).toBe(
       'leyyo.http.hook.invalid-options',
     );
-    expect(codeOf(() => httpHookTransport(client, { pollMs: 0 }))).toBe(
+    expect(testTool.codeOf(() => httpHookTransport(client, { pollMs: 0 }))).toBe(
       'leyyo.http.hook.invalid-options',
     );
     const transport = httpHookTransport(client);
@@ -200,7 +186,7 @@ describe('[4.1] httpHookTransport', () => {
       seen.push(data);
       return Promise.resolve();
     });
-    await wait(50);
+    await testTool.settle(50);
     await stop();
     const shared =
       'http://registry/leyyo/hooks/scheduler.trigger-job' +
@@ -223,7 +209,7 @@ describe('[4.1] httpHookTransport', () => {
     const stop = await transport.consume('scheduler.cancel-run', () => Promise.resolve(), {
       mode: 'broadcast',
     });
-    await wait(30);
+    await testTool.settle(30);
     await stop();
     const instance = systemInfo.hostname.toLowerCase().replace(/[^a-z0-9-]/g, '-');
     const base =
@@ -235,10 +221,10 @@ describe('[4.1] httpHookTransport', () => {
 
   it('[4.1.10] group, instance and mode are checked', async () => {
     const client = new HttpClient({ baseUrl: 'http://registry' });
-    expect(codeOf(() => httpHookTransport(client, { group: 'Billing' }))).toBe(
+    expect(testTool.codeOf(() => httpHookTransport(client, { group: 'Billing' }))).toBe(
       'leyyo.http.hook.invalid-options',
     );
-    expect(codeOf(() => httpHookTransport(client, { instance: 'pod_1' }))).toBe(
+    expect(testTool.codeOf(() => httpHookTransport(client, { instance: 'pod_1' }))).toBe(
       'leyyo.http.hook.invalid-options',
     );
     const transport = httpHookTransport(client, { group: 'billing' });
@@ -258,9 +244,8 @@ describe('[4.1] httpHookTransport', () => {
         params: { job: 'nightly' },
       });
     const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }));
-    const failed = await transport.request('scheduler.trigger-job', { job: 'nightly' }).then(
-      () => undefined,
-      (e: unknown) => e,
+    const failed = await testTool.rejectionOf(
+      transport.request('scheduler.trigger-job', { job: 'nightly' }),
     );
     expect(failed).toBeInstanceOf(ConflictError);
     expect((failed as ConflictError).message).toBe('the job is running');
@@ -281,7 +266,7 @@ describe('[4.2] oidcClientCredentials', () => {
         return json(200, { issuer: ISSUER, token_endpoint: TOKEN_URL });
       }
       if (r.url === TOKEN_URL && r.method === 'POST') {
-        await wait(5);
+        await testTool.settle(5);
         issued++;
         return json(200, {
           access_token: `t${String(issued)}`,
@@ -330,7 +315,7 @@ describe('[4.2] oidcClientCredentials', () => {
     expect(await token()).toBe('t1');
     expect(await token()).toBe('t1');
     expect(tokenCalls(fake)).toHaveLength(1);
-    await wait(150);
+    await testTool.settle(150);
     expect(await token()).toBe('t2');
     expect(tokenCalls(fake)).toHaveLength(2);
     expect(fake.sent.some((r) => r.url.includes('.well-known'))).toBe(false);
@@ -359,7 +344,7 @@ describe('[4.2] oidcClientCredentials', () => {
       clientId: 'svc',
       clientSecret: 'x',
     });
-    const failed = await Promise.resolve(token()).catch((e: unknown) => e);
+    const failed = await testTool.rejectionOf(() => token());
     expect(failed).toBeInstanceOf(OidcTokenRefusedError);
     expect((failed as OidcTokenRefusedError).params).toMatchObject({
       tokenUrl: TOKEN_URL,
@@ -385,14 +370,16 @@ describe('[4.2] oidcClientCredentials', () => {
   });
 
   it('[4.2.6] options are checked', () => {
-    expect(codeOf(() => oidcClientCredentials({ clientId: 'a', clientSecret: 'b' }))).toBe(
+    expect(testTool.codeOf(() => oidcClientCredentials({ clientId: 'a', clientSecret: 'b' }))).toBe(
       'leyyo.http.oidc.invalid-options',
     );
     expect(
-      codeOf(() => oidcClientCredentials({ issuer: 'idp', clientId: 'a', clientSecret: 'b' })),
+      testTool.codeOf(() =>
+        oidcClientCredentials({ issuer: 'idp', clientId: 'a', clientSecret: 'b' }),
+      ),
     ).toBe('leyyo.http.oidc.invalid-options');
     expect(
-      codeOf(() =>
+      testTool.codeOf(() =>
         oidcClientCredentials({
           tokenUrl: TOKEN_URL,
           clientId: 'a',
@@ -432,13 +419,13 @@ describe('[4.2] oidcClientCredentials', () => {
     fake.answer = (r) => {
       throw new http.HttpClientNetworkError({ method: r.method, url: r.url });
     };
-    const down: unknown = await Promise.resolve(token()).catch((e: unknown) => e);
+    const down: unknown = await testTool.rejectionOf(() => token());
     expect(down).toBeInstanceOf(http.HttpClientNetworkError);
     expect(down).not.toBeInstanceOf(OidcTokenRefusedError);
     fake.answer = (r) => {
       throw new http.HttpClientTimeoutError({ method: r.method, url: r.url, timeoutMs: 1000 });
     };
-    const late: unknown = await Promise.resolve(token()).catch((e: unknown) => e);
+    const late: unknown = await testTool.rejectionOf(() => token());
     expect(late).toBeInstanceOf(http.HttpClientTimeoutError);
     expect(late).not.toBeInstanceOf(OidcTokenRefusedError);
   });
@@ -486,12 +473,12 @@ describe('[4.2] oidcClientCredentials', () => {
     expect(tokenCalls(fake)).toHaveLength(3);
     const alone = oidcClientCredentials({ tokenUrl: TOKEN_URL, clientId: 'a', clientSecret: 'b' });
     answers.push(json(503, undefined));
-    const down: unknown = await Promise.resolve(alone()).catch((e: unknown) => e);
+    const down: unknown = await testTool.rejectionOf(() => alone());
     expect(down).toBeInstanceOf(ServiceUnavailableError);
     expect(down).not.toBeInstanceOf(OidcTokenRefusedError);
     for (const status of [400, 403]) {
       answers.push(json(status, { error: 'invalid_client' }));
-      const refused: unknown = await Promise.resolve(alone()).catch((e: unknown) => e);
+      const refused: unknown = await testTool.rejectionOf(() => alone());
       expect(refused).toBeInstanceOf(OidcTokenRefusedError);
       expect((refused as OidcTokenRefusedError).params['status']).toBe(status);
     }

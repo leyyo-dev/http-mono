@@ -11,6 +11,7 @@ import {
   ServiceUnavailableError,
   stereotypes,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   Body,
   contract,
@@ -448,11 +449,11 @@ describe('[2.3] event streams', () => {
     const locked = JSON.stringify(new OrderLockedError({ orderId: 7 }).toPublicJSON());
     feed([['id: 1\ndata: {"id":1,"title":"a"}\n\n', `event: error\ndata: ${locked}\n\n`]]);
     const got: unknown[] = [];
-    const failed = await (async () => {
+    const failed = await testTool.rejectionOf(async () => {
       for await (const order of new FeedRemote().orders({})) {
         got.push(order);
       }
-    })().catch((e: unknown) => e);
+    });
     expect(got).toHaveLength(1);
     expect(failed).toBeInstanceOf(OrderLockedError);
     provider.$testClear('http-client');

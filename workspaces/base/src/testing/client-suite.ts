@@ -10,6 +10,7 @@ import {
   NotFoundError,
   provider,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   DURATION_HEADER_KEY,
   DURATION_KIND_HEADER_KEY,
@@ -36,11 +37,6 @@ interface Echo {
   readonly headers: Record<string, string | string[] | undefined>;
   readonly body: string;
 }
-
-const wait = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
 
 async function readBody(request: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
@@ -77,7 +73,7 @@ async function answer(request: IncomingMessage, response: ServerResponse): Promi
       return;
     }
     case '/api/slow':
-      await wait(150);
+      await testTool.settle(150);
       json(200, { isSlow: true });
       return;
     case '/api/missing':
@@ -109,13 +105,13 @@ async function answer(request: IncomingMessage, response: ServerResponse): Promi
     case '/api/stream':
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       response.write('a');
-      await wait(100);
+      await testTool.settle(100);
       response.end('b');
       return;
     case '/api/stream-break':
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       response.write('a');
-      await wait(20);
+      await testTool.settle(20);
       response.socket?.destroy();
       return;
     case '/api/stream-endless': {
@@ -329,7 +325,7 @@ export function httpClientSuite(
       uploads.wasFirstEarly = false;
       async function* body(): AsyncGenerator<Uint8Array> {
         yield new TextEncoder().encode('a');
-        await wait(80);
+        await testTool.settle(80);
         uploads.isSecondMade = true;
         yield new TextEncoder().encode('b');
       }
@@ -341,7 +337,7 @@ export function httpClientSuite(
 
   describe(`${id(3)} errors`, () => {
     it(`${id(3, 1)} an error status is the class of that status, the body sensitive`, async () => {
-      const error: unknown = await client.get('/missing').catch((e: unknown) => e);
+      const error: unknown = await testTool.rejectionOf(client.get('/missing'));
       expect(error).toBeInstanceOf(NotFoundError);
       const { params, sensitive } = error as NotFoundError;
       expect(params).toMatchObject({ method: 'GET', url: `${origin}/api/missing`, status: 404 });
@@ -350,16 +346,16 @@ export function httpClientSuite(
     });
 
     it(`${id(3, 2)} a known error of the service is revived; an unknown one is not`, async () => {
-      const locked: unknown = await client.get('/locked').catch((e: unknown) => e);
+      const locked: unknown = await testTool.rejectionOf(client.get('/locked'));
       expect(locked).toBeInstanceOf(SuiteLockedError);
       expect((locked as SuiteLockedError).params['orderId']).toBe(7);
-      const stranger: unknown = await client.get('/unknown').catch((e: unknown) => e);
+      const stranger: unknown = await testTool.rejectionOf(client.get('/unknown'));
       expect(stranger).toBeInstanceOf(ConflictError);
       expect((stranger as ConflictError).name).toBe('ConflictError');
     });
 
     it(`${id(3, 3)} a timeout is HttpClientTimeoutError`, async () => {
-      const error: unknown = await client.get('/slow', { timeoutMs: 30 }).catch((e: unknown) => e);
+      const error: unknown = await testTool.rejectionOf(client.get('/slow', { timeoutMs: 30 }));
       expect(error).toBeInstanceOf(HttpClientTimeoutError);
       expect((error as HttpClientTimeoutError).params).toMatchObject({
         method: 'GET',
@@ -386,7 +382,7 @@ export function httpClientSuite(
     });
 
     it(`${id(3, 6)} the services of the answer stay with the revived error`, async () => {
-      const locked: unknown = await client.get('/locked').catch((e: unknown) => e);
+      const locked: unknown = await testTool.rejectionOf(client.get('/locked'));
       expect(errorServices.find(locked as SuiteLockedError)).toEqual([
         'stock-service',
         'order-service',

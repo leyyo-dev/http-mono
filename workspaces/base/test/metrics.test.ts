@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { config, Output, provider } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { MetricsService } from '@leyyo/app-infra';
 import { contract, Get, HttpApi } from '@leyyo/common-http';
 import { HttpClient, httpClientMetrics, HttpClientNetworkError, Remote } from '@leyyo/http';
@@ -25,7 +26,7 @@ afterEach(() => {
 
 describe('[3.1] metrics', () => {
   it('[3.1.1] requests are counted by remote, method and status; no answer is error', async () => {
-    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    config.load({ sources: [testTool.source()] });
     const service = new MetricsService();
     httpClientMetrics.attach(service);
     httpClientMetrics.attach(service);
