@@ -10,7 +10,6 @@ import {
   ValidationError,
   type AnyClass,
   type DecoratorDef,
-  type PublicError,
   type UniversalDecorator,
 } from '@leyyo/core';
 import { mediaVersion, routesOf, sourcesOf, type HttpRoute } from '@leyyo/common-http';
@@ -23,6 +22,7 @@ import {
 } from './client.ts';
 import { HttpClientBodyError } from './errors/http-client-body.error.ts';
 import { checkOptions, type DurationThreshold } from './provider.ts';
+import { publicErrorGuard } from './public-error-guard.ts';
 import { remoteEndpoints } from './remote-endpoints.ts';
 import { eventStreamReader } from './event-stream-reader.ts';
 import { httpRetry, type RetryOptions } from './retry.ts';
@@ -319,10 +319,10 @@ async function* events(client: HttpClient, call: RemoteCall, input: unknown): As
           lastId = event.id;
         }
         if (event.event === 'error') {
-          throw reviveError(JSON.parse(event.data) as PublicError);
+          throw errorOf(event.data, params);
         }
         failures = 0;
-        yield answerOf(route, JSON.parse(event.data) as unknown, params);
+        yield answerOf(route, dataOf(event.data, params), params);
       }
       return;
     } catch (e) {
@@ -497,6 +497,30 @@ function formOf(body: Record<string, unknown>, files: readonly [string, unknown]
     }
   }
   return form;
+}
+
+/**
+ * The JSON of an event's `data:`.
+ * @throws {HttpClientBodyError} The data is not JSON.
+ */
+function dataOf(data: string, params: Record<string, string>): unknown {
+  try {
+    return JSON.parse(data) as unknown;
+  } catch (e) {
+    throw HttpClientBodyError.from(e, { ...params, $sensitive: { body: data } });
+  }
+}
+
+/**
+ * The error an `error` event carries: its public error revived; data that is not JSON or not a
+ * public error (`name`, `message`, `params`) is a body this client cannot read.
+ */
+function errorOf(data: string, params: Record<string, string>): Error {
+  const body = dataOf(data, params);
+  if (publicErrorGuard.is(body)) {
+    return reviveError(body);
+  }
+  return new HttpClientBodyError({ ...params, $sensitive: { body } });
 }
 
 /** The answer cast to the route's `@Output` type; one that does not match is a body error. */

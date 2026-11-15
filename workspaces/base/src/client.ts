@@ -8,10 +8,10 @@ import {
   httpErrorRegistry,
   propagation,
   provider,
-  type PublicError,
   reviveError,
 } from '@leyyo/core';
 import { HttpClientBodyError } from './errors/http-client-body.error.ts';
+import { publicErrorGuard } from './public-error-guard.ts';
 import { HttpClientCanceledError } from './errors/http-client-canceled.error.ts';
 import { HttpClientNetworkError } from './errors/http-client-network.error.ts';
 import { HttpClientResponseTooLargeError } from './errors/http-client-response-too-large.error.ts';
@@ -912,19 +912,6 @@ async function errorBodyOf(
   return chunkReader.join(chunks, size);
 }
 
-function isPublicError(value: unknown): value is PublicError {
-  if (typeof value !== 'object' || value === null) {
-    return false;
-  }
-  const { name, message, params } = value as Record<string, unknown>;
-  return (
-    typeof name === 'string' &&
-    typeof message === 'string' &&
-    typeof params === 'object' &&
-    params !== null
-  );
-}
-
 /**
  * The error of an error status: the error the service answered when its class is known here and
  * has that status (`EmailTakenError`), otherwise the class of the status. The body goes to
@@ -938,7 +925,7 @@ function statusError(reply: HttpClientReply, params: ErrorParams): HttpError {
     body = undefined;
   }
   const StatusClass = httpErrorRegistry.find(reply.status);
-  if (StatusClass !== undefined && isPublicError(body)) {
+  if (StatusClass !== undefined && publicErrorGuard.is(body)) {
     const revived = reviveError(body);
     if (revived instanceof StatusClass) {
       revived.params = {

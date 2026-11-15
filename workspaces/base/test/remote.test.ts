@@ -618,6 +618,24 @@ describe('[2.3] event streams', () => {
     assert.equal(asked.length, 1);
     assert.equal(sent[0]?.signal?.aborted, true);
   });
+
+  test('[2.3.9] data that is not JSON, or an error event that is not a public error, is HttpClientBodyError, without connecting again', async () => {
+    const asked = waits();
+    const bodies = [
+      'data: {"id":1,\n\n',
+      'event: error\ndata: not json\n\n',
+      'event: error\ndata: {"message":"boom"}\n\n',
+      'event: error\ndata: null\n\n',
+    ];
+    for (const body of bodies) {
+      provider.$testClear('http-client');
+      const sent = feed([[body]]);
+      const failed = await testTool.rejectionOf(() => all(new FeedRemote().orders({})));
+      assert.ok(failed instanceof HttpClientBodyError, body);
+      assert.equal(sent.length, 1);
+    }
+    assert.equal(asked.length, 0);
+  });
 });
 
 @HttpApi('/versioned')

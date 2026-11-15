@@ -264,7 +264,9 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   `HttpClientResponseTooLargeError`, without connecting again. A stream silent for
   `streamIdleTimeoutMs` (of `@Remote`, else the provider's, else 60 seconds) is a break too, so a
   half-open connection connects again. The server ending the stream ends
-  it, an `error` event is thrown as its error, and breaking off the loop ends the request.
+  it, an `error` event is thrown as its error, and breaking off the loop ends the request. Data
+  that is not JSON, or an `error` event whose data is not a Leyyo error (`{ name, message,
+params }`), is `HttpClientBodyError`, without connecting again.
 - A path value `.` or `..` is a `BadRequestError` (400), never sent: URL-encoding leaves dots as
   they are, and a URL reads such a segment as a step up (`/orders/../cancel` is `/cancel`), which
   would send the token to another route of the host. Other values are URL-encoded.
@@ -347,10 +349,15 @@ sqls.hook(httpHookTransport(registry), { digestKey });
     loses its items).
 - The server answers a poll with a `HookPollResponse`, `{ items: unknown[], cursor?: string }`.
   The handler gets the items one by one, in order. The first poll runs at once, the next one
-  `pollMs` after a poll ends. A failed poll or a failing handler is logged (`warn`) and polling
-  goes on; the function `consume` gives back stops it. Stopping cancels the running poll and
-  waits for the running handler at most `stopTimeoutMs` (10000 by default); a handler that takes
-  longer is left running and logged once at `error`, so a stuck handler never holds the shutdown.
+  `pollMs` after a poll ends. A failed poll is logged (`warn`) and polling goes on; the function
+  `consume` gives back stops it. A failing `broadcast` handler is logged (`warn`) and the next
+  item goes on. A `shared` item is this instance's only, so a failing handler is tried again
+  `handlerRetries` times (2 by default; waits from 100 ms, doubling, ended by a stop) and an item
+  whose last try fails is logged at `error` as lost: delivery stays at most once per group, as the
+  protocol has no acknowledgement. Stopping cancels the running poll; a `broadcast` consume skips
+  the rest of the items it got, a `shared` one lets them run (each tried once). It waits for the
+  running handlers at most `stopTimeoutMs` (10000 by default); handlers that take longer are left
+  running and logged once at `error`, so a stuck handler never holds the shutdown.
 - Failures of `send` and `request` are the client's own errors; the hooks log and drop them. When the other side refuses a request, it answers an error status with the body every
   Leyyo error has (`{ name, message, params }`), and `request` rejects with that class revived
   (a `ConflictError` body on 409 is a `ConflictError`; a service's own subclass when it is

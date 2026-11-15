@@ -315,6 +315,89 @@ describe('[4.1] httpHookTransport', () => {
       );
     }
   });
+
+  test('[4.1.13] a failing shared handler is tried again handlerRetries times, then the item is logged at error as lost', async () => {
+    const fake = server();
+    let polls = 0;
+    fake.answer = () => {
+      polls++;
+      return json(200, { items: polls === 1 ? ['bad', 'flaky', 'good'] : [] });
+    };
+    const errors: unknown[][] = [];
+    const proto = Logger.prototype as unknown as { readonly error: unknown };
+    vi.spyOn(proto, 'error', 'get').mockReturnValue((...args: unknown[]) => {
+      errors.push(args);
+    });
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+      pollMs: 10,
+      group: 'billing',
+      instance: 'pod-1',
+      handlerRetries: 1,
+    });
+    const tries: unknown[] = [];
+    const seen: unknown[] = [];
+    let flaky = 0;
+    const stop = await transport.consume('scheduler.trigger-job', (data) => {
+      tries.push(data);
+      if (data === 'bad' || (data === 'flaky' && flaky++ === 0)) {
+        return Promise.reject(new UnauthorizedError());
+      }
+      seen.push(data);
+      return Promise.resolve();
+    });
+    await vi.waitFor(() => {
+      testMatch.same(seen, ['flaky', 'good']);
+    });
+    await stop();
+    testMatch.same(tries, ['bad', 'bad', 'flaky', 'flaky', 'good']);
+    const lost = errors.filter((l) => l[0] === 'a hook handler failed; the shared item is lost');
+    assert.equal(lost.length, 1);
+    assert.ok(lost[0]?.[1] instanceof UnauthorizedError);
+    testMatch.like(lost[0][2], { channel: 'scheduler.trigger-job' });
+    for (const handlerRetries of [-1, 1.5]) {
+      assert.equal(
+        testTool.codeOf(() =>
+          httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), { handlerRetries }),
+        ),
+        'leyyo.http.hook.invalid-options',
+      );
+    }
+  });
+
+  test('[4.1.14] a stop in the middle of a shared batch lets its items run; a broadcast one skips them', async () => {
+    for (const mode of ['shared', 'broadcast'] as const) {
+      provider.$testClear('http-client');
+      const fake = server();
+      fake.answer = () => json(200, { items: ['a', 'b', 'c'] });
+      const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+        pollMs: 1000,
+        group: 'billing',
+        instance: 'pod-1',
+      });
+      const seen: unknown[] = [];
+      let release: () => void = () => undefined;
+      const first = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const stop = await transport.consume(
+        'scheduler.trigger-job',
+        async (data) => {
+          seen.push(data);
+          if (data === 'a') {
+            await first;
+          }
+        },
+        { mode },
+      );
+      await vi.waitFor(() => {
+        assert.equal(seen.length, 1);
+      });
+      const stopping = stop();
+      release();
+      await stopping;
+      testMatch.same(seen, mode === 'shared' ? ['a', 'b', 'c'] : ['a'], mode);
+    }
+  });
 });
 
 describe('[4.2] oidcClientCredentials', () => {

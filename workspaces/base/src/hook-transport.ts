@@ -5,6 +5,7 @@ import {
   type HookConsumeOptions,
   type HookTransport,
 } from '@leyyo/core';
+import { retryTool } from '@leyyo/util-retry';
 import type { HttpClient } from './client.ts';
 
 /**
@@ -43,11 +44,21 @@ export interface HttpHookTransportOptions {
    * says so once, so a stuck handler never holds the shutdown.
    */
   readonly stopTimeoutMs?: number;
+  /**
+   * How many times a `shared` consume tries an item again whose handler failed, 2 by default; 0
+   * tries it once. The server hands a `shared` item to one instance and moves the cursor of the
+   * group past it, so an item whose last try fails is lost (logged at `error`). The waits double
+   * from 100 ms and end when the consume stops. A `broadcast` handler is tried once.
+   */
+  readonly handlerRetries?: number;
 }
 
 const DEFAULT_PATH = '/leyyo/hooks';
 const DEFAULT_POLL_MS = 5000;
 const DEFAULT_STOP_TIMEOUT_MS = 10_000;
+const DEFAULT_HANDLER_RETRIES = 2;
+/** The first wait before a failed `shared` handler is tried again; it doubles with each try. */
+const HANDLER_RETRY_DELAY_MS = 100;
 /** `{area}.{event}` or `{area}.{command}`, each part in kebab-case (`sql.opened`). */
 const CHANNEL = /^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$/;
 const PATH = /^(\/[A-Za-z0-9._~-]+)+$/;
@@ -80,6 +91,7 @@ export function httpHookTransport(
   const path = (options.path ?? DEFAULT_PATH).replace(/\/+$/, '');
   const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
   const stopTimeoutMs = options.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
+  const handlerRetries = options.handlerRetries ?? DEFAULT_HANDLER_RETRIES;
   if (!PATH.test(path)) {
     throw new DeveloperError(
       'leyyo.http.hook.invalid-options',
@@ -113,6 +125,18 @@ export function httpHookTransport(
         value: stopTimeoutMs,
         hint: 'stopTimeoutMs is how long a stop of consume waits for the running handler, in whole milliseconds above zero, so a stuck handler cannot hold the shutdown.',
         fix: 'Give a positive integer, e.g. httpHookTransport(client, { stopTimeoutMs: 10_000 }), or leave it out for 10000.',
+      },
+    );
+  }
+  if (!Number.isInteger(handlerRetries) || handlerRetries < 0) {
+    throw new DeveloperError(
+      'leyyo.http.hook.invalid-options',
+      'handlerRetries must be a whole number of 0 or more',
+      {
+        option: 'handlerRetries',
+        value: handlerRetries,
+        hint: 'handlerRetries is how many times a shared consume tries an item again whose handler failed, before the item is logged as lost.',
+        fix: 'Give a whole number of 0 or more, e.g. httpHookTransport(client, { handlerRetries: 2 }), or leave it out for 2.',
       },
     );
   }
@@ -186,7 +210,7 @@ export function httpHookTransport(
         },
       );
     }
-    return poll(client, target, channel, { pollMs, stopTimeoutMs }, handler, {
+    return poll(client, target, channel, { pollMs, stopTimeoutMs, handlerRetries }, handler, {
       mode,
       group,
       instance,
@@ -227,16 +251,25 @@ interface PollQuery {
 
 /**
  * Polls the route at once and then `pollMs` after each poll ends, so polls never overlap. A
- * failed poll is logged and tried again with the same cursor; a failing handler is logged and the
- * next item goes on. Only `broadcast` keeps a cursor and sends it as `after`; for `shared` the
- * server keeps it per group. Gives back what stops it: no poll starts after it, the running one is
- * canceled and awaited, its handler at most `stopTimeoutMs` (then logged once and left running).
+ * failed poll is logged and tried again with the same cursor. Only `broadcast` keeps a cursor and
+ * sends it as `after`; for `shared` the server keeps it per group.
+ *
+ * A failing `broadcast` handler is logged (`warn`) and the next item goes on. The items of a
+ * `shared` poll were handed to this instance only and the server's cursor is past them, so a
+ * failing handler is tried again `handlerRetries` times before the item is logged as lost
+ * (`error`), and a stop lets the handlers of the batch that came finish (each tried once) instead
+ * of dropping the rest. Gives back what stops it: no poll starts after it, the running one is
+ * canceled and awaited, its handlers at most `stopTimeoutMs` (then logged once and left running).
  */
 function poll(
   client: HttpClient,
   route: string,
   channel: string,
-  times: { readonly pollMs: number; readonly stopTimeoutMs: number },
+  times: {
+    readonly pollMs: number;
+    readonly stopTimeoutMs: number;
+    readonly handlerRetries: number;
+  },
   handler: (data: unknown) => Promise<void>,
   query: PollQuery,
 ): () => Promise<void> {
@@ -246,6 +279,8 @@ function poll(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running: Promise<void> | undefined;
   let controller: AbortController | undefined;
+  /** Aborted by the stop: ends the waits between the tries of a failed `shared` handler. */
+  const stopped = new AbortController();
 
   const once = async (): Promise<void> => {
     controller = new AbortController();
@@ -267,13 +302,36 @@ function poll(
       return;
     }
     for (const item of answer.items) {
-      if (isStopped) {
-        return;
+      if (isBroadcast) {
+        if (isStopped) {
+          return;
+        }
+        try {
+          await handler(item);
+        } catch (e) {
+          log.warn('a hook handler failed', { channel, cause: e });
+        }
+        continue;
       }
       try {
-        await handler(item);
+        if (stopped.signal.aborted) {
+          // A run with an aborted signal would not try the item at all.
+          await handler(item);
+          continue;
+        }
+        await retryTool.run(() => handler(item), {
+          times: times.handlerRetries,
+          delayMs: HANDLER_RETRY_DELAY_MS,
+          signal: stopped.signal,
+          onRetry: ({ attempt, error }) => {
+            log.warn('a hook handler failed; the item is tried again', error, {
+              channel,
+              attempt,
+            });
+          },
+        });
       } catch (e) {
-        log.warn('a hook handler failed', { channel, cause: e });
+        log.error('a hook handler failed; the shared item is lost', e, { channel });
       }
     }
     if (isBroadcast && typeof answer.cursor === 'string') {
@@ -295,6 +353,7 @@ function poll(
   let stopping: Promise<void> | undefined;
   const stop = async (): Promise<void> => {
     isStopped = true;
+    stopped.abort();
     if (timer !== undefined) {
       clearTimeout(timer);
     }
