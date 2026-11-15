@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { provider } from '@leyyo/core';
 import { HttpClient, MemoryHttpClientProvider } from '@leyyo/http';
 
@@ -7,7 +9,7 @@ afterEach(() => {
 });
 
 describe('[5.1] MemoryHttpClientProvider', () => {
-  it('[5.1.1] every request goes to the handler, and its reply comes back', async () => {
+  test('[5.1.1] every request goes to the handler, and its reply comes back', async () => {
     const seen: string[] = [];
     MemoryHttpClientProvider.create()
       .client({ timeoutMs: 100 })
@@ -21,14 +23,15 @@ describe('[5.1] MemoryHttpClientProvider', () => {
       })
       .attach();
     const reply = await new HttpClient({ baseUrl: 'http://orders/orders-api' }).get('/orders/1');
-    expect(reply.status).toBe(200);
-    expect(reply.body).toEqual({ ok: true });
-    expect(seen).toEqual(['GET http://orders/orders-api/orders/1']);
+    assert.equal(reply.status, 200);
+    testMatch.same(reply.body, { ok: true });
+    testMatch.same(seen, ['GET http://orders/orders-api/orders/1']);
   });
 
-  it('[5.1.2] a setup without a handler fails at attach', () => {
-    expect(() => MemoryHttpClientProvider.create().attach()).toThrow(
-      expect.objectContaining({ code: 'leyyo.http.client.no-handler' }),
+  test('[5.1.2] a setup without a handler fails at attach', () => {
+    assert.throws(
+      () => MemoryHttpClientProvider.create().attach(),
+      testMatch.error({ code: 'leyyo.http.client.no-handler' }),
     );
   });
 });

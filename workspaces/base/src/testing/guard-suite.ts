@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { DeveloperError, packageGuard } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 
@@ -10,19 +11,19 @@ import { testTool } from '@leyyo/core/testing';
  */
 export function guardSuite(file: number, packageName: string, load: () => Promise<unknown>): void {
   describe(`[${String(file)}.1] one copy per process`, () => {
-    it(`[${String(file)}.1.1] the package is registered`, async () => {
+    test(`[${String(file)}.1.1] the package is registered`, async () => {
       await load();
-      expect(packageGuard.has(packageName)).toBe(true);
+      assert.equal(packageGuard.has(packageName), true);
     });
 
-    it(`[${String(file)}.1.2] loading a second copy throws a duplicate-package error with its name`, async () => {
+    test(`[${String(file)}.1.2] loading a second copy throws a duplicate-package error with its name`, async () => {
       await load();
       vi.resetModules();
       packageGuard.$testReset('@leyyo/core');
       const error = await testTool.rejectionOf(load());
-      expect(error).toBeInstanceOf(DeveloperError);
-      expect((error as DeveloperError).code).toBe('leyyo.core.package.duplicate');
-      expect((error as DeveloperError).params['packageName']).toBe(packageName);
+      assert.ok(error instanceof DeveloperError);
+      assert.equal(error.code, 'leyyo.core.package.duplicate');
+      assert.equal(error.params['packageName'], packageName);
     });
   });
 }

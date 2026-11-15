@@ -54,6 +54,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids
   (`[1.1.2] ...`).
+- `describe`/`test` are imported from `vitest` (never `it`); assertions use `node:assert`
+  (`import { strict as assert } from 'node:assert'`), and `testMatch` of `@leyyo/core/testing`
+  where it has no form (`same`, `like`, `error`, `anyOf`, `text`, `someOf`). Never Vitest's
+  `expect`; ESLint asks for `test` and for an assertion in every test.
 - Every provider runs `httpClientSuite` against a local server; no test reaches the network.
 - Shared helpers come from `@leyyo/core/testing` (`testTool`: config sources, `errorOf`, `codeOf`,
   `settle`, ...), also in `httpClientSuite`; never copy them into a test file.

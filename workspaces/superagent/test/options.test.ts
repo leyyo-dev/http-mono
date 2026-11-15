@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { provider } from '@leyyo/core';
 import { superagent, SuperagentProvider } from '@leyyo/http-superagent';
 
@@ -7,10 +8,10 @@ afterEach(() => {
 });
 
 describe('[2.1] superagent provider', () => {
-  it('[2.1.1] native is the agent of the setup, a new one by default', () => {
+  test('[2.1.1] native is the agent of the setup, a new one by default', () => {
     const agent = superagent.agent().redirects(0);
-    expect(SuperagentProvider.create().agent(agent).attach().native).toBe(agent);
+    assert.equal(SuperagentProvider.create().agent(agent).attach().native, agent);
     provider.$testClear('http-client');
-    expect(typeof SuperagentProvider.create().attach().native.get).toBe('function');
+    assert.equal(typeof SuperagentProvider.create().attach().native.get, 'function');
   });
 });

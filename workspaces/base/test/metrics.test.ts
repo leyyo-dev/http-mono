@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, Output, provider } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { MetricsService } from '@leyyo/app-infra';
@@ -25,7 +26,7 @@ afterEach(() => {
 });
 
 describe('[3.1] metrics', () => {
-  it('[3.1.1] requests are counted by remote, method and status; no answer is error', async () => {
+  test('[3.1.1] requests are counted by remote, method and status; no answer is error', async () => {
     config.load({ sources: [testTool.source()] });
     const service = new MetricsService();
     httpClientMetrics.attach(service);
@@ -44,27 +45,37 @@ describe('[3.1] metrics', () => {
       timeoutMs: 1000,
     });
     await orders.get('/1');
-    await expect(orders.get('/missing')).rejects.toThrow();
-    await expect(orders.post('/down', {})).rejects.toBeInstanceOf(HttpClientNetworkError);
+    await assert.rejects(orders.get('/missing'));
+    await assert.rejects(orders.post('/down', {}), HttpClientNetworkError);
     await new HttpClient({ baseUrl: 'http://gw/other', timeoutMs: 1000 }).get('/1');
     await new StockRemote().count();
     const text = await service.render();
-    expect(text).toContain(
-      'http_client_requests_total{remote="order-service",method="GET",status="200"} 1',
+    assert.ok(
+      text.includes(
+        'http_client_requests_total{remote="order-service",method="GET",status="200"} 1',
+      ),
     );
-    expect(text).toContain(
-      'http_client_requests_total{remote="order-service",method="GET",status="404"} 1',
+    assert.ok(
+      text.includes(
+        'http_client_requests_total{remote="order-service",method="GET",status="404"} 1',
+      ),
     );
-    expect(text).toContain(
-      'http_client_requests_total{remote="order-service",method="POST",status="error"} 1',
+    assert.ok(
+      text.includes(
+        'http_client_requests_total{remote="order-service",method="POST",status="error"} 1',
+      ),
     );
-    expect(text).toContain('http_client_requests_total{remote="main",method="GET",status="200"} 1');
-    expect(text).toContain(
-      'http_client_requests_total{remote="StockRemote",method="GET",status="200"} 1',
+    assert.ok(
+      text.includes('http_client_requests_total{remote="main",method="GET",status="200"} 1'),
     );
-    expect(text).toContain(
-      'http_client_request_duration_seconds_count{remote="order-service",method="GET"} 2',
+    assert.ok(
+      text.includes('http_client_requests_total{remote="StockRemote",method="GET",status="200"} 1'),
     );
-    expect(text).not.toContain('http://gw');
+    assert.ok(
+      text.includes(
+        'http_client_request_duration_seconds_count{remote="order-service",method="GET"} 2',
+      ),
+    );
+    assert.ok(!text.includes('http://gw'));
   });
 });

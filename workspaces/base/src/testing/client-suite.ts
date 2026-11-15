@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import {
   asl,
   ConflictError,
@@ -11,7 +12,7 @@ import {
   NotFoundError,
   provider,
 } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   DURATION_HEADER_KEY,
   DURATION_KIND_HEADER_KEY,
@@ -243,27 +244,27 @@ export function httpClientSuite(
   });
 
   describe(`${id(1)} requests`, () => {
-    it(`${id(1, 1)} sends the method, the path below baseUrl and the query`, async () => {
+    test(`${id(1, 1)} sends the method, the path below baseUrl and the query`, async () => {
       const res = await client.get<Echo>('/echo', {
         query: { limit: 10, status: ['open', 'closed'], skipped: undefined },
       });
-      expect(res.status).toBe(200);
-      expect(res.body.method).toBe('GET');
-      expect(res.body.url).toBe('/api/echo?limit=10&status=open&status=closed');
+      assert.equal(res.status, 200);
+      assert.equal(res.body.method, 'GET');
+      assert.equal(res.body.url, '/api/echo?limit=10&status=open&status=closed');
     });
 
-    it(`${id(1, 2)} sends a body as JSON, a string as text and bytes as they are`, async () => {
+    test(`${id(1, 2)} sends a body as JSON, a string as text and bytes as they are`, async () => {
       const json = await client.post<Echo>('echo', { title: 'one' });
-      expect(json.body.body).toBe('{"title":"one"}');
-      expect(json.body.headers['content-type']).toBe('application/json');
+      assert.equal(json.body.body, '{"title":"one"}');
+      assert.equal(json.body.headers['content-type'], 'application/json');
       const text = await client.put<Echo>('/echo', 'plain');
-      expect(text.body.headers['content-type']).toBe('text/plain; charset=utf-8');
+      assert.equal(text.body.headers['content-type'], 'text/plain; charset=utf-8');
       const bytes = await client.patch<Echo>('/echo', new Uint8Array([65, 66]));
-      expect(bytes.body.body).toBe('AB');
-      expect(bytes.body.headers['content-type']).toBe('application/octet-stream');
+      assert.equal(bytes.body.body, 'AB');
+      assert.equal(bytes.body.headers['content-type'], 'application/octet-stream');
     });
 
-    it(`${id(1, 3)} sends the correlation id of the context and the token`, async () => {
+    test(`${id(1, 3)} sends the correlation id of the context and the token`, async () => {
       const withToken = new HttpClient({
         baseUrl: `${origin}/api`,
         tokenProvider: () => Promise.resolve('secret'),
@@ -272,38 +273,38 @@ export function httpClientSuite(
       const correlationName = correlation.header?.toLowerCase() ?? 'correlation-id';
       await asl.run('test', async () => {
         const res = await withToken.delete<Echo>('/echo');
-        expect(res.body.headers[correlationName]).toBe(asl.correlationId);
-        expect(res.body.headers['authorization']).toBe('Bearer secret');
+        assert.equal(res.body.headers[correlationName], asl.correlationId);
+        assert.equal(res.body.headers['authorization'], 'Bearer secret');
         const bare = await withToken.get<Echo>('/echo', { shouldSendToken: false });
-        expect(bare.body.headers['authorization']).toBeUndefined();
+        assert.equal(bare.body.headers['authorization'], undefined);
       });
       const quiet = new HttpClient({ baseUrl: `${origin}/api`, shouldSendCorrelationId: false });
       await asl.run('test', async () => {
         const res = await quiet.get<Echo>('/echo');
-        expect(res.body.headers[correlationName]).toBeUndefined();
+        assert.equal(res.body.headers[correlationName], undefined);
       });
     });
   });
 
   describe(`${id(2)} answers`, () => {
-    it(`${id(2, 1)} reads JSON, text and bytes by the content type; empty is undefined`, async () => {
-      expect((await client.get('/text')).body).toBe('plain');
-      expect([...(await client.get<Uint8Array>('/bytes')).body]).toEqual([1, 2, 3]);
+    test(`${id(2, 1)} reads JSON, text and bytes by the content type; empty is undefined`, async () => {
+      assert.equal((await client.get('/text')).body, 'plain');
+      testMatch.same([...(await client.get<Uint8Array>('/bytes')).body], [1, 2, 3]);
       const empty = await client.get('/empty');
-      expect(empty.status).toBe(204);
-      expect(empty.body).toBeUndefined();
-      expect((await client.head('/echo')).body).toBeUndefined();
+      assert.equal(empty.status, 204);
+      assert.equal(empty.body, undefined);
+      assert.equal((await client.head('/echo')).body, undefined);
     });
 
-    it(`${id(2, 2)} adds the duration and its kind to the headers`, async () => {
+    test(`${id(2, 2)} adds the duration and its kind to the headers`, async () => {
       const res = await client.get('/slow', { durationThreshold: { warnMs: 50, errorMs: 5000 } });
-      expect(Number(res.headers[DURATION_HEADER_KEY])).toBeGreaterThanOrEqual(100);
-      expect(res.headers[DURATION_KIND_HEADER_KEY]).toBe('warn');
-      expect(res.headers['content-type']).toBe('application/json');
+      assert.ok(Number(res.headers[DURATION_HEADER_KEY]) >= 100);
+      assert.equal(res.headers[DURATION_KIND_HEADER_KEY], 'warn');
+      assert.equal(res.headers['content-type'], 'application/json');
     });
 
-    it(`${id(2, 3)} a body that cannot be read is HttpClientBodyError`, async () => {
-      await expect(client.get('/broken')).rejects.toBeInstanceOf(HttpClientBodyError);
+    test(`${id(2, 3)} a body that cannot be read is HttpClientBodyError`, async () => {
+      await assert.rejects(client.get('/broken'), HttpClientBodyError);
     });
   });
 
@@ -311,51 +312,57 @@ export function httpClientSuite(
     const text = (chunks: readonly Uint8Array[]): string =>
       chunks.map((c) => new TextDecoder().decode(c)).join('');
 
-    it(`${id(4, 1)} gives the body as it comes; the time limit runs until the headers`, async () => {
+    test(`${id(4, 1)} gives the body as it comes; the time limit runs until the headers`, async () => {
       const started = performance.now();
       const answer = await client.stream('GET', '/stream', { timeoutMs: 50 });
-      expect(answer.status).toBe(200);
-      expect(answer.headers['content-type']).toBe('text/event-stream');
+      assert.equal(answer.status, 200);
+      assert.equal(answer.headers['content-type'], 'text/event-stream');
       const chunks: Uint8Array[] = [];
       let firstAt = 0;
       for await (const chunk of answer.body) {
         firstAt ||= performance.now() - started;
         chunks.push(chunk);
       }
-      expect(text(chunks)).toBe('ab');
-      expect(firstAt).toBeLessThan(90);
+      assert.equal(text(chunks), 'ab');
+      assert.ok(firstAt < 90);
     });
 
-    it(`${id(4, 2)} an error status is thrown like a request's; headers too late time out`, async () => {
-      await expect(client.stream('GET', '/locked')).rejects.toBeInstanceOf(SuiteLockedError);
-      await expect(client.stream('GET', '/slow', { timeoutMs: 30 })).rejects.toBeInstanceOf(
+    test(`${id(4, 2)} an error status is thrown like a request's; headers too late time out`, async () => {
+      await assert.rejects(client.stream('GET', '/locked'), SuiteLockedError);
+      await assert.rejects(
+        client.stream('GET', '/slow', { timeoutMs: 30 }),
         HttpClientTimeoutError,
       );
     });
 
-    it(`${id(4, 3)} a connection that breaks while reading is HttpClientNetworkError`, async () => {
+    test(`${id(4, 3)} a connection that breaks while reading is HttpClientNetworkError`, async () => {
       const answer = await client.stream('GET', '/stream-break');
       const read = async (): Promise<void> => {
         for await (const chunk of answer.body) {
-          expect(chunk.length).toBeGreaterThan(0);
+          assert.ok(chunk.length > 0);
         }
       };
-      await expect(read()).rejects.toBeInstanceOf(HttpClientNetworkError);
+      await assert.rejects(read(), HttpClientNetworkError);
     });
 
-    it(`${id(4, 4)} breaking off the loop ends the request`, async () => {
+    test(`${id(4, 4)} breaking off the loop ends the request`, async () => {
       streams.isClosed = false;
       const answer = await client.stream('GET', '/stream-endless');
       for await (const chunk of answer.body) {
-        expect(chunk.length).toBeGreaterThan(0);
+        assert.ok(chunk.length > 0);
         break;
       }
-      await expect.poll(() => streams.isClosed, { timeout: 1000 }).toBe(true);
+      await vi.waitFor(
+        () => {
+          assert.equal(streams.isClosed, true);
+        },
+        { timeout: 1000 },
+      );
     });
   });
 
   describe(`${id(5)} uploads`, () => {
-    it(`${id(5, 1)} a body stream goes out as it comes, as octet-stream`, async () => {
+    test(`${id(5, 1)} a body stream goes out as it comes, as octet-stream`, async () => {
       uploads.isSecondMade = false;
       uploads.wasFirstEarly = false;
       async function* body(): AsyncGenerator<Uint8Array> {
@@ -365,60 +372,60 @@ export function httpClientSuite(
         yield new TextEncoder().encode('b');
       }
       const answer = await client.post<{ text: string; contentType: string }>('/upload', body());
-      expect(answer.body).toEqual({ text: 'ab', contentType: 'application/octet-stream' });
-      expect(uploads.wasFirstEarly).toBe(options.streamsUploads ?? true);
+      testMatch.same(answer.body, { text: 'ab', contentType: 'application/octet-stream' });
+      assert.equal(uploads.wasFirstEarly, options.streamsUploads ?? true);
     });
   });
 
   describe(`${id(3)} errors`, () => {
-    it(`${id(3, 1)} an error status is the class of that status, the body sensitive`, async () => {
+    test(`${id(3, 1)} an error status is the class of that status, the body sensitive`, async () => {
       const error: unknown = await testTool.rejectionOf(client.get('/missing'));
-      expect(error).toBeInstanceOf(NotFoundError);
-      const { params, sensitive } = error as NotFoundError;
-      expect(params).toMatchObject({ method: 'GET', url: `${origin}/api/missing`, status: 404 });
-      expect(params['durationKind']).toBe('expected');
-      expect(sensitive['body']).toBe('no such order');
+      assert.ok(error instanceof NotFoundError);
+      const { params, sensitive } = error;
+      testMatch.like(params, { method: 'GET', url: `${origin}/api/missing`, status: 404 });
+      assert.equal(params['durationKind'], 'expected');
+      assert.equal(sensitive['body'], 'no such order');
     });
 
-    it(`${id(3, 2)} a known error of the service is revived; an unknown one is not`, async () => {
+    test(`${id(3, 2)} a known error of the service is revived; an unknown one is not`, async () => {
       const locked: unknown = await testTool.rejectionOf(client.get('/locked'));
-      expect(locked).toBeInstanceOf(SuiteLockedError);
-      expect((locked as SuiteLockedError).params['orderId']).toBe(7);
+      assert.ok(locked instanceof SuiteLockedError);
+      assert.equal(locked.params['orderId'], 7);
       const stranger: unknown = await testTool.rejectionOf(client.get('/unknown'));
-      expect(stranger).toBeInstanceOf(ConflictError);
-      expect((stranger as ConflictError).name).toBe('ConflictError');
+      assert.ok(stranger instanceof ConflictError);
+      assert.equal(stranger.name, 'ConflictError');
     });
 
-    it(`${id(3, 3)} a timeout is HttpClientTimeoutError`, async () => {
+    test(`${id(3, 3)} a timeout is HttpClientTimeoutError`, async () => {
       const error: unknown = await testTool.rejectionOf(client.get('/slow', { timeoutMs: 30 }));
-      expect(error).toBeInstanceOf(HttpClientTimeoutError);
-      expect((error as HttpClientTimeoutError).params).toMatchObject({
+      assert.ok(error instanceof HttpClientTimeoutError);
+      testMatch.like(error.params, {
         method: 'GET',
         url: `${origin}/api/slow`,
         timeoutMs: 30,
       });
     });
 
-    it(`${id(3, 4)} a server that cannot be reached is HttpClientNetworkError`, async () => {
+    test(`${id(3, 4)} a server that cannot be reached is HttpClientNetworkError`, async () => {
       const closed = createServer();
       const address = await listen(closed);
       await close(closed);
       const nowhere = new HttpClient({ baseUrl: address });
-      await expect(nowhere.get('/x')).rejects.toBeInstanceOf(HttpClientNetworkError);
+      await assert.rejects(nowhere.get('/x'), HttpClientNetworkError);
     });
 
-    it(`${id(3, 5)} a canceled request is HttpClientCanceledError`, async () => {
+    test(`${id(3, 5)} a canceled request is HttpClientCanceledError`, async () => {
       const controller = new AbortController();
       const pending = client.get('/slow', { signal: controller.signal });
       setTimeout(() => {
         controller.abort();
       }, 20);
-      await expect(pending).rejects.toBeInstanceOf(HttpClientCanceledError);
+      await assert.rejects(pending, HttpClientCanceledError);
     });
 
-    it(`${id(3, 6)} the services of the answer stay with the revived error`, async () => {
+    test(`${id(3, 6)} the services of the answer stay with the revived error`, async () => {
       const locked: unknown = await testTool.rejectionOf(client.get('/locked'));
-      expect(errorServices.find(locked as SuiteLockedError)).toEqual([
+      testMatch.same(errorServices.find(locked as SuiteLockedError), [
         'stock-service',
         'order-service',
       ]);
@@ -426,40 +433,47 @@ export function httpClientSuite(
   });
 
   describe(`${id(7)} limits`, () => {
-    it(`${id(7, 1)} a body over maxResponseBytes is HttpClientResponseTooLargeError; one within it is read`, async () => {
+    test(`${id(7, 1)} a body over maxResponseBytes is HttpClientResponseTooLargeError; one within it is read`, async () => {
       const bytes = await client.get('/large', { maxResponseBytes: 2048 });
-      expect((bytes.body as Uint8Array).byteLength).toBe(2048);
+      assert.equal((bytes.body as Uint8Array).byteLength, 2048);
       const failed = await testTool.rejectionOf(() =>
         client.get('/large', { maxResponseBytes: 1024 }),
       );
-      expect(failed).toBeInstanceOf(HttpClientResponseTooLargeError);
-      expect((failed as HttpClientResponseTooLargeError).params).toMatchObject({
+      assert.ok(failed instanceof HttpClientResponseTooLargeError);
+      testMatch.like(failed.params, {
         method: 'GET',
         url: `${origin}/api/large`,
         limitBytes: 1024,
       });
     });
 
-    it(`${id(7, 2)} a body without a Content-Length and without an end is cut at the limit`, async () => {
+    test(`${id(7, 2)} a body without a Content-Length and without an end is cut at the limit`, async () => {
       larges.isClosed = false;
       const limited = new HttpClient({ baseUrl: `${origin}/api`, maxResponseBytes: 64 * 1024 });
-      await expect(limited.get('/large-endless', { timeoutMs: 5000 })).rejects.toBeInstanceOf(
+      await assert.rejects(
+        limited.get('/large-endless', { timeoutMs: 5000 }),
         HttpClientResponseTooLargeError,
       );
-      await expect.poll(() => larges.isClosed, { timeout: 1000 }).toBe(true);
+      await vi.waitFor(
+        () => {
+          assert.equal(larges.isClosed, true);
+        },
+        { timeout: 1000 },
+      );
     });
 
-    it(`${id(7, 3)} the body of an error status of a stream is read within the time limit`, async () => {
+    test(`${id(7, 3)} the body of an error status of a stream is read within the time limit`, async () => {
       const started = performance.now();
-      await expect(
+      await assert.rejects(
         client.stream('GET', '/error-endless', { timeoutMs: 100 }),
-      ).rejects.toBeInstanceOf(InternalServerError);
-      expect(performance.now() - started).toBeLessThan(1000);
+        InternalServerError,
+      );
+      assert.ok(performance.now() - started < 1000);
     });
   });
 
   describe(`${id(6)} redirects`, () => {
-    it(`${id(6, 1)} a redirect is the answer, never followed to another host`, async () => {
+    test(`${id(6, 1)} a redirect is the answer, never followed to another host`, async () => {
       redirects.hits = 0;
       const withToken = new HttpClient({
         baseUrl: `${origin}/api`,
@@ -467,17 +481,17 @@ export function httpClientSuite(
       });
       await asl.run('test', async () => {
         const res = await withToken.get('/redirect');
-        expect(res.status).toBe(302);
-        expect(res.headers['location']).toBe(redirects.target);
+        assert.equal(res.status, 302);
+        assert.equal(res.headers['location'], redirects.target);
         const posted = await withToken.post('/redirect', { a: 1 });
-        expect(posted.status).toBe(302);
+        assert.equal(posted.status, 302);
         const streamed = await withToken.stream('GET', '/redirect');
-        expect(streamed.status).toBe(302);
+        assert.equal(streamed.status, 302);
         for await (const chunk of streamed.body) {
-          expect(chunk).toBeDefined();
+          assert.notEqual(chunk, undefined);
         }
       });
-      expect(redirects.hits).toBe(0);
+      assert.equal(redirects.hits, 0);
     });
   });
 }
