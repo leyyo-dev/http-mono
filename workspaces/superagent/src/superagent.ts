@@ -1,6 +1,8 @@
 import type { ProviderFactory } from '@leyyo/core';
 import {
+  DEFAULT_MAX_RESPONSE_BYTES,
   HttpClientNetworkError,
+  HttpClientResponseTooLargeError,
   HttpClientProvider,
   HttpClientSetup,
   type HttpClientReply,
@@ -138,10 +140,42 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
       .timeout({ deadline: request.timeoutMs })
       .buffer(true)
       .parse((res, done) => {
+        const limit = request.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
         const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        let size = 0;
+        let isOver = false;
+        const over = (): void => {
+          isOver = true;
+          (res as unknown as IncomingMessage).destroy();
+          done(
+            new HttpClientResponseTooLargeError({
+              method: request.method,
+              url: request.url.split('?')[0],
+              limitBytes: limit,
+            }),
+            undefined,
+          );
+        };
+        const length = Number((res as unknown as IncomingMessage).headers['content-length']);
+        if (Number.isFinite(length) && length > limit) {
+          over();
+          return;
+        }
+        res.on('data', (chunk: Buffer) => {
+          if (isOver) {
+            return;
+          }
+          size += chunk.byteLength;
+          if (size > limit) {
+            over();
+            return;
+          }
+          chunks.push(chunk);
+        });
         res.on('end', () => {
-          done(null, Buffer.concat(chunks));
+          if (!isOver) {
+            done(null, Buffer.concat(chunks));
+          }
         });
       });
     if (request.body === undefined) {

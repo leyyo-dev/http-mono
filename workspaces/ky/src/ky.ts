@@ -74,10 +74,18 @@ export class KyProvider extends HttpClientProvider<KyInstance> {
         ...this.fetchBodyOf(request),
         ...(request.signal === undefined ? {} : { signal: request.signal }),
       });
+      const headers = this.headersOf(res.headers);
       return {
         status: res.status,
-        headers: this.headersOf(res.headers),
-        body: new Uint8Array(await res.arrayBuffer()),
+        headers,
+        body: await this.readLimited(
+          res.body as AsyncIterable<Uint8Array> | null,
+          request,
+          headers,
+          () => {
+            void res.body?.cancel().catch(() => undefined);
+          },
+        ),
       };
     } catch (e) {
       throw this._failure(e, request);

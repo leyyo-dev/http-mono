@@ -1,12 +1,11 @@
-import { DeveloperError, HTTP_ERROR_CLASSES, HttpError } from '@leyyo/core';
+import { CommonConfig, config, DeveloperError, HTTP_ERROR_CLASSES, HttpError } from '@leyyo/core';
 import { HTTP_URL_PATTERN, HttpClient, type TokenProvider } from './client.ts';
-import {
-  HttpClientBodyError,
-  HttpClientNetworkError,
-  HttpClientTimeoutError,
-  OidcAnswerError,
-  OidcTokenRefusedError,
-} from './errors.ts';
+import { HttpClientBodyError } from './errors/http-client-body.error.ts';
+import { HttpClientNetworkError } from './errors/http-client-network.error.ts';
+import { HttpClientTimeoutError } from './errors/http-client-timeout.error.ts';
+import { OidcAnswerError } from './errors/oidc-answer.error.ts';
+import { OidcTokenRefusedError } from './errors/oidc-token-refused.error.ts';
+import { OidcUntrustedDiscoveryError } from './errors/oidc-untrusted-discovery.error.ts';
 
 /** Options of `oidcClientCredentials`. */
 export interface OidcClientCredentialsOptions {
@@ -23,8 +22,17 @@ export interface OidcClientCredentialsOptions {
   readonly scope?: string;
   /** The audience asked for (Auth0, Okta and others take it). */
   readonly audience?: string;
-  /** How long before it expires a token is renewed; 60 000 ms by default. */
+  /**
+   * How long before it expires a token is renewed; 60 000 ms by default, at most half of the
+   * token's lifetime.
+   */
   readonly earlyRefreshMs?: number;
+  /**
+   * Origins (`https://oauth2.example.com`) where the discovered `token_endpoint` may be besides
+   * the issuer's own, for a provider whose token endpoint is on another host. None by default:
+   * the client secret goes only to the issuer's origin.
+   */
+  readonly tokenOrigins?: readonly string[];
 }
 
 /** A token and when it must be renewed (epoch milliseconds). */
@@ -36,6 +44,15 @@ interface CachedToken {
 const DEFAULT_EARLY_REFRESH_MS = 60_000;
 /** How long a token is kept when its answer has no `expires_in`. */
 const DEFAULT_LIFETIME_MS = 300_000;
+/**
+ * The shortest lifetime of a token taken from `expires_in`: a lower (or negative) one would make
+ * every call ask the identity provider again.
+ */
+const MIN_LIFETIME_MS = 30_000;
+/** The longest lifetime of a token taken from `expires_in`: a token is never kept for days. */
+const MAX_LIFETIME_MS = 24 * 60 * 60 * 1000;
+/** Hosts of the machine itself, where `http` stays on it. */
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 
 /**
  * A `tokenProvider` of `HttpClient` that takes a token by the OAuth 2.0 client-credentials grant
@@ -45,7 +62,14 @@ const DEFAULT_LIFETIME_MS = 300_000;
  * supported). The endpoint is `tokenUrl`, or read once from the issuer's discovery document. The
  * token is kept until `expires_in` minus `earlyRefreshMs` (5 minutes when the answer has no
  * `expires_in`), and concurrent callers share one request. A failed request is not kept: the
- * next call tries again.
+ * next call tries again. `expires_in` is taken between 30 seconds and 24 hours, and
+ * `earlyRefreshMs` is at most half of it, so a broken answer can neither keep a token for ever nor
+ * make every call ask for a new one.
+ *
+ * A discovered token endpoint is trusted only when the document's `issuer` is the configured one
+ * (RFC 8414, section 3.3) and the endpoint is on the issuer's origin (or one of `tokenOrigins`);
+ * else the call fails with `OidcUntrustedDiscoveryError` and the secret is not sent. The issuer,
+ * `tokenUrl` and the endpoint are `https`, but on a local run (`IS_LOCAL`) or a loopback host.
  *
  * The requests go through the provider of the `http-client` area, without the correlation id and
  * the baggage of the context.
@@ -59,7 +83,12 @@ export function oidcClientCredentials(options: OidcClientCredentialsOptions): To
   let pending: Promise<string> | undefined;
 
   const fetchToken = async (): Promise<string> => {
-    tokenUrl ??= await discover(options.issuer ?? '');
+    if (tokenUrl === undefined) {
+      checkSecure(options.issuer ?? '', 'issuer');
+      tokenUrl = await discover(options.issuer ?? '', options.tokenOrigins ?? []);
+    } else {
+      checkSecure(tokenUrl, 'tokenUrl');
+    }
     const answer = await post(tokenUrl, options);
     const value = answer?.['access_token'];
     if (typeof value !== 'string' || value === '') {
@@ -68,9 +97,12 @@ export function oidcClientCredentials(options: OidcClientCredentialsOptions): To
     const expiresIn = answer?.['expires_in'];
     const lifetimeMs =
       typeof expiresIn === 'number' && Number.isFinite(expiresIn)
-        ? expiresIn * 1000
+        ? Math.min(Math.max(expiresIn * 1000, MIN_LIFETIME_MS), MAX_LIFETIME_MS)
         : DEFAULT_LIFETIME_MS;
-    cached = { value, renewAt: Date.now() + lifetimeMs - earlyRefreshMs };
+    cached = {
+      value,
+      renewAt: Date.now() + lifetimeMs - Math.min(earlyRefreshMs, lifetimeMs / 2),
+    };
     return value;
   };
 
@@ -119,6 +151,16 @@ function checkOidcOptions(options: OidcClientCredentialsOptions): void {
       'Pass both from the config (a secret, never written in code): oidcClientCredentials({ issuer, clientId: config.get(XConfig).clientId, clientSecret: config.get(XConfig).clientSecret }); check that the environment of this run sets them.',
     );
   }
+  for (const origin of options.tokenOrigins ?? []) {
+    if (!/^https?:\/\/[^/?#@]+$/.test(origin)) {
+      throw invalid(
+        'tokenOrigins',
+        'tokenOrigins holds origins: http(s)://host[:port], without a path',
+        'A discovered token endpoint is trusted when it is on the origin of the issuer or one of tokenOrigins; an origin is the scheme, the host and the port only.',
+        "Give the origins of the token endpoints, e.g. tokenOrigins: ['https://oauth2.example.com'], or leave it out to accept only the issuer's origin.",
+      );
+    }
+  }
   const { earlyRefreshMs } = options;
   if (earlyRefreshMs !== undefined && (!Number.isInteger(earlyRefreshMs) || earlyRefreshMs < 0)) {
     throw invalid(
@@ -130,15 +172,67 @@ function checkOidcOptions(options: OidcClientCredentialsOptions): void {
   }
 }
 
-/** The token endpoint of the issuer's discovery document. */
-async function discover(issuer: string): Promise<string> {
-  const url = `${issuer.replace(/\/+$/, '')}/.well-known/openid-configuration`;
+/**
+ * The token endpoint of the issuer's discovery document, once the document is trusted: its
+ * `issuer` is the configured one (RFC 8414, section 3.3; a trailing `/` aside), and the endpoint
+ * is on the issuer's origin or one of `tokenOrigins`, and `https` outside a local run.
+ * @throws {OidcAnswerError} without a `token_endpoint`.
+ * @throws {OidcUntrustedDiscoveryError} when the document cannot be trusted.
+ */
+async function discover(issuer: string, tokenOrigins: readonly string[]): Promise<string> {
+  const base = issuer.replace(/\/+$/, '');
+  const url = `${base}/.well-known/openid-configuration`;
   const response = await clientOf(url).get<Record<string, unknown> | undefined>('');
   const endpoint = response.body?.['token_endpoint'];
   if (typeof endpoint !== 'string' || !HTTP_URL_PATTERN.test(endpoint)) {
     throw new OidcAnswerError({ url, field: 'token_endpoint' });
   }
+  const given = response.body?.['issuer'];
+  if (typeof given !== 'string' || given.replace(/\/+$/, '') !== base) {
+    throw new OidcUntrustedDiscoveryError({ url, field: 'issuer', issuer: base });
+  }
+  const origin = new URL(endpoint).origin;
+  const isTrusted = origin === new URL(base).origin || tokenOrigins.includes(origin);
+  if (!isTrusted || !isSecure(endpoint)) {
+    throw new OidcUntrustedDiscoveryError({ url, field: 'token_endpoint', issuer: base });
+  }
   return endpoint;
+}
+
+/**
+ * Whether an address may carry the client secret: `https`, or `http` on a local run or to a
+ * loopback host, where nothing leaves the machine unencrypted.
+ */
+function isSecure(url: string): boolean {
+  const { protocol, hostname } = new URL(url);
+  return protocol === 'https:' || LOOPBACK_HOSTS.includes(hostname) || isLocalRun();
+}
+
+/** Whether the process runs on a developer machine (`IS_LOCAL` of `CommonConfig`). */
+function isLocalRun(): boolean {
+  try {
+    return config.isLoaded && config.get(CommonConfig).isLocal;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Refuses an `http` issuer or token URL given in code, outside a local run.
+ * @throws {DeveloperError} `leyyo.http.oidc.insecure-url`.
+ */
+function checkSecure(url: string, option: 'issuer' | 'tokenUrl'): void {
+  if (!isSecure(url)) {
+    throw new DeveloperError(
+      'leyyo.http.oidc.insecure-url',
+      `${option} must be an https address outside a local run`,
+      {
+        option,
+        hint: 'The client secret and the tokens travel to this address; over http anyone on the way could read them.',
+        fix: `Give ${option} as https://..., from the config of the environment; http is taken only on a local run (IS_LOCAL=true) or for localhost.`,
+      },
+    );
+  }
 }
 
 /**

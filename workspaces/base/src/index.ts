@@ -20,14 +20,14 @@ export { HttpMethodItems, type HttpMethod } from './http-method.ts';
 export { httpClients, type HttpClients } from './clients.ts';
 export { Duration, Remote, Retry, Timeout, type RemoteOptions } from './remote.ts';
 export type { RetryOptions } from './retry.ts';
-export {
-  HttpClientBodyError,
-  HttpClientCanceledError,
-  HttpClientNetworkError,
-  HttpClientTimeoutError,
-  OidcAnswerError,
-  OidcTokenRefusedError,
-} from './errors.ts';
+export { HttpClientBodyError } from './errors/http-client-body.error.ts';
+export { HttpClientCanceledError } from './errors/http-client-canceled.error.ts';
+export { HttpClientNetworkError } from './errors/http-client-network.error.ts';
+export { HttpClientResponseTooLargeError } from './errors/http-client-response-too-large.error.ts';
+export { HttpClientTimeoutError } from './errors/http-client-timeout.error.ts';
+export { OidcAnswerError } from './errors/oidc-answer.error.ts';
+export { OidcTokenRefusedError } from './errors/oidc-token-refused.error.ts';
+export { OidcUntrustedDiscoveryError } from './errors/oidc-untrusted-discovery.error.ts';
 export {
   httpHookTransport,
   type HookPollResponse,
@@ -47,6 +47,7 @@ export {
 } from './memory.ts';
 export { httpClientMetrics, type HttpClientMetrics, type MetricFactory } from './metrics.ts';
 export {
+  DEFAULT_MAX_RESPONSE_BYTES,
   HttpClientProvider,
   HttpClientSetup,
   type DurationThreshold,

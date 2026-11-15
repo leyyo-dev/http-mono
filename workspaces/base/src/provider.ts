@@ -1,11 +1,10 @@
 import { Readable } from 'node:stream';
 import { DeveloperError, logger, provider, Provider, ProviderSetup } from '@leyyo/core';
 import { chunkReader } from './chunk-reader.ts';
-import {
-  HttpClientCanceledError,
-  HttpClientNetworkError,
-  HttpClientTimeoutError,
-} from './errors.ts';
+import { HttpClientCanceledError } from './errors/http-client-canceled.error.ts';
+import { HttpClientNetworkError } from './errors/http-client-network.error.ts';
+import { HttpClientResponseTooLargeError } from './errors/http-client-response-too-large.error.ts';
+import { HttpClientTimeoutError } from './errors/http-client-timeout.error.ts';
 import type { HttpMethod } from './http-method.ts';
 
 /** Thresholds a request's duration is compared to; a request at or above one is that kind. */
@@ -14,10 +13,20 @@ export interface DurationThreshold {
   readonly errorMs?: number;
 }
 
+/** The most bytes of an answer's body a request reads by default: 10 MiB. */
+export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+
 /** Leyyo options of the provider (`.client(...)`): defaults of every `HttpClient`. */
 export interface HttpClientOptions {
   /** Timeout of a request that gives none and whose client gives none. */
   readonly timeoutMs?: number;
+  /**
+   * The most bytes of an answer's body a request reads, for a request whose client gives none;
+   * `DEFAULT_MAX_RESPONSE_BYTES` (10 MiB) by default. A larger answer is not read on: the request
+   * fails with `HttpClientResponseTooLargeError`. The body of `stream` is not limited (a large
+   * download), but for an error status.
+   */
+  readonly maxResponseBytes?: number;
   /** Thresholds of a request that gives none and whose client gives none. */
   readonly durationThreshold?: DurationThreshold;
 }
@@ -49,6 +58,11 @@ export interface HttpClientRequest {
   readonly body?: Uint8Array | AsyncIterable<Uint8Array>;
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
+  /**
+   * The most bytes of the body `send` reads (`HttpClient` always gives it);
+   * `DEFAULT_MAX_RESPONSE_BYTES` when not given.
+   */
+  readonly maxResponseBytes?: number;
 }
 
 /** What the provider got back, whatever the status. */
@@ -101,13 +115,15 @@ export interface FailureKind {
 /**
  * Sends the requests of every `HttpClient` through an HTTP library (axios, ...). One per process;
  * the clients of target services share it. `send` answers every status the server gives; it
- * throws only `HttpClientTimeoutError`, `HttpClientNetworkError` and `HttpClientCanceledError`,
- * with `{ method, url }` in params.
+ * throws only `HttpClientTimeoutError`, `HttpClientNetworkError`, `HttpClientCanceledError` and
+ * `HttpClientResponseTooLargeError` (a body over `maxResponseBytes`, read no further), with
+ * `{ method, url }` in params.
  */
 export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
   readonly area = 'http-client';
   readonly timeoutMs: number | undefined;
   readonly durationThreshold: DurationThreshold | undefined;
+  readonly maxResponseBytes: number | undefined;
 
   /**
    * Takes the library, the name and the options every HTTP client provider shares.
@@ -116,8 +132,10 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
   protected constructor(tech: string, name: string | undefined, options: HttpClientOptions = {}) {
     super(tech, name);
     checkOptions(options.timeoutMs, options.durationThreshold);
+    checkMaxResponseBytes(options.maxResponseBytes);
     this.timeoutMs = options.timeoutMs;
     this.durationThreshold = options.durationThreshold;
+    this.maxResponseBytes = options.maxResponseBytes;
   }
 
   /** Sends the request and gives back the server's answer, also for an error status. */
@@ -190,6 +208,46 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
   }
 
   /**
+   * Reads a library's body whole, at most `maxResponseBytes` of the request: a body whose
+   * `Content-Length` says more fails before it is read, one that turns out longer fails at the
+   * chunk that passes the limit. Then `cancel` ends the body (the connection is not read on) and
+   * the read fails with `HttpClientResponseTooLargeError`; breaking off the loop ends an async
+   * iterator (a `ReadableStream`, a `Readable`) by itself.
+   * @throws {HttpClientResponseTooLargeError} When the body is longer than the limit.
+   */
+  protected async readLimited(
+    source: AsyncIterable<unknown> | Iterable<unknown> | null | undefined,
+    request: HttpClientRequest,
+    headers: Readonly<Record<string, string>>,
+    cancel?: () => void,
+  ): Promise<Uint8Array> {
+    const limit = request.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+    const tooLarge = (): HttpClientResponseTooLargeError => {
+      cancel?.();
+      return new HttpClientResponseTooLargeError({
+        method: request.method,
+        url: request.url.split('?')[0],
+        limitBytes: limit,
+      });
+    };
+    const length = Number(headers['content-length']);
+    if (Number.isFinite(length) && length > limit) {
+      throw tooLarge();
+    }
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of source ?? []) {
+      const bytes = chunk instanceof Uint8Array ? chunk : new TextEncoder().encode(String(chunk));
+      size += bytes.byteLength;
+      if (size > limit) {
+        throw tooLarge();
+      }
+      chunks.push(bytes);
+    }
+    return chunkReader.join(chunks, size);
+  }
+
+  /**
    * The chunks of a library's body as bytes: an error while reading is `failure(e)`, and a loop
    * broken off before the end calls `stop` (the request ends).
    * @yields {Uint8Array} Each chunk as it comes.
@@ -237,13 +295,14 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
    * The error of a failed request, with `{ method, url }` (without the query) in params:
    * `HttpClientCanceledError` when the request's signal aborted (or the library says so),
    * `HttpClientTimeoutError` when the library timed out, else `HttpClientNetworkError`. An error
-   * of these three stays as it is.
+   * of these three, or `HttpClientResponseTooLargeError`, stays as it is.
    */
   protected failure(e: unknown, request: HttpClientRequest, kind: FailureKind): Error {
     if (
       e instanceof HttpClientCanceledError ||
       e instanceof HttpClientTimeoutError ||
-      e instanceof HttpClientNetworkError
+      e instanceof HttpClientNetworkError ||
+      e instanceof HttpClientResponseTooLargeError
     ) {
       return e;
     }
@@ -341,6 +400,25 @@ export function checkOptions(
         },
       );
     }
+  }
+}
+
+/**
+ * Checks a `maxResponseBytes` given in code: a positive integer.
+ * @throws {DeveloperError} `leyyo.http.client.invalid-options`.
+ */
+export function checkMaxResponseBytes(value: number | undefined): void {
+  if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) {
+    throw new DeveloperError(
+      'leyyo.http.client.invalid-options',
+      'maxResponseBytes must be a positive integer of bytes',
+      {
+        option: 'maxResponseBytes',
+        value,
+        hint: 'maxResponseBytes is the most bytes of an answer a request reads, so a server cannot fill the memory; 0, a negative number or a fraction cannot limit it.',
+        fix: "Give maxResponseBytes as a positive integer, e.g. maxResponseBytes: 50 * 1024 * 1024, on the request, on new HttpClient({ ... }) or on the provider's .client({ ... }); leave it out for 10 MiB.",
+      },
+    );
   }
 }
 

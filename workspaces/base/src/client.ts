@@ -11,19 +11,20 @@ import {
   type PublicError,
   reviveError,
 } from '@leyyo/core';
-import {
-  HttpClientBodyError,
-  HttpClientCanceledError,
-  HttpClientNetworkError,
-  HttpClientTimeoutError,
-} from './errors.ts';
+import { HttpClientBodyError } from './errors/http-client-body.error.ts';
+import { HttpClientCanceledError } from './errors/http-client-canceled.error.ts';
+import { HttpClientNetworkError } from './errors/http-client-network.error.ts';
+import { HttpClientResponseTooLargeError } from './errors/http-client-response-too-large.error.ts';
+import { HttpClientTimeoutError } from './errors/http-client-timeout.error.ts';
 import { chunkReader } from './chunk-reader.ts';
 import type { DurationKind } from './duration-kind.ts';
 import type { HttpMethod } from './http-method.ts';
 import { httpClients } from './clients.ts';
 import { httpClientMetrics } from './metrics.ts';
 import {
+  checkMaxResponseBytes,
   checkOptions,
+  DEFAULT_MAX_RESPONSE_BYTES,
   HttpClientProvider,
   type DurationThreshold,
   type HttpClientReply,
@@ -35,6 +36,9 @@ import { httpRetry, type RetryOptions } from './retry.ts';
 export const DURATION_HEADER_KEY = 'leyyo-duration-ms';
 /** Response header that carries the kind of the duration: `expected`, `warn` or `error`. */
 export const DURATION_KIND_HEADER_KEY = 'leyyo-duration-kind';
+
+/** The most bytes of the body of an error status that `stream` reads: 64 KiB. */
+const MAX_ERROR_BODY_BYTES = 64 * 1024;
 
 /** An http(s) address without credentials, a query or a fragment. */
 export const HTTP_URL_PATTERN = /^https?:\/\/[^/?#@]+(\/[^?#]*)?$/;
@@ -73,6 +77,11 @@ export interface HttpClientConfig {
   readonly baseUrl: string;
   /** Timeout of every request of this client; the provider's by default. */
   readonly timeoutMs?: number;
+  /**
+   * The most bytes of an answer's body a request of this client reads; the provider's by
+   * default, else 10 MiB. A larger answer fails with `HttpClientResponseTooLargeError`.
+   */
+  readonly maxResponseBytes?: number;
   /** Headers sent with every request. */
   readonly headers?: Readonly<Record<string, string>>;
   /** Gives the token sent as `Authorization: Bearer ...`; only for our own services. */
@@ -117,6 +126,11 @@ export interface HttpRequestOptions {
    */
   readonly body?: unknown;
   readonly timeoutMs?: number;
+  /**
+   * The most bytes of the answer's body this request reads, over the client's; the body of
+   * `stream` is not limited, but for an error status (64 KiB of it are read).
+   */
+  readonly maxResponseBytes?: number;
   /** Cancels the request; it then fails with `HttpClientCanceledError`. */
   readonly signal?: AbortSignal;
   readonly durationThreshold?: DurationThreshold;
@@ -223,6 +237,7 @@ export class HttpClient {
       );
     }
     checkOptions(config.timeoutMs, config.durationThreshold);
+    checkMaxResponseBytes(config.maxResponseBytes);
     checkHeaders(config.headers);
     if (config.retry !== undefined) {
       httpRetry.check(config.retry);
@@ -309,6 +324,7 @@ export class HttpClient {
    * @throws {HttpClientNetworkError} the server could not be reached.
    * @throws {HttpClientCanceledError} the signal canceled the request.
    * @throws {HttpClientBodyError} the answer cannot be read.
+   * @throws {HttpClientResponseTooLargeError} the answer is longer than `maxResponseBytes`.
    * @throws {DeveloperError} `leyyo.http.client.absolute-path`, `leyyo.http.client.reserved-header`,
    * `leyyo.http.client.missing-timeout`, `leyyo.http.client.invalid-basic-auth`,
    * `leyyo.http.client.invalid-retry`, `leyyo.http.client.unsafe-retry`,
@@ -352,6 +368,14 @@ export class HttpClient {
     let reply: HttpClientReply;
     try {
       reply = await sender.send(request);
+      // A provider that reads the body whole without the limit (of another package) is held to it
+      // here; the providers of Leyyo stop reading at the limit.
+      if (reply.body.byteLength > (request.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES)) {
+        throw new HttpClientResponseTooLargeError({
+          ...call,
+          limitBytes: request.maxResponseBytes,
+        });
+      }
     } catch (e) {
       throw failure(e, { ...call, timeoutMs: request.timeoutMs, ...measure('error') });
     }
@@ -379,7 +403,17 @@ export class HttpClient {
     path: string,
     options: HttpRequestOptions,
   ): Promise<HttpStreamResponse> {
-    const { sender, request, call, measure } = await this._prepare(method, path, options);
+    const prepared = await this._prepare(method, path, options);
+    const { sender, call, measure } = prepared;
+    // Ends the request when the body of an error status takes too long or is too large.
+    const ended = new AbortController();
+    const request: HttpClientRequest = {
+      ...prepared.request,
+      signal:
+        options.signal === undefined
+          ? ended.signal
+          : AbortSignal.any([options.signal, ended.signal]),
+    };
     let reply: Awaited<ReturnType<HttpClientProvider['stream']>>;
     try {
       reply = await sender.stream(request);
@@ -388,7 +422,9 @@ export class HttpClient {
     }
     const duration = measure(String(reply.status));
     if (reply.status >= 400) {
-      const body = await chunkReader.readAll(reply.body);
+      const body = await errorBodyOf(reply.body, request.timeoutMs, () => {
+        ended.abort();
+      });
       throw httpRetry.mark(
         statusError({ ...reply, body }, { ...call, status: reply.status, ...duration }),
         reply.headers,
@@ -455,6 +491,7 @@ export class HttpClient {
     options: HttpRequestOptions,
   ): Promise<PreparedRequest> {
     checkOptions(options.timeoutMs, options.durationThreshold);
+    checkMaxResponseBytes(options.maxResponseBytes);
     checkHeaders(options.headers);
     const sender = provider.get(HttpClientProvider);
     const target = this._target(path);
@@ -483,6 +520,11 @@ export class HttpClient {
         url: withQuery(target, options.query),
         headers,
         timeoutMs,
+        maxResponseBytes:
+          options.maxResponseBytes ??
+          this._config.maxResponseBytes ??
+          sender.maxResponseBytes ??
+          DEFAULT_MAX_RESPONSE_BYTES,
         ...(body === undefined ? {} : { body }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       },
@@ -688,7 +730,8 @@ function failure(e: unknown, params: ErrorParams): BaseError {
   const known =
     e instanceof HttpClientTimeoutError ||
     e instanceof HttpClientNetworkError ||
-    e instanceof HttpClientCanceledError;
+    e instanceof HttpClientCanceledError ||
+    e instanceof HttpClientResponseTooLargeError;
   if (!known) {
     return HttpClientNetworkError.from(e, params);
   }
@@ -701,6 +744,48 @@ function failure(e: unknown, params: ErrorParams): BaseError {
     durationKind: params['durationKind'],
   };
   return e;
+}
+
+/**
+ * The first `MAX_ERROR_BODY_BYTES` of the body of an error status of `stream`, read within
+ * `timeoutMs`: the time limit of a stream ends at the headers, so a server that sends an error
+ * status and then a slow or endless body would hold the call. Past the size or the time, `end`
+ * ends the request and what came is kept.
+ */
+async function errorBodyOf(
+  body: AsyncIterable<Uint8Array>,
+  timeoutMs: number,
+  end: () => void,
+): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const iterator = body[Symbol.asyncIterator]();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<'late'>((resolve) => {
+    timer = setTimeout(() => {
+      resolve('late');
+    }, timeoutMs);
+  });
+  try {
+    while (size < MAX_ERROR_BODY_BYTES) {
+      const next = await Promise.race([iterator.next(), late]);
+      if (next === 'late' || next.done === true) {
+        break;
+      }
+      const room = MAX_ERROR_BODY_BYTES - size;
+      const chunk = next.value.byteLength > room ? next.value.subarray(0, room) : next.value;
+      chunks.push(chunk);
+      size += chunk.byteLength;
+    }
+  } catch {
+    // A body that breaks off keeps what came; the status tells the error.
+  } finally {
+    clearTimeout(timer);
+    end();
+    // A reader that waits for a chunk ends once the request does; nothing more is read.
+    void Promise.resolve(iterator.return?.()).catch(() => undefined);
+  }
+  return chunkReader.join(chunks, size);
 }
 
 function isPublicError(value: unknown): value is PublicError {

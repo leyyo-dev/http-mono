@@ -1,5 +1,5 @@
 import type { ProviderFactory } from '@leyyo/core';
-import { HttpClientCanceledError } from '../errors.ts';
+import { HttpClientCanceledError } from '../errors/http-client-canceled.error.ts';
 import {
   HttpClientProvider,
   HttpClientSetup,

@@ -1,4 +1,5 @@
 import {
+  BadRequestError,
   builtin,
   defineHost,
   DeveloperError,
@@ -20,7 +21,7 @@ import {
   type HttpRequestOptions,
   type QueryValue,
 } from './client.ts';
-import { HttpClientBodyError } from './errors.ts';
+import { HttpClientBodyError } from './errors/http-client-body.error.ts';
 import { checkOptions, type DurationThreshold } from './provider.ts';
 import { remoteEndpoints } from './remote-endpoints.ts';
 import { eventStreamReader } from './event-stream-reader.ts';
@@ -30,6 +31,10 @@ import { httpRetry, type RetryOptions } from './retry.ts';
 const EVENT_STREAM_RETRIES = 5;
 /** The wait before an event stream connects again, until the server sends its `retry:`. */
 const EVENT_STREAM_RETRY_MS = 1000;
+/** The shortest wait a server's `retry:` may ask for: a lower one would connect again at once. */
+const EVENT_STREAM_MIN_RETRY_MS = 1000;
+/** The longest wait between two connections of an event stream, also as it grows. */
+const EVENT_STREAM_MAX_RETRY_MS = 60_000;
 
 /** Options of `@Remote`: those of `HttpClient`, with a `baseUrl` that may be read late. */
 export interface RemoteOptions extends Omit<HttpClientConfig, 'baseUrl'> {
@@ -257,7 +262,10 @@ async function send(client: HttpClient, call: RemoteCall, input: unknown): Promi
  * The events of an `@EventStream` route, each cast to its `@Output` type, as they come. When the
  * connection breaks (or the server cannot be reached for a while) it connects again with the last
  * id in `Last-Event-ID`, after the server's `retry:` (1 second until it sends one, or the delay of
- * `@Retry`), up to 5 times in a row (`@Retry` times); an event resets the count. The server
+ * `@Retry`), up to 5 times in a row (`@Retry` times); an event resets the count. A server's
+ * `retry:` is taken between 1 and 60 seconds, and the wait doubles with every connection that
+ * broke within a minute (up to 60 seconds), events or not: a server that sends `retry: 0` and one
+ * event per connection cannot make the client connect again and again at once. The server
  * ending the stream ends it; an `error` event is thrown as the error it holds. Breaking off the
  * loop ends the request.
  * @yields {unknown} The data of each event.
@@ -277,8 +285,11 @@ async function* events(client: HttpClient, call: RemoteCall, input: unknown): As
   let retryMs = call.retry?.delayMs ?? EVENT_STREAM_RETRY_MS;
   const times = call.retry?.times ?? EVENT_STREAM_RETRIES;
   const params = { method: route.method, url: `${client.baseUrl}${path}` };
+  // Connections in a row that broke before they lasted the longest wait; the wait doubles with each.
+  let breaks = 0;
   for (let failures = 0; ;) {
     const controller = new AbortController();
+    const startedAt = Date.now();
     try {
       const answer = await client.stream(route.method, path, {
         ...request,
@@ -296,9 +307,13 @@ async function* events(client: HttpClient, call: RemoteCall, input: unknown): As
           ? {}
           : { durationThreshold: call.durationThreshold }),
       });
-      const read = eventStreamReader.read(answer.body, (ms) => {
-        retryMs = ms;
-      });
+      const read = eventStreamReader.read(
+        answer.body,
+        (ms) => {
+          retryMs = Math.min(Math.max(ms, EVENT_STREAM_MIN_RETRY_MS), EVENT_STREAM_MAX_RETRY_MS);
+        },
+        params,
+      );
       for await (const event of read) {
         if (event.id !== undefined) {
           lastId = event.id;
@@ -315,7 +330,12 @@ async function* events(client: HttpClient, call: RemoteCall, input: unknown): As
         throw e;
       }
       failures++;
-      await retryTool.wait(retryMs);
+      if (Date.now() - startedAt >= EVENT_STREAM_MAX_RETRY_MS) {
+        breaks = 0;
+      }
+      const waitMs = Math.min(Math.max(retryMs, 1) * 2 ** breaks, EVENT_STREAM_MAX_RETRY_MS);
+      breaks++;
+      await retryTool.wait(waitMs);
     } finally {
       controller.abort();
     }
@@ -414,8 +434,9 @@ function requestOf(
 }
 
 /**
- * The route's path with its parameters filled in.
+ * The route's path with its parameters filled in, each URL-encoded.
  * @throws {DeveloperError} `leyyo.http.remote.missing-path-param`.
+ * @throws {BadRequestError} for a value `.` or `..`, which would leave the route.
  */
 function pathOf(route: HttpRoute, params: Record<string, unknown>): string {
   return route.path.replaceAll(/:([^/]+)/g, (_match, name: string) => {
@@ -432,7 +453,18 @@ function pathOf(route: HttpRoute, params: Record<string, unknown>): string {
         },
       );
     }
-    return encodeURIComponent(textOf(value));
+    const text = textOf(value);
+    if (text === '.' || text === '..') {
+      // `encodeURIComponent` leaves dots as they are, and every URL parser reads a segment `.` or
+      // `..` (also as `%2E`) as a step up: `/orders/../cancel` would go to `/cancel` with the
+      // service token. The value comes from the input of the call (often from a caller), so it is a
+      // bad request, never sent; the value itself stays out of the error.
+      throw new BadRequestError(`${route.method} ${route.path}: ${name} cannot be . or ..`, {
+        path: route.path,
+        param: name,
+      });
+    }
+    return encodeURIComponent(text);
   });
 }
 

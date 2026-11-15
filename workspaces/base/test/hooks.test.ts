@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   asl,
   BaseError,
@@ -18,6 +18,7 @@ import {
   OidcAnswerError,
   oidcClientCredentials,
   OidcTokenRefusedError,
+  OidcUntrustedDiscoveryError,
   type HookPollResponse,
   type HttpClientReply,
   type HttpClientRequest,
@@ -37,7 +38,14 @@ const server = (): FakeHttpClientProvider => {
 
 afterEach(() => {
   provider.$testClear('http-client');
+  vi.restoreAllMocks();
 });
+
+/** Moves the clock of `Date.now` on by `ms` from now on. */
+function later(ms: number): void {
+  const now = Date.now();
+  vi.spyOn(Date, 'now').mockReturnValue(now + ms);
+}
 
 describe('[4.1] httpHookTransport', () => {
   it('[4.1.1] send posts the data to {path}/{channel}', async () => {
@@ -305,17 +313,19 @@ describe('[4.2] oidcClientCredentials', () => {
   });
 
   it('[4.2.2] the token is cached, and renewed earlyRefreshMs before it expires', async () => {
-    const fake = idp(1);
+    const fake = idp(60);
     const token = oidcClientCredentials({
       tokenUrl: TOKEN_URL,
       clientId: 'svc',
       clientSecret: 'secret',
-      earlyRefreshMs: 900,
+      earlyRefreshMs: 20_000,
     });
     expect(await token()).toBe('t1');
     expect(await token()).toBe('t1');
     expect(tokenCalls(fake)).toHaveLength(1);
-    await testTool.settle(150);
+    later(39_000);
+    expect(await token()).toBe('t1');
+    later(1_001);
     expect(await token()).toBe('t2');
     expect(tokenCalls(fake)).toHaveLength(2);
     expect(fake.sent.some((r) => r.url.includes('.well-known'))).toBe(false);
@@ -482,6 +492,103 @@ describe('[4.2] oidcClientCredentials', () => {
       expect(refused).toBeInstanceOf(OidcTokenRefusedError);
       expect((refused as OidcTokenRefusedError).params['status']).toBe(status);
     }
+  });
+
+  it('[4.2.11] a discovery document is trusted only with its issuer and a token endpoint on its origin', async () => {
+    const fake = server();
+    let document: Record<string, unknown> = {};
+    fake.answer = (r) =>
+      r.method === 'GET' ? json(200, document) : json(200, { access_token: 'ok', expires_in: 60 });
+    const ask = (tokenOrigins?: string[]): Promise<string | undefined> =>
+      Promise.resolve(
+        oidcClientCredentials({
+          issuer: ISSUER,
+          clientId: 'a',
+          clientSecret: 'b',
+          ...(tokenOrigins === undefined ? {} : { tokenOrigins }),
+        })(),
+      );
+    const untrusted = async (field: string, tokenOrigins?: string[]): Promise<void> => {
+      const failed = await testTool.rejectionOf(() => ask(tokenOrigins));
+      expect(failed).toBeInstanceOf(OidcUntrustedDiscoveryError);
+      expect((failed as OidcUntrustedDiscoveryError).params).toMatchObject({ field });
+    };
+    document = { issuer: 'https://evil.example', token_endpoint: TOKEN_URL };
+    await untrusted('issuer');
+    document = { token_endpoint: TOKEN_URL };
+    await untrusted('issuer');
+    document = { issuer: ISSUER, token_endpoint: 'https://evil.example/token' };
+    await untrusted('token_endpoint');
+    document = { issuer: ISSUER, token_endpoint: 'http://idp.example/realms/leyyo/token' };
+    await untrusted('token_endpoint');
+    // The secret never went to an endpoint that is not trusted.
+    expect(fake.sent.filter((r) => r.method === 'POST')).toHaveLength(0);
+    document = { issuer: `${ISSUER}/`, token_endpoint: 'https://tokens.example/token' };
+    await untrusted('token_endpoint');
+    expect(await ask(['https://tokens.example'])).toBe('ok');
+    document = { issuer: ISSUER, token_endpoint: TOKEN_URL };
+    expect(await ask()).toBe('ok');
+    expect(
+      testTool.codeOf(() =>
+        oidcClientCredentials({
+          issuer: ISSUER,
+          clientId: 'a',
+          clientSecret: 'b',
+          tokenOrigins: ['https://tokens.example/path'],
+        }),
+      ),
+    ).toBe('leyyo.http.oidc.invalid-options');
+  });
+
+  it('[4.2.12] an http issuer or token URL is refused outside a local run; loopback is taken', async () => {
+    const fake = server();
+    fake.answer = () => json(200, { access_token: 'ok', expires_in: 60 });
+    const insecure = oidcClientCredentials({
+      tokenUrl: 'http://idp.example/token',
+      clientId: 'a',
+      clientSecret: 'b',
+    });
+    const failed = await testTool.rejectionOf(() => Promise.resolve(insecure()));
+    expect(failed).toMatchObject({ code: 'leyyo.http.oidc.insecure-url' });
+    const fromIssuer = oidcClientCredentials({
+      issuer: 'http://idp.example',
+      clientId: 'a',
+      clientSecret: 'b',
+    });
+    expect(await testTool.rejectionOf(() => Promise.resolve(fromIssuer()))).toMatchObject({
+      code: 'leyyo.http.oidc.insecure-url',
+    });
+    expect(fake.sent).toHaveLength(0);
+    const local = oidcClientCredentials({
+      tokenUrl: 'http://127.0.0.1:8080/token',
+      clientId: 'a',
+      clientSecret: 'b',
+    });
+    expect(await local()).toBe('ok');
+  });
+
+  it('[4.2.13] expires_in is taken between 30 seconds and 24 hours; early refresh at most half of it', async () => {
+    const fake = server();
+    let expiresIn: unknown = -5;
+    fake.answer = () =>
+      json(200, { access_token: `t${String(fake.sent.length)}`, expires_in: expiresIn });
+    const token = oidcClientCredentials({ tokenUrl: TOKEN_URL, clientId: 'a', clientSecret: 'b' });
+    // A negative lifetime is 30 seconds, renewed after 15: no storm of requests.
+    expect(await token()).toBe('t1');
+    expect(await token()).toBe('t1');
+    later(14_000);
+    expect(await token()).toBe('t1');
+    later(15_001);
+    expect(await token()).toBe('t2');
+    vi.restoreAllMocks();
+    // A lifetime of 100 years is 24 hours.
+    expiresIn = 100 * 365 * 24 * 3600;
+    const long = oidcClientCredentials({ tokenUrl: TOKEN_URL, clientId: 'a', clientSecret: 'b' });
+    expect(await long()).toBe('t3');
+    later(24 * 3600 * 1000 - 60_001);
+    expect(await long()).toBe('t3');
+    later(24 * 3600 * 1000 - 59_000);
+    expect(await long()).toBe('t4');
   });
 });
 

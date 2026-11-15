@@ -1,7 +1,9 @@
 import type { Readable } from 'node:stream';
 import type { ProviderFactory } from '@leyyo/core';
 import {
+  DEFAULT_MAX_RESPONSE_BYTES,
   HttpClientProvider,
+  HttpClientResponseTooLargeError,
   HttpClientSetup,
   type HttpClientReply,
   type HttpClientRequest,
@@ -61,8 +63,11 @@ export class GotProvider extends HttpClientProvider<Got> {
 
   /** Sends the request with got; every status is an answer. */
   async send(request: HttpClientRequest): Promise<HttpClientReply> {
+    const limit = request.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+    // Ends the request once its body passes the limit; got reads the body whole.
+    const over = new AbortController();
     try {
-      const res = await this.native(request.url, {
+      const pending = this.native(request.url, {
         method: request.method,
         headers: { ...request.headers },
         responseType: 'buffer',
@@ -71,14 +76,33 @@ export class GotProvider extends HttpClientProvider<Got> {
         followRedirect: false,
         timeout: { request: request.timeoutMs },
         ...this._bodyOf(request),
-        ...(request.signal === undefined ? {} : { signal: request.signal }),
+        signal:
+          request.signal === undefined
+            ? over.signal
+            : AbortSignal.any([request.signal, over.signal]),
       });
+      void pending.on('downloadProgress', (progress: { transferred: number; total?: number }) => {
+        if (
+          !over.signal.aborted &&
+          (progress.transferred > limit || (progress.total ?? 0) > limit)
+        ) {
+          over.abort();
+        }
+      });
+      const res = await pending;
       return {
         status: res.statusCode,
         headers: this.headersOf(res.headers),
         body: new Uint8Array(res.body),
       };
     } catch (e) {
+      if (over.signal.aborted) {
+        throw HttpClientResponseTooLargeError.from(e, {
+          method: request.method,
+          url: request.url.split('?')[0],
+          limitBytes: limit,
+        });
+      }
       throw this._failure(e, request);
     }
   }

@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  BadRequestError,
   ConflictError,
   Container,
   DeveloperError,
@@ -12,6 +13,7 @@ import {
   stereotypes,
 } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
+import { retryTool } from '@leyyo/util-retry';
 import {
   Body,
   contract,
@@ -36,6 +38,7 @@ import {
   Duration,
   HttpClientBodyError,
   HttpClientNetworkError,
+  HttpClientResponseTooLargeError,
   MemoryHttpClientProvider,
   Remote,
   Retry,
@@ -142,7 +145,18 @@ const attach = (): FakeHttpClientProvider => {
 
 afterEach(() => {
   provider.$testClear('http-client');
+  vi.restoreAllMocks();
 });
+
+/** Makes the waits of an event stream between its connections instant; gives back their lengths. */
+function waits(): number[] {
+  const asked: number[] = [];
+  vi.spyOn(retryTool, 'wait').mockImplementation((ms: number) => {
+    asked.push(ms);
+    return Promise.resolve();
+  });
+  return asked;
+}
 
 describe('[2.1] calls', () => {
   it('[2.1.1] path, query and headers go where their sources say; the answer is cast', async () => {
@@ -350,6 +364,30 @@ describe('[2.2] route options and errors', () => {
       expect.objectContaining({ code: 'leyyo.util.retry.invalid-options' }),
     );
   });
+
+  it('[2.2.8] a path value . or .. is a bad request, never sent; other dots stay', async () => {
+    const fake = attach();
+    for (const orderId of ['..', '.']) {
+      const failed = await testTool.rejectionOf(() =>
+        new OrderRemote().remove({ orderId } as unknown as OrderIdDto),
+      );
+      expect(failed).toBeInstanceOf(BadRequestError);
+      expect((failed as BadRequestError).params).toMatchObject({
+        path: '/orders/:orderId',
+        param: 'orderId',
+      });
+    }
+    expect(fake.sent).toHaveLength(0);
+    for (const orderId of ['...', 'a.b', '.x', '%2E%2E']) {
+      await new OrderRemote().remove({ orderId } as unknown as OrderIdDto);
+    }
+    expect(fake.sent.map((r) => r.url)).toEqual([
+      'http://gw/order-service/orders/...',
+      'http://gw/order-service/orders/a.b',
+      'http://gw/order-service/orders/.x',
+      'http://gw/order-service/orders/%252E%252E',
+    ]);
+  });
 });
 
 class NoteDto {
@@ -435,6 +473,7 @@ describe('[2.3] event streams', () => {
   });
 
   it('[2.3.2] a broken connection connects again with the last id, after the retry of the server', async () => {
+    const asked = waits();
     const sent = feed([
       ['retry: 5\n\nid: 1\ndata: {"id":1,"title":"a"}\n\n', null],
       [null],
@@ -443,6 +482,8 @@ describe('[2.3] event streams', () => {
     const orders = await all(new FeedRemote().orders({}));
     expect(orders.map((o) => o.id)).toEqual([1, 2]);
     expect(sent.map((r) => r.headers['Last-Event-ID'])).toEqual([undefined, '1', '1']);
+    // `retry: 5` is taken as the shortest wait, 1 second, which doubles with each break.
+    expect(asked).toEqual([1000, 2000]);
   });
 
   it('[2.3.3] an error event is thrown as its error; too many breaks in a row give up', async () => {
@@ -457,8 +498,65 @@ describe('[2.3] event streams', () => {
     expect(got).toHaveLength(1);
     expect(failed).toBeInstanceOf(OrderLockedError);
     provider.$testClear('http-client');
+    waits();
     feed([['retry: 1\n\n', null], [null], [null], [null], [null], [null], [null]]);
     await expect(all(new FeedRemote().orders({}))).rejects.toBeInstanceOf(HttpClientNetworkError);
+  });
+
+  it('[2.3.4] the retry of the server is taken between 1 and 60 seconds, and the wait grows also when events come', async () => {
+    const asked = waits();
+    const event = (id: number): string =>
+      `id: ${String(id)}\ndata: {"id":${String(id)},"title":"a"}\n\n`;
+    feed([
+      [`retry: 0\n\n${event(1)}`, null],
+      [event(2), null],
+      [event(3), null],
+      [`retry: 3000000000\n\n${event(4)}`, null],
+      [event(5)],
+    ]);
+    const orders = await all(new FeedRemote().orders({}));
+    expect(orders.map((o) => o.id)).toEqual([1, 2, 3, 4, 5]);
+    expect(asked).toEqual([1000, 2000, 4000, 60_000]);
+  });
+
+  it('[2.3.5] a line or an event too large is HttpClientResponseTooLargeError, without connecting again', async () => {
+    waits();
+    const line = 'x'.repeat(64 * 1024);
+    const sent = feed([['data: ', ...Array.from({ length: 17 }, () => line)]]);
+    await expect(all(new FeedRemote().orders({}))).rejects.toBeInstanceOf(
+      HttpClientResponseTooLargeError,
+    );
+    expect(sent).toHaveLength(1);
+    provider.$testClear('http-client');
+    const lines = Array.from({ length: 20 }, () => `data: ${line}\n`);
+    feed([lines]);
+    await expect(all(new FeedRemote().orders({}))).rejects.toBeInstanceOf(
+      HttpClientResponseTooLargeError,
+    );
+  });
+
+  it('[2.3.6] a long line that comes in many chunks is scanned once', async () => {
+    const piece = 'y'.repeat(20);
+    const parts = Array.from({ length: 45_000 }, () => piece);
+    feed([['data: {"id":1,"title":"', ...parts, '"}\n\n']]);
+    const started = performance.now();
+    const orders = await all(new FeedRemote().orders({}));
+    expect(orders[0]?.title).toHaveLength(900_000);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it('[2.3.7] a \\r\\n split between two chunks ends one line, and \\r alone ends a line', async () => {
+    feed([
+      [
+        'id: 1\r',
+        '\ndata: {"id":1,',
+        '"title":"a"}\r',
+        '\r',
+        '\nid: 2\rdata: {"id":2,"title":"b"}\r\r',
+      ],
+    ]);
+    const orders = await all(new FeedRemote().orders({}));
+    expect(orders.map((o) => o.id)).toEqual([1, 2]);
   });
 });
 

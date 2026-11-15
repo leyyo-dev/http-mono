@@ -11,9 +11,11 @@ import {
 } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import {
+  DEFAULT_MAX_RESPONSE_BYTES,
   HttpClient,
   HttpClientCanceledError,
   HttpClientNetworkError,
+  HttpClientResponseTooLargeError,
   type HttpClientReply,
 } from '@leyyo/http';
 import { FakeHttpClientProvider } from '@leyyo/http/testing';
@@ -440,5 +442,42 @@ describe('[1.6] retries', () => {
     expect(of({ times: 1, jitter: 0.2 })).toBeUndefined();
     expect(of({ times: 1, jitter: 1.5 })).toBe('leyyo.util.retry.invalid-options');
     expect(of({ times: 1, jitter: 'half' })).toBe('leyyo.util.retry.invalid-options');
+  });
+});
+
+describe('[1.7] response size', () => {
+  it('[1.7.1] maxResponseBytes of the request, the client or the provider limits the body; 10 MiB by default', async () => {
+    const fake = FakeHttpClientProvider.create()
+      .client({ timeoutMs: 1000, maxResponseBytes: 8 })
+      .attach();
+    fake.answer = () => ({ status: 200, headers: {}, body: new Uint8Array(16) });
+    const failed = await testTool.rejectionOf(() =>
+      new HttpClient({ baseUrl: 'http://a' }).get('/x'),
+    );
+    expect(failed).toBeInstanceOf(HttpClientResponseTooLargeError);
+    expect((failed as HttpClientResponseTooLargeError).params).toMatchObject({
+      method: 'GET',
+      url: 'http://a/x',
+      limitBytes: 8,
+    });
+    const client = new HttpClient({ baseUrl: 'http://a', maxResponseBytes: 16 });
+    expect((await client.get('/x')).status).toBe(200);
+    await expect(client.get('/x', { maxResponseBytes: 15 })).rejects.toBeInstanceOf(
+      HttpClientResponseTooLargeError,
+    );
+    expect(fake.sent.map((r) => r.maxResponseBytes)).toEqual([8, 16, 15]);
+    provider.$testClear('http-client');
+    const plain = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+    await new HttpClient({ baseUrl: 'http://a' }).get('/x');
+    expect(plain.sent[0]?.maxResponseBytes).toBe(DEFAULT_MAX_RESPONSE_BYTES);
+    expect(DEFAULT_MAX_RESPONSE_BYTES).toBe(10 * 1024 * 1024);
+  });
+
+  it('[1.7.2] maxResponseBytes is a positive integer', () => {
+    for (const maxResponseBytes of [0, -1, 1.5]) {
+      expect(testTool.codeOf(() => new HttpClient({ baseUrl: 'http://a', maxResponseBytes }))).toBe(
+        'leyyo.http.client.invalid-options',
+      );
+    }
   });
 });

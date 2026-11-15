@@ -2,6 +2,8 @@
 export interface ChunkReader {
   /** Reads every chunk of `source` and gives them back as one array of bytes. */
   readAll(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>): Promise<Uint8Array>;
+  /** The chunks as one array of bytes; `size` is their length together. */
+  join(chunks: readonly Uint8Array[], size: number): Uint8Array;
 }
 
 class ChunkReaderImpl implements ChunkReader {
@@ -12,6 +14,10 @@ class ChunkReaderImpl implements ChunkReader {
       chunks.push(chunk);
       size += chunk.length;
     }
+    return this.join(chunks, size);
+  }
+
+  join(chunks: readonly Uint8Array[], size: number): Uint8Array {
     const whole = new Uint8Array(size);
     let at = 0;
     for (const chunk of chunks) {

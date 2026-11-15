@@ -5,14 +5,14 @@ import {
   ServiceUnavailableError,
 } from '@leyyo/core';
 import { retryTool, type RetryOptions as UtilRetryOptions } from '@leyyo/util-retry';
-import {
-  HttpClientBodyError,
-  HttpClientCanceledError,
-  HttpClientNetworkError,
-  HttpClientTimeoutError,
-  OidcAnswerError,
-  OidcTokenRefusedError,
-} from './errors.ts';
+import { HttpClientBodyError } from './errors/http-client-body.error.ts';
+import { HttpClientCanceledError } from './errors/http-client-canceled.error.ts';
+import { HttpClientNetworkError } from './errors/http-client-network.error.ts';
+import { HttpClientResponseTooLargeError } from './errors/http-client-response-too-large.error.ts';
+import { HttpClientTimeoutError } from './errors/http-client-timeout.error.ts';
+import { OidcAnswerError } from './errors/oidc-answer.error.ts';
+import { OidcTokenRefusedError } from './errors/oidc-token-refused.error.ts';
+import { OidcUntrustedDiscoveryError } from './errors/oidc-untrusted-discovery.error.ts';
 import type { HttpMethod } from './http-method.ts';
 import { checkOptions } from './provider.ts';
 
@@ -109,8 +109,10 @@ class HttpRetryImpl implements HttpRetry {
     // endpoint) is refused again. A 5xx of the token endpoint keeps its class and is retried.
     if (
       e instanceof HttpClientBodyError ||
+      e instanceof HttpClientResponseTooLargeError ||
       e instanceof OidcTokenRefusedError ||
-      e instanceof OidcAnswerError
+      e instanceof OidcAnswerError ||
+      e instanceof OidcUntrustedDiscoveryError
     ) {
       return false;
     }

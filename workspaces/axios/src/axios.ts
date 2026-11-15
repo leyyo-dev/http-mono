@@ -2,7 +2,9 @@ import type { Readable } from 'node:stream';
 import axios, { AxiosError, type AxiosInstance, type CreateAxiosDefaults } from 'axios';
 import type { ProviderFactory } from '@leyyo/core';
 import {
+  DEFAULT_MAX_RESPONSE_BYTES,
   HttpClientProvider,
+  HttpClientResponseTooLargeError,
   HttpClientSetup,
   type HttpClientReply,
   type HttpClientRequest,
@@ -75,6 +77,8 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
         responseType: 'arraybuffer',
         validateStatus: () => true,
         maxRedirects: 0,
+        // axios stops reading past it and fails with ERR_BAD_RESPONSE (`_failure`).
+        maxContentLength: this._limitOf(request),
         transformRequest: [(data: unknown) => data],
         transformResponse: [(data: unknown) => data],
         ...this._dataOf(request),
@@ -124,10 +128,29 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
 
   /** The error class of an axios failure. */
   private _failure(e: unknown, request: HttpClientRequest): Error {
+    // axios has no own code for it; its message names the option.
+    if (
+      e instanceof AxiosError &&
+      e.code === AxiosError.ERR_BAD_RESPONSE &&
+      e.message.startsWith('maxContentLength')
+    ) {
+      return HttpClientResponseTooLargeError.from(e, {
+        method: request.method,
+        url: request.url.split('?')[0],
+        limitBytes: this._limitOf(request),
+      });
+    }
     return this.failure(e, request, {
       isTimeout: e instanceof AxiosError && TIMEOUT_CODES.includes(e.code ?? ''),
       isCanceled: axios.isCancel(e) || (e instanceof AxiosError && e.code === 'ERR_CANCELED'),
     });
+  }
+
+  /** The most bytes of the answer: the request's, or the lower `maxContentLength` of `.axios(...)`. */
+  private _limitOf(request: HttpClientRequest): number {
+    const limit = request.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+    const own = this.native.defaults.maxContentLength;
+    return typeof own === 'number' && own >= 0 && own < limit ? own : limit;
   }
 
   /** The body of the request for axios. */

@@ -88,6 +88,12 @@ Only the application attaches; a second client with a taken name is
 - `body`: objects go as JSON, a string as text, a `Uint8Array` as it is.
 - `timeoutMs` of the request, else of the client, else of the provider (`.client({ timeoutMs })`);
   without any, the request is a developer error.
+- `maxResponseBytes` of the request, else of the client, else of the provider
+  (`.client({ maxResponseBytes })`), else `DEFAULT_MAX_RESPONSE_BYTES` (10 MiB): the most bytes of
+  an answer's body that are read. A body whose `Content-Length` says more, or that turns out
+  longer, is not read on (the request ends) and fails with `HttpClientResponseTooLargeError`
+  (502, never tried again). The body of `stream` is not limited (a large download), but the body
+  of its error status: at most 64 KiB of it are read, within the request's `timeoutMs`.
 - The client adds the correlation header of `@leyyo/core` (`correlation.toHeaders`: the active
   context's id under `Correlation-Id`, renamed with `CORRELATION_HEADER`, none with
   `CORRELATION=off`; `shouldSendCorrelationId: false` for a third party) and
@@ -243,9 +249,15 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   `@Output` (`for await (const order of orders.feed({}))`). When the connection breaks, or the
   server cannot be reached for a while, it connects again with the last event id in
   `Last-Event-ID`, after the server's `retry:` (1 second until it sends one, or the `delayMs` of
-  `@Retry`), up to 5 times in a row (`@Retry` times); an event resets the count. The server ending
-  the stream ends it, an `error` event is thrown as its error, and breaking off the loop ends the
-  request.
+  `@Retry`), up to 5 times in a row (`@Retry` times); an event resets the count. The server's
+  `retry:` is taken between 1 and 60 seconds, and the wait doubles with every connection that
+  broke within a minute (up to 60 seconds), events or not, so a server cannot make the client
+  connect again at once. A line or an event of more than 1 MiB is
+  `HttpClientResponseTooLargeError`, without connecting again. The server ending the stream ends
+  it, an `error` event is thrown as its error, and breaking off the loop ends the request.
+- A path value `.` or `..` is a `BadRequestError` (400), never sent: URL-encoding leaves dots as
+  they are, and a URL reads such a segment as a step up (`/orders/../cancel` is `/cancel`), which
+  would send the token to another route of the host. Other values are URL-encoded.
 - A route of `@Version(2)` (of `@leyyo/common-http`; its README has the rules) names its version
   in `Accept` and in the `Content-Type` of a JSON body (`application/json; version=2`), an event
   stream in `Accept: text/event-stream; version=2`; a route of version 1 names none, so it sends
@@ -341,13 +353,19 @@ sqls.hook(httpHookTransport(registry), { digestKey });
 As every `HttpClient`: a bearer token through `tokenProvider`, or a header.
 
 - `oidcClientCredentials(options)` (`issuer` or `tokenUrl`, `clientId`, `clientSecret`, and
-  optionally `scope`, `audience`, `earlyRefreshMs`) is a `tokenProvider` of the OAuth 2.0
+  optionally `scope`, `audience`, `earlyRefreshMs`, `tokenOrigins`) is a `tokenProvider` of the OAuth 2.0
   client-credentials grant. It reads the token endpoint once from
   `{issuer}/.well-known/openid-configuration` (or takes `tokenUrl`), posts
   `grant_type=client_credentials` form encoded with the client authenticated by HTTP Basic
   (`client_secret_basic`; a server that takes the secret only in the body is not supported), keeps
   the token until `expires_in` minus `earlyRefreshMs` (60 s by default; 5 minutes when the answer
-  has no `expires_in`) and shares one request between concurrent callers. Its requests carry
+  has no `expires_in`) and shares one request between concurrent callers. `expires_in` is taken
+  between 30 seconds and 24 hours, and `earlyRefreshMs` is at most half of it. A discovered
+  endpoint is trusted only when the document's `issuer` is the configured one (RFC 8414) and the
+  endpoint is on the issuer's origin or one of `tokenOrigins` (`['https://oauth2.example.com']`);
+  otherwise the call fails with `OidcUntrustedDiscoveryError` (502, never tried again) and the
+  secret is not sent. The issuer, `tokenUrl` and the endpoint must be `https`, except on a local
+  run (`IS_LOCAL=true`) or a loopback host (`leyyo.http.oidc.insecure-url`). Its requests carry
   nothing of the context. A refusal (a 4xx of the token endpoint, e.g. `invalid_client`) is
   `OidcTokenRefusedError` (502, the answer in `sensitive`); a discovery document without
   `token_endpoint` or an answer without `access_token` is `OidcAnswerError` (502). Neither is

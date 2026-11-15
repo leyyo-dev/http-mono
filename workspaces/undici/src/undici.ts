@@ -56,10 +56,13 @@ export class UndiciProvider extends HttpClientProvider<Agent> {
         signal,
         ...this._bodyOf(request),
       });
+      const headers = this.headersOf(res.headers);
       return {
         status: res.statusCode,
-        headers: this.headersOf(res.headers),
-        body: new Uint8Array(await res.body.arrayBuffer()),
+        headers,
+        body: await this.readLimited(res.body, request, headers, () => {
+          res.body.destroy();
+        }),
       };
     } catch (e) {
       throw this._failure(e, request, timeout);

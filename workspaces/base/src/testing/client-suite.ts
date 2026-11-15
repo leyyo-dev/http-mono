@@ -7,6 +7,7 @@ import {
   correlation,
   ErrorDef,
   errorServices,
+  InternalServerError,
   NotFoundError,
   provider,
 } from '@leyyo/core';
@@ -18,6 +19,7 @@ import {
   HttpClientBodyError,
   HttpClientCanceledError,
   HttpClientNetworkError,
+  HttpClientResponseTooLargeError,
   HttpClientTimeoutError,
   type HttpClientOptions,
   type HttpClientProvider,
@@ -51,6 +53,9 @@ const streams = { isClosed: false };
 
 /** Where the redirect endpoint sends the client, and how many requests reached that other host. */
 const redirects = { target: '', hits: 0 };
+
+/** Whether the endless large answer of the suite was closed after the client stopped reading it. */
+const larges = { isClosed: false };
 
 /** What the upload endpoint saw: whether its first chunk came before the client made the next. */
 const uploads = { isSecondMade: false, wasFirstEarly: false };
@@ -136,6 +141,36 @@ async function answer(request: IncomingMessage, response: ServerResponse): Promi
         text += (chunk as Buffer).toString('utf8');
       }
       json(200, { text, contentType: request.headers['content-type'] });
+      return;
+    }
+    case '/api/large':
+      // 2 KiB, with its Content-Length.
+      response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+      response.end(Buffer.alloc(2048, 1));
+      return;
+    case '/api/large-endless': {
+      // Chunks without a Content-Length, without an end.
+      response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+      const chunk = Buffer.alloc(16 * 1024, 1);
+      const timer = setInterval(() => {
+        response.write(chunk);
+      }, 1);
+      response.on('close', () => {
+        clearInterval(timer);
+        larges.isClosed = true;
+      });
+      return;
+    }
+    case '/api/error-endless': {
+      // An error status, then a body that never ends.
+      response.writeHead(500, { 'Content-Type': 'application/json' });
+      response.write('{"name":');
+      const timer = setInterval(() => {
+        response.write(' ');
+      }, 10);
+      response.on('close', () => {
+        clearInterval(timer);
+      });
       return;
     }
     case '/api/empty':
@@ -387,6 +422,39 @@ export function httpClientSuite(
         'stock-service',
         'order-service',
       ]);
+    });
+  });
+
+  describe(`${id(7)} limits`, () => {
+    it(`${id(7, 1)} a body over maxResponseBytes is HttpClientResponseTooLargeError; one within it is read`, async () => {
+      const bytes = await client.get('/large', { maxResponseBytes: 2048 });
+      expect((bytes.body as Uint8Array).byteLength).toBe(2048);
+      const failed = await testTool.rejectionOf(() =>
+        client.get('/large', { maxResponseBytes: 1024 }),
+      );
+      expect(failed).toBeInstanceOf(HttpClientResponseTooLargeError);
+      expect((failed as HttpClientResponseTooLargeError).params).toMatchObject({
+        method: 'GET',
+        url: `${origin}/api/large`,
+        limitBytes: 1024,
+      });
+    });
+
+    it(`${id(7, 2)} a body without a Content-Length and without an end is cut at the limit`, async () => {
+      larges.isClosed = false;
+      const limited = new HttpClient({ baseUrl: `${origin}/api`, maxResponseBytes: 64 * 1024 });
+      await expect(limited.get('/large-endless', { timeoutMs: 5000 })).rejects.toBeInstanceOf(
+        HttpClientResponseTooLargeError,
+      );
+      await expect.poll(() => larges.isClosed, { timeout: 1000 }).toBe(true);
+    });
+
+    it(`${id(7, 3)} the body of an error status of a stream is read within the time limit`, async () => {
+      const started = performance.now();
+      await expect(
+        client.stream('GET', '/error-endless', { timeoutMs: 100 }),
+      ).rejects.toBeInstanceOf(InternalServerError);
+      expect(performance.now() - started).toBeLessThan(1000);
     });
   });
 
