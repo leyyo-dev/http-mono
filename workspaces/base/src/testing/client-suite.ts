@@ -51,7 +51,7 @@ async function readBody(request: IncomingMessage): Promise<string> {
 }
 
 /** Whether the endless stream of the suite was closed after its reader broke off. */
-const streams = { isClosed: false };
+const streams: { isClosed: boolean; breaks: string[] } = { isClosed: false, breaks: [] };
 
 /** Where the redirect endpoint sends the client, and how many requests reached that other host. */
 const redirects = { target: '', hits: 0 };
@@ -122,6 +122,7 @@ async function answer(request: IncomingMessage, response: ServerResponse): Promi
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       response.write('a');
       await testTool.settle(20);
+      streams.breaks.push(response.socket === null ? 'no-socket' : 'destroyed');
       response.socket?.destroy();
       return;
     case '/api/stream-endless': {
@@ -392,12 +393,23 @@ export function httpClientSuite(
       const answer = await client.stream('GET', '/stream-break');
       // The break comes 20 ms after the headers, while nobody reads the body.
       await testTool.settle(100);
+      const chunks: string[] = [];
       const read = async (): Promise<void> => {
         for await (const chunk of answer.body) {
-          assert.ok(chunk.length > 0);
+          chunks.push(new TextDecoder().decode(chunk));
         }
       };
-      await assert.rejects(read(), HttpClientNetworkError);
+      // It has failed once under load with the body ending cleanly; the message keeps what was
+      // read and what the server did, to tell a test timing from a provider that ends a broken
+      // body as if it were whole.
+      const failed: unknown = await read().then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      assert.ok(
+        failed instanceof HttpClientNetworkError,
+        JSON.stringify({ failed: String(failed), read: chunks, breaks: streams.breaks }),
+      );
     });
   });
 
