@@ -36,7 +36,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
   answer's headers, the request body) is a protected method of `HttpClientProvider`; a provider
   only says what its library reports.
 - `HttpClient` does everything that is the same for every library (URL, query, headers,
-  encoding, errors, duration); a provider only sends and maps its library's failures.
+  encoding, errors, duration); a provider only sends and maps its library's failures. The time
+  limits are there too: the deadline of a try of `request` (`timeoutMs` over the headers and the
+  body, whatever the library's own timeout means) and the idle limit of a stream's body
+  (`streamIdleTimeoutMs`); a provider never adds its own.
 - Retries have one implementation, `httpRetry` (`workspaces/base/src/retry.ts`, not exported):
   `HttpClient` runs the tries (`retry` of the client or the request), `@Retry` and `@Remote` only
   hand it their options, and an event stream's reconnect loop sends with `retry: false` and uses

@@ -59,6 +59,9 @@ const redirects = { target: '', hits: 0 };
 /** Whether the endless large answer of the suite was closed after the client stopped reading it. */
 const larges = { isClosed: false };
 
+/** Whether the silent stream of the suite was closed after the client gave up on it. */
+const silents = { isClosed: false };
+
 /** What the upload endpoint saw: whether its first chunk came before the client made the next. */
 const uploads = { isSecondMade: false, wasFirstEarly: false };
 
@@ -175,6 +178,30 @@ async function answer(request: IncomingMessage, response: ServerResponse): Promi
       });
       return;
     }
+    case '/api/drip': {
+      // Headers at once, then a byte every 20 ms; the body ends only after 1.5 seconds.
+      response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+      const timer = setInterval(() => {
+        response.write(Buffer.from([1]));
+      }, 20);
+      const ender = setTimeout(() => {
+        clearInterval(timer);
+        response.end();
+      }, 1500);
+      response.on('close', () => {
+        clearInterval(timer);
+        clearTimeout(ender);
+      });
+      return;
+    }
+    case '/api/stream-silent':
+      // One chunk, then nothing, as a half-open connection looks to the client.
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      response.write('a');
+      response.on('close', () => {
+        silents.isClosed = true;
+      });
+      return;
     case '/api/empty':
       response.writeHead(204);
       response.end();
@@ -496,6 +523,38 @@ export function httpClientSuite(
         InternalServerError,
       );
       assert.ok(performance.now() - started < 1000);
+    });
+
+    test(`${id(7, 4)} timeoutMs limits a request as a whole: a body that drips past it is HttpClientTimeoutError`, async () => {
+      const started = performance.now();
+      const failed = await testTool.rejectionOf(() => client.get('/drip', { timeoutMs: 200 }));
+      assert.ok(failed instanceof HttpClientTimeoutError);
+      testMatch.like(failed.params, { method: 'GET', url: `${origin}/api/drip`, timeoutMs: 200 });
+      assert.ok(performance.now() - started < 1000);
+    });
+
+    test(`${id(7, 5)} a stream silent for streamIdleTimeoutMs is HttpClientTimeoutError and ends the request`, async () => {
+      silents.isClosed = false;
+      const answer = await client.stream('GET', '/stream-silent', { streamIdleTimeoutMs: 100 });
+      const chunks: Uint8Array[] = [];
+      const failed = await testTool.rejectionOf(async () => {
+        for await (const chunk of answer.body) {
+          chunks.push(chunk);
+        }
+      });
+      assert.ok(failed instanceof HttpClientTimeoutError);
+      testMatch.like(failed.params, {
+        method: 'GET',
+        url: `${origin}/api/stream-silent`,
+        timeoutMs: 100,
+      });
+      assert.ok(chunks.length > 0);
+      await vi.waitFor(
+        () => {
+          assert.equal(silents.isClosed, true);
+        },
+        { timeout: 1000 },
+      );
     });
   });
 

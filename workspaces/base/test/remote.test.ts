@@ -582,6 +582,42 @@ describe('[2.3] event streams', () => {
       [1, 2],
     );
   });
+
+  test('[2.3.8] a stream silent for streamIdleTimeoutMs connects again with the last id', async () => {
+    const asked = waits();
+    const sent: HttpClientRequest[] = [];
+    /** One event; then, on the first connection, nothing until the request is ended. */
+    async function* events(request: HttpClientRequest, id: number): AsyncGenerator<Uint8Array> {
+      yield ENCODER.encode(`id: ${String(id)}\ndata: {"id":${String(id)},"title":"a"}\n\n`);
+      if (id === 1) {
+        await new Promise((resolve) => {
+          request.signal?.addEventListener('abort', resolve);
+        });
+      }
+    }
+    MemoryHttpClientProvider.create()
+      .client({ timeoutMs: 100, streamIdleTimeoutMs: 30 })
+      .handle((request) => {
+        sent.push(request);
+        return {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+          body: events(request, sent.length),
+        };
+      })
+      .attach();
+    const orders = await all(new FeedRemote().orders({}));
+    testMatch.same(
+      orders.map((o) => o.id),
+      [1, 2],
+    );
+    testMatch.same(
+      sent.map((r) => r.headers['Last-Event-ID']),
+      [undefined, '1'],
+    );
+    assert.equal(asked.length, 1);
+    assert.equal(sent[0]?.signal?.aborted, true);
+  });
 });
 
 @HttpApi('/versioned')

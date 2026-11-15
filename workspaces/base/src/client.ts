@@ -24,7 +24,9 @@ import { httpClientMetrics } from './metrics.ts';
 import {
   checkMaxResponseBytes,
   checkOptions,
+  checkStreamIdleTimeout,
   DEFAULT_MAX_RESPONSE_BYTES,
+  DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   HttpClientProvider,
   type DurationThreshold,
   type HttpClientReply,
@@ -78,13 +80,23 @@ export interface HttpClientConfig {
    * `headers`.
    */
   readonly baseUrl: string;
-  /** Timeout of every request of this client; the provider's by default. */
+  /**
+   * Timeout of every request of this client, the provider's by default: the whole of a try of
+   * `request` (until its body is read), the time until the headers of `stream`.
+   */
   readonly timeoutMs?: number;
   /**
    * The most bytes of an answer's body a request of this client reads; the provider's by
    * default, else 10 MiB. A larger answer fails with `HttpClientResponseTooLargeError`.
    */
   readonly maxResponseBytes?: number;
+  /**
+   * The longest wait for the next chunk of the body of `stream`; the provider's by default, else
+   * `DEFAULT_STREAM_IDLE_TIMEOUT_MS` (60 seconds), `0` waits without a limit. A stream that stays
+   * silent longer fails with `HttpClientTimeoutError` (an event stream connects again). A stream
+   * whose server sends nothing for minutes without keep-alives needs a larger value.
+   */
+  readonly streamIdleTimeoutMs?: number;
   /** Headers sent with every request. */
   readonly headers?: Readonly<Record<string, string>>;
   /**
@@ -131,12 +143,21 @@ export interface HttpRequestOptions {
    * again.
    */
   readonly body?: unknown;
+  /**
+   * The time limit of one try, over the client's: until the body is read for `request`, until
+   * the headers for `stream`. It ends in `HttpClientTimeoutError`.
+   */
   readonly timeoutMs?: number;
   /**
    * The most bytes of the answer's body this request reads, over the client's; the body of
    * `stream` is not limited, but for an error status (64 KiB of it are read).
    */
   readonly maxResponseBytes?: number;
+  /**
+   * The longest wait for the next chunk of the body of `stream`, over the client's; `0` waits
+   * without a limit.
+   */
+  readonly streamIdleTimeoutMs?: number;
   /** Cancels the request; it then fails with `HttpClientCanceledError`. */
   readonly signal?: AbortSignal;
   readonly durationThreshold?: DurationThreshold;
@@ -244,6 +265,7 @@ export class HttpClient {
     }
     checkOptions(config.timeoutMs, config.durationThreshold);
     checkMaxResponseBytes(config.maxResponseBytes);
+    checkStreamIdleTimeout(config.streamIdleTimeoutMs);
     checkHeaders(config.headers);
     if (config.retry !== undefined) {
       httpRetry.check(config.retry);
@@ -323,7 +345,8 @@ export class HttpClient {
 
   /**
    * Sends a request and gives back the answer of a status below 400; tries it again as `retry`
-   * of the request or the client says, the error of the last try thrown.
+   * of the request or the client says, the error of the last try thrown. `timeoutMs` limits each
+   * try as a whole, the headers and the body, whatever the provider.
    * @throws {HttpError} the class of an error status (`NotFoundError`, ...), or the error the
    * service answered when its class is known here.
    * @throws {HttpClientTimeoutError} the server did not answer in time.
@@ -347,11 +370,12 @@ export class HttpClient {
   /**
    * Sends a request and gives back the answer of a status below 400 once its headers came, its
    * body as it comes (server-sent events, a large download): `timeoutMs` is the time until the
-   * headers. The duration in the
+   * headers, `streamIdleTimeoutMs` the longest wait for each next chunk. The duration in the
    * headers and the metrics is the time until them. An error status is read whole and thrown like
    * `request` does. A retry tries again only until the headers came, never while reading.
    * @throws {HttpError} the class of an error status, or the error the service answered.
-   * @throws {HttpClientTimeoutError} the headers did not come in time.
+   * @throws {HttpClientTimeoutError} the headers did not come in time; while reading, no chunk
+   * came within `streamIdleTimeoutMs`.
    * @throws {HttpClientNetworkError} the server could not be reached; also while reading.
    * @throws {HttpClientCanceledError} the signal canceled the request; also while reading.
    * @throws {DeveloperError} the developer errors of `request`.
@@ -370,10 +394,30 @@ export class HttpClient {
     path: string,
     options: HttpRequestOptions,
   ): Promise<HttpResponse<T>> {
-    const { sender, request, call, measure } = await this._prepare(method, path, options);
+    const prepared = await this._prepare(method, path, options);
+    const { sender, call, measure } = prepared;
+    const { timeoutMs } = prepared.request;
+    // One deadline for the headers and the body, whatever the library limits by its own timeout
+    // (axios: the idle socket, ky: the headers only). The provider is asked to stop at it, and the
+    // try ends then even if it does not.
+    const deadline = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        deadline.abort();
+        reject(new HttpClientTimeoutError({ ...call, timeoutMs }));
+      }, timeoutMs);
+    });
+    const request: HttpClientRequest = {
+      ...prepared.request,
+      signal:
+        options.signal === undefined
+          ? deadline.signal
+          : AbortSignal.any([options.signal, deadline.signal]),
+    };
     let reply: HttpClientReply;
     try {
-      reply = await sender.send(request);
+      reply = await Promise.race([sender.send(request), late]);
       // A provider that reads the body whole without the limit (of another package) is held to it
       // here; the providers of Leyyo stop reading at the limit.
       if (reply.body.byteLength > (request.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES)) {
@@ -383,7 +427,15 @@ export class HttpClient {
         });
       }
     } catch (e) {
-      throw failure(e, { ...call, timeoutMs: request.timeoutMs, ...measure('error') });
+      // The provider saw the deadline as a cancel; it is the time limit unless the caller canceled.
+      const isLate =
+        deadline.signal.aborted &&
+        options.signal?.aborted !== true &&
+        !(e instanceof HttpClientTimeoutError);
+      const error = isLate ? HttpClientTimeoutError.from(e, { ...call, timeoutMs }) : e;
+      throw failure(error, { ...call, timeoutMs, ...measure('error') });
+    } finally {
+      clearTimeout(timer);
     }
     const duration = measure(String(reply.status));
     if (reply.status >= 400) {
@@ -411,6 +463,11 @@ export class HttpClient {
   ): Promise<HttpStreamResponse> {
     const prepared = await this._prepare(method, path, options);
     const { sender, call, measure } = prepared;
+    const idleMs =
+      options.streamIdleTimeoutMs ??
+      this._config.streamIdleTimeoutMs ??
+      sender.streamIdleTimeoutMs ??
+      DEFAULT_STREAM_IDLE_TIMEOUT_MS;
     // Ends the request when the body of an error status takes too long or is too large.
     const ended = new AbortController();
     const request: HttpClientRequest = {
@@ -443,7 +500,9 @@ export class HttpClient {
         [DURATION_HEADER_KEY]: String(duration.durationMs),
         [DURATION_KIND_HEADER_KEY]: duration.durationKind,
       },
-      body: reply.body,
+      body: idleLimited(reply.body, idleMs, call, () => {
+        ended.abort();
+      }),
     };
   }
 
@@ -498,6 +557,7 @@ export class HttpClient {
   ): Promise<PreparedRequest> {
     checkOptions(options.timeoutMs, options.durationThreshold);
     checkMaxResponseBytes(options.maxResponseBytes);
+    checkStreamIdleTimeout(options.streamIdleTimeoutMs);
     checkHeaders(options.headers);
     const sender = provider.get(HttpClientProvider);
     const target = this._target(path);
@@ -751,6 +811,63 @@ function failure(e: unknown, params: ErrorParams): BaseError {
     durationKind: params['durationKind'],
   };
   return e;
+}
+
+/**
+ * The chunks of a stream's body, each within `idleMs` of the one before (`0`: no limit). A body
+ * that stays silent longer ends the request (`end`) and fails with `HttpClientTimeoutError`, so a
+ * half-open connection never holds its reader; breaking off the loop ends the body.
+ * @yields {Uint8Array} Each chunk as it comes.
+ */
+async function* idleLimited(
+  body: AsyncIterable<Uint8Array>,
+  idleMs: number,
+  call: { readonly method: HttpMethod; readonly url: string },
+  end: () => void,
+): AsyncGenerator<Uint8Array> {
+  if (idleMs === 0) {
+    yield* body;
+    return;
+  }
+  const iterator = body[Symbol.asyncIterator]();
+  let isDone = false;
+  try {
+    for (;;) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const idle = new Promise<'idle'>((resolve) => {
+        timer = setTimeout(() => {
+          resolve('idle');
+        }, idleMs);
+      });
+      let next: IteratorResult<Uint8Array> | 'idle';
+      try {
+        next = await Promise.race([iterator.next(), idle]);
+      } catch (e) {
+        // The body failed by itself (a broken connection): it is over.
+        isDone = true;
+        throw e;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (next === 'idle') {
+        isDone = true;
+        end();
+        // The read that waits ends once the request does; nothing more is read.
+        void Promise.resolve(iterator.return?.()).catch(() => undefined);
+        throw new HttpClientTimeoutError({ ...call, timeoutMs: idleMs });
+      }
+      if (next.done === true) {
+        isDone = true;
+        return;
+      }
+      yield next.value;
+    }
+  } finally {
+    if (!isDone) {
+      // The reader broke off the loop: the body ends, as a loop over it would end it.
+      await iterator.return?.();
+    }
+  }
 }
 
 /**

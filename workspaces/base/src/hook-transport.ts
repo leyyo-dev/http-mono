@@ -37,10 +37,17 @@ export interface HttpHookTransportOptions {
    * (`HOSTNAME` of the pod), lowercase with every other character as `-`, by default.
    */
   readonly instance?: string;
+  /**
+   * How long the function `consume` gives back waits for the handler that is running when it
+   * stops; 10000 ms by default. A handler that takes longer is left running, and an `error` line
+   * says so once, so a stuck handler never holds the shutdown.
+   */
+  readonly stopTimeoutMs?: number;
 }
 
 const DEFAULT_PATH = '/leyyo/hooks';
 const DEFAULT_POLL_MS = 5000;
+const DEFAULT_STOP_TIMEOUT_MS = 10_000;
 /** `{area}.{event}` or `{area}.{command}`, each part in kebab-case (`sql.opened`). */
 const CHANNEL = /^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$/;
 const PATH = /^(\/[A-Za-z0-9._~-]+)+$/;
@@ -72,6 +79,7 @@ export function httpHookTransport(
 ): HookTransport {
   const path = (options.path ?? DEFAULT_PATH).replace(/\/+$/, '');
   const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
+  const stopTimeoutMs = options.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
   if (!PATH.test(path)) {
     throw new DeveloperError(
       'leyyo.http.hook.invalid-options',
@@ -93,6 +101,18 @@ export function httpHookTransport(
         value: pollMs,
         hint: 'pollMs is how long consume waits between two polls, in whole milliseconds above zero.',
         fix: 'Give a positive integer, e.g. httpHookTransport(client, { pollMs: 5_000 }), or leave it out for 5000.',
+      },
+    );
+  }
+  if (!Number.isInteger(stopTimeoutMs) || stopTimeoutMs <= 0) {
+    throw new DeveloperError(
+      'leyyo.http.hook.invalid-options',
+      'stopTimeoutMs must be a positive integer of milliseconds',
+      {
+        option: 'stopTimeoutMs',
+        value: stopTimeoutMs,
+        hint: 'stopTimeoutMs is how long a stop of consume waits for the running handler, in whole milliseconds above zero, so a stuck handler cannot hold the shutdown.',
+        fix: 'Give a positive integer, e.g. httpHookTransport(client, { stopTimeoutMs: 10_000 }), or leave it out for 10000.',
       },
     );
   }
@@ -166,7 +186,11 @@ export function httpHookTransport(
         },
       );
     }
-    return poll(client, target, channel, pollMs, handler, { mode, group, instance });
+    return poll(client, target, channel, { pollMs, stopTimeoutMs }, handler, {
+      mode,
+      group,
+      instance,
+    });
   }
 }
 
@@ -206,13 +230,13 @@ interface PollQuery {
  * failed poll is logged and tried again with the same cursor; a failing handler is logged and the
  * next item goes on. Only `broadcast` keeps a cursor and sends it as `after`; for `shared` the
  * server keeps it per group. Gives back what stops it: no poll starts after it, the running one is
- * canceled and awaited.
+ * canceled and awaited, its handler at most `stopTimeoutMs` (then logged once and left running).
  */
 function poll(
   client: HttpClient,
   route: string,
   channel: string,
-  pollMs: number,
+  times: { readonly pollMs: number; readonly stopTimeoutMs: number },
   handler: (data: unknown) => Promise<void>,
   query: PollQuery,
 ): () => Promise<void> {
@@ -261,19 +285,42 @@ function poll(
     running = once().finally(() => {
       running = undefined;
       if (!isStopped) {
-        timer = setTimeout(next, pollMs);
+        timer = setTimeout(next, times.pollMs);
         timer.unref();
       }
     });
   };
   next();
 
-  return async () => {
+  let stopping: Promise<void> | undefined;
+  const stop = async (): Promise<void> => {
     isStopped = true;
     if (timer !== undefined) {
       clearTimeout(timer);
     }
     controller?.abort();
-    await running;
+    if (running === undefined) {
+      return;
+    }
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<'late'>((resolve) => {
+      limit = setTimeout(() => {
+        resolve('late');
+      }, times.stopTimeoutMs);
+    });
+    try {
+      // `once` catches every failure, so `running` never rejects.
+      const ended = await Promise.race([running.then(() => 'ended' as const), late]);
+      if (ended === 'late') {
+        log.error('a hook handler did not end in time; the consume stopped without it', {
+          channel,
+          stopTimeoutMs: times.stopTimeoutMs,
+        });
+      }
+    } finally {
+      clearTimeout(limit);
+    }
   };
+  // A second stop waits for the first one, and logs nothing again.
+  return () => (stopping ??= stop());
 }

@@ -13,11 +13,15 @@ import {
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   DEFAULT_MAX_RESPONSE_BYTES,
+  DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   HttpClient,
   HttpClientCanceledError,
   HttpClientNetworkError,
   HttpClientResponseTooLargeError,
+  HttpClientTimeoutError,
+  MemoryHttpClientProvider,
   type HttpClientReply,
+  type HttpClientRequest,
 } from '@leyyo/http';
 import { FakeHttpClientProvider } from '@leyyo/http/testing';
 
@@ -510,5 +514,103 @@ describe('[1.7] response size', () => {
         'leyyo.http.client.invalid-options',
       );
     }
+  });
+});
+
+describe('[1.8] time limits', () => {
+  test('[1.8.1] timeoutMs ends a try whose provider never answers; each try of a retry has its own', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 50 }).attach();
+    // The first try hangs and ignores its signal; the second answers.
+    fake.answer = () =>
+      fake.sent.length === 1
+        ? new Promise<HttpClientReply>(() => undefined)
+        : FakeHttpClientProvider.reply(200);
+    const retried = new HttpClient({ baseUrl: 'http://gw', retry: { times: 1, delayMs: 1 } });
+    assert.equal((await retried.get('/a')).status, 200);
+    assert.equal(fake.sent.length, 2);
+    assert.equal(fake.sent[0]?.signal?.aborted, true);
+    assert.equal(fake.sent[1]?.signal?.aborted, false);
+    fake.answer = () => new Promise<HttpClientReply>(() => undefined);
+    const started = performance.now();
+    const failed = await testTool.rejectionOf(() =>
+      new HttpClient({ baseUrl: 'http://gw' }).get('/b', { timeoutMs: 30 }),
+    );
+    assert.ok(failed instanceof HttpClientTimeoutError);
+    testMatch.like(failed.params, { method: 'GET', url: 'http://gw/b', timeoutMs: 30 });
+    assert.ok(performance.now() - started < 1000);
+  });
+
+  test("[1.8.2] the deadline a provider sees as a cancel is a timeout; the caller's cancel stays a cancel", async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 30 }).attach();
+    // A provider that rejects as canceled once its signal aborts, as the libraries do.
+    fake.answer = (request) =>
+      new Promise<HttpClientReply>((_resolve, reject) => {
+        request.signal?.addEventListener('abort', () => {
+          reject(new HttpClientCanceledError({ method: request.method, url: request.url }));
+        });
+      });
+    const client = new HttpClient({ baseUrl: 'http://gw' });
+    await assert.rejects(client.get('/a'), HttpClientTimeoutError);
+    const controller = new AbortController();
+    const pending = client.get('/a', { signal: controller.signal, timeoutMs: 1000 });
+    controller.abort();
+    await assert.rejects(pending, HttpClientCanceledError);
+  });
+
+  test('[1.8.3] streamIdleTimeoutMs of the request, the client or the provider limits the wait for a chunk; 0 waits', async () => {
+    /** A chunk, then the next one after 100 ms, or the end when the request was ended. */
+    async function* slow(request: HttpClientRequest): AsyncGenerator<Uint8Array> {
+      yield new Uint8Array([97]);
+      await testTool.settle(100);
+      if (request.signal?.aborted !== true) {
+        yield new Uint8Array([98]);
+      }
+    }
+    MemoryHttpClientProvider.create()
+      .client({ timeoutMs: 1000, streamIdleTimeoutMs: 30 })
+      .handle((request) => ({ status: 200, headers: {}, body: slow(request) }))
+      .attach();
+    const read = async (client: HttpClient, idle?: number): Promise<string> => {
+      const answer = await client.stream('GET', '/a', {
+        ...(idle === undefined ? {} : { streamIdleTimeoutMs: idle }),
+      });
+      let text = '';
+      for await (const chunk of answer.body) {
+        text += new TextDecoder().decode(chunk);
+      }
+      return text;
+    };
+    const failed = await testTool.rejectionOf(() => read(new HttpClient({ baseUrl: 'http://gw' })));
+    assert.ok(failed instanceof HttpClientTimeoutError);
+    testMatch.like(failed.params, { method: 'GET', url: 'http://gw/a', timeoutMs: 30 });
+    const patient = new HttpClient({ baseUrl: 'http://gw', streamIdleTimeoutMs: 0 });
+    assert.equal(await read(patient), 'ab');
+    await assert.rejects(read(patient, 50), HttpClientTimeoutError);
+    assert.equal(await read(new HttpClient({ baseUrl: 'http://gw' }), 500), 'ab');
+    assert.equal(DEFAULT_STREAM_IDLE_TIMEOUT_MS, 60_000);
+  });
+
+  test('[1.8.4] streamIdleTimeoutMs is an integer of milliseconds, 0 or more', async () => {
+    for (const streamIdleTimeoutMs of [-1, 1.5]) {
+      assert.equal(
+        testTool.codeOf(() => new HttpClient({ baseUrl: 'http://a', streamIdleTimeoutMs })),
+        'leyyo.http.client.invalid-options',
+      );
+      assert.equal(
+        testTool.codeOf(() =>
+          FakeHttpClientProvider.create().client({ timeoutMs: 1, streamIdleTimeoutMs }).attach(),
+        ),
+        'leyyo.http.client.invalid-options',
+      );
+    }
+    assert.equal(
+      testTool.codeOf(() => new HttpClient({ baseUrl: 'http://a', streamIdleTimeoutMs: 0 })),
+      undefined,
+    );
+    FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    const failed = await testTool.rejectionOf(() =>
+      new HttpClient({ baseUrl: 'http://a' }).stream('GET', '/x', { streamIdleTimeoutMs: -5 }),
+    );
+    assert.ok(failed instanceof DeveloperError);
   });
 });

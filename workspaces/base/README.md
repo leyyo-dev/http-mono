@@ -87,7 +87,10 @@ Only the application attaches; a second client with a taken name is
 - `query`: lists repeat their name (`?status=a&status=b`), `undefined` and `null` are left out.
 - `body`: objects go as JSON, a string as text, a `Uint8Array` as it is.
 - `timeoutMs` of the request, else of the client, else of the provider (`.client({ timeoutMs })`);
-  without any, the request is a developer error.
+  without any, the request is a developer error. It limits each try of `request` as a whole, the
+  headers and the body, with every provider (`HttpClient` ends the try at it, whatever the
+  library's own timeout means: an idle socket for axios, the headers only for ky); a try that
+  runs out is `HttpClientTimeoutError`, and a retry gives the next try its own `timeoutMs`.
 - `maxResponseBytes` of the request, else of the client, else of the provider
   (`.client({ maxResponseBytes })`), else `DEFAULT_MAX_RESPONSE_BYTES` (10 MiB): the most bytes of
   an answer's body that are read. A body whose `Content-Length` says more, or that turns out
@@ -122,7 +125,12 @@ Only the application attaches; a second client with a taken name is
   comes (`for await (const chunk of answer.body)`): the timeout runs until the headers, the
   duration is the time until them, and breaking off the loop ends the request. An error status is
   read whole and thrown like a request's; a connection that breaks while reading is
-  `HttpClientNetworkError`.
+  `HttpClientNetworkError`. `streamIdleTimeoutMs` of the request, else of the client, else of the
+  provider, else `DEFAULT_STREAM_IDLE_TIMEOUT_MS` (60 seconds) is the longest wait for the next
+  chunk: a stream silent longer (a half-open connection, a server that stopped sending) ends the
+  request and fails with `HttpClientTimeoutError`; `0` waits without a limit. The default lets an
+  event stream of `@leyyo/server` (a keep-alive comment every 15 seconds) lose three of them; a
+  stream whose server stays silent longer without keep-alives needs a larger value.
 - A body that is an async iterable of bytes (a `Readable` of Node.js, a `ReadableStream`) is an
   upload as a stream: sent as it comes, never read whole first (`application/octet-stream` unless
   a `Content-Type` says otherwise). superagent cannot send a stream, so it reads it whole. A stream
@@ -253,7 +261,9 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   `retry:` is taken between 1 and 60 seconds, and the wait doubles with every connection that
   broke within a minute (up to 60 seconds), events or not, so a server cannot make the client
   connect again at once. A line or an event of more than 1 MiB is
-  `HttpClientResponseTooLargeError`, without connecting again. The server ending the stream ends
+  `HttpClientResponseTooLargeError`, without connecting again. A stream silent for
+  `streamIdleTimeoutMs` (of `@Remote`, else the provider's, else 60 seconds) is a break too, so a
+  half-open connection connects again. The server ending the stream ends
   it, an `error` event is thrown as its error, and breaking off the loop ends the request.
 - A path value `.` or `..` is a `BadRequestError` (400), never sent: URL-encoding leaves dots as
   they are, and a URL reads such a segment as a step up (`/orders/../cancel` is `/cancel`), which
@@ -338,7 +348,9 @@ sqls.hook(httpHookTransport(registry), { digestKey });
 - The server answers a poll with a `HookPollResponse`, `{ items: unknown[], cursor?: string }`.
   The handler gets the items one by one, in order. The first poll runs at once, the next one
   `pollMs` after a poll ends. A failed poll or a failing handler is logged (`warn`) and polling
-  goes on; the function `consume` gives back stops it.
+  goes on; the function `consume` gives back stops it. Stopping cancels the running poll and
+  waits for the running handler at most `stopTimeoutMs` (10000 by default); a handler that takes
+  longer is left running and logged once at `error`, so a stuck handler never holds the shutdown.
 - Failures of `send` and `request` are the client's own errors; the hooks log and drop them. When the other side refuses a request, it answers an error status with the body every
   Leyyo error has (`{ name, message, params }`), and `request` rejects with that class revived
   (a `ConflictError` body on 409 is a `ConflictError`; a service's own subclass when it is

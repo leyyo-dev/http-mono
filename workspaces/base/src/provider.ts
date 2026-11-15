@@ -16,6 +16,14 @@ export interface DurationThreshold {
 /** The most bytes of an answer's body a request reads by default: 10 MiB. */
 export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
+/**
+ * The longest wait for the next chunk of a stream's body by default: 60 seconds. The keep-alive
+ * comment of an event stream of `@leyyo/server` comes every 15 seconds, so three of them may be
+ * lost before a stream counts as idle; proxies and load balancers (nginx, AWS ALB) close a silent
+ * connection after 60 seconds by default too.
+ */
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 60_000;
+
 /** Leyyo options of the provider (`.client(...)`): defaults of every `HttpClient`. */
 export interface HttpClientOptions {
   /** Timeout of a request that gives none and whose client gives none. */
@@ -27,6 +35,11 @@ export interface HttpClientOptions {
    * download), but for an error status.
    */
   readonly maxResponseBytes?: number;
+  /**
+   * The longest wait for the next chunk of the body of `stream`, for a request whose client gives
+   * none; `DEFAULT_STREAM_IDLE_TIMEOUT_MS` (60 seconds) by default, `0` waits without a limit.
+   */
+  readonly streamIdleTimeoutMs?: number;
   /** Thresholds of a request that gives none and whose client gives none. */
   readonly durationThreshold?: DurationThreshold;
 }
@@ -124,6 +137,7 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
   readonly timeoutMs: number | undefined;
   readonly durationThreshold: DurationThreshold | undefined;
   readonly maxResponseBytes: number | undefined;
+  readonly streamIdleTimeoutMs: number | undefined;
 
   /**
    * Takes the library, the name and the options every HTTP client provider shares.
@@ -133,9 +147,11 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
     super(tech, name);
     checkOptions(options.timeoutMs, options.durationThreshold);
     checkMaxResponseBytes(options.maxResponseBytes);
+    checkStreamIdleTimeout(options.streamIdleTimeoutMs);
     this.timeoutMs = options.timeoutMs;
     this.durationThreshold = options.durationThreshold;
     this.maxResponseBytes = options.maxResponseBytes;
+    this.streamIdleTimeoutMs = options.streamIdleTimeoutMs;
   }
 
   /** Sends the request and gives back the server's answer, also for an error status. */
@@ -417,6 +433,25 @@ export function checkMaxResponseBytes(value: number | undefined): void {
         value,
         hint: 'maxResponseBytes is the most bytes of an answer a request reads, so a server cannot fill the memory; 0, a negative number or a fraction cannot limit it.',
         fix: "Give maxResponseBytes as a positive integer, e.g. maxResponseBytes: 50 * 1024 * 1024, on the request, on new HttpClient({ ... }) or on the provider's .client({ ... }); leave it out for 10 MiB.",
+      },
+    );
+  }
+}
+
+/**
+ * Checks a `streamIdleTimeoutMs` given in code: an integer of milliseconds, `0` for no limit.
+ * @throws {DeveloperError} `leyyo.http.client.invalid-options`.
+ */
+export function checkStreamIdleTimeout(value: number | undefined): void {
+  if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
+    throw new DeveloperError(
+      'leyyo.http.client.invalid-options',
+      'streamIdleTimeoutMs must be an integer of milliseconds, 0 for no limit',
+      {
+        option: 'streamIdleTimeoutMs',
+        value,
+        hint: 'streamIdleTimeoutMs is the longest wait for the next chunk of a stream, so a connection that went silent fails instead of hanging; a negative number or a fraction cannot limit it.',
+        fix: "Give streamIdleTimeoutMs as a whole number of milliseconds, e.g. streamIdleTimeoutMs: 120_000, on the request, on new HttpClient({ ... }) or on the provider's .client({ ... }); 0 waits without a limit, leaving it out gives 60 seconds.",
       },
     );
   }

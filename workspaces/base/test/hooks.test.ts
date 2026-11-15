@@ -5,6 +5,7 @@ import {
   asl,
   BaseError,
   ConflictError,
+  Logger,
   provider,
   resolveType,
   ServiceUnavailableError,
@@ -273,6 +274,46 @@ describe('[4.1] httpHookTransport', () => {
     assert.ok(failed instanceof ConflictError);
     assert.equal(failed.message, 'the job is running');
     testMatch.like(failed.params, { job: 'nightly' });
+  });
+
+  test('[4.1.12] stop waits for a hung handler at most stopTimeoutMs, and says so once', async () => {
+    const fake = server();
+    fake.answer = () => json(200, { items: ['stuck'] });
+    const lines: unknown[][] = [];
+    // `error` is a getter that gives the method; typed as a plain property to spy on its getter.
+    const proto = Logger.prototype as unknown as { readonly error: unknown };
+    vi.spyOn(proto, 'error', 'get').mockReturnValue((...args: unknown[]) => {
+      lines.push(args);
+    });
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+      group: 'billing',
+      instance: 'pod-1',
+      stopTimeoutMs: 50,
+    });
+    let isCalled = false;
+    const stop = await transport.consume('scheduler.trigger-job', () => {
+      isCalled = true;
+      return new Promise<void>(() => undefined);
+    });
+    await vi.waitFor(() => {
+      assert.equal(isCalled, true);
+    });
+    const started = performance.now();
+    await Promise.all([stop(), stop()]);
+    assert.ok(performance.now() - started < 1000);
+    const said = lines.filter(
+      (l) => l[0] === 'a hook handler did not end in time; the consume stopped without it',
+    );
+    assert.equal(said.length, 1);
+    testMatch.like(said[0]?.[1], { channel: 'scheduler.trigger-job', stopTimeoutMs: 50 });
+    for (const stopTimeoutMs of [0, 1.5]) {
+      assert.equal(
+        testTool.codeOf(() =>
+          httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), { stopTimeoutMs }),
+        ),
+        'leyyo.http.hook.invalid-options',
+      );
+    }
   });
 });
 
