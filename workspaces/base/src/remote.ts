@@ -468,7 +468,10 @@ function pathOf(route: HttpRoute, params: Record<string, unknown>): string {
   });
 }
 
-/** A value as text: dates in ISO 8601, objects as JSON. */
+/**
+ * A value as text: dates in ISO 8601, objects as JSON.
+ * @see ISO 8601
+ */
 function textOf(value: unknown): string {
   if (value instanceof Date) {
     return value.toISOString();

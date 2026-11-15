@@ -74,6 +74,8 @@ const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
  * The requests go through the provider of the `http-client` area, without the correlation id and
  * the baggage of the context.
  * @throws {DeveloperError} `leyyo.http.oidc.invalid-options`.
+ * @see RFC 6749 4.4
+ * @see RFC 8414 3.3
  */
 export function oidcClientCredentials(options: OidcClientCredentialsOptions): TokenProvider {
   checkOidcOptions(options);
@@ -178,6 +180,7 @@ function checkOidcOptions(options: OidcClientCredentialsOptions): void {
  * is on the issuer's origin or one of `tokenOrigins`, and `https` outside a local run.
  * @throws {OidcAnswerError} without a `token_endpoint`.
  * @throws {OidcUntrustedDiscoveryError} when the document cannot be trusted.
+ * @see RFC 8414 3.3
  */
 async function discover(issuer: string, tokenOrigins: readonly string[]): Promise<string> {
   const base = issuer.replace(/\/+$/, '');
@@ -239,6 +242,7 @@ function checkSecure(url: string, option: 'issuer' | 'tokenUrl'): void {
  * Posts the grant; a 4xx is `OidcTokenRefusedError`. A 5xx keeps the class of its status
  * (`ServiceUnavailableError`, ...), and a token endpoint that cannot be reached, does not answer in
  * time or answers a body that cannot be read keeps its own error: the endpoint is unavailable.
+ * @see RFC 6749 2.3.1
  */
 async function post(
   tokenUrl: string,

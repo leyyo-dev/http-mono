@@ -5,6 +5,7 @@ import { BadGatewayError, ErrorDef } from '@leyyo/core';
  * is not the one configured (RFC 8414, section 3.3), or its `token_endpoint` is not on the
  * issuer's origin (nor one of `tokenOrigins`) or not `https` outside a local run. The client
  * secret is never sent to it. Never tried again.
+ * @see RFC 8414 3.3
  */
 @ErrorDef({
   message: '{{url}} answered a {{field}} that does not belong to the issuer {{issuer}}',

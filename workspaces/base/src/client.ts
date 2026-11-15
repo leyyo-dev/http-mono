@@ -46,7 +46,10 @@ export const HTTP_URL_PATTERN = /^https?:\/\/[^/?#@]+(\/[^?#]*)?$/;
 /** Gives the token of our own services; it caches and refreshes it, the client never stores it. */
 export type TokenProvider = () => string | undefined | Promise<string | undefined>;
 
-/** The user and password of HTTP Basic authentication (RFC 7617). */
+/**
+ * The user and password of HTTP Basic authentication (RFC 7617).
+ * @see RFC 7617
+ */
 export interface BasicCredentials {
   /** The user; it cannot hold a `:`. */
   readonly user: string;
@@ -84,7 +87,10 @@ export interface HttpClientConfig {
   readonly maxResponseBytes?: number;
   /** Headers sent with every request. */
   readonly headers?: Readonly<Record<string, string>>;
-  /** Gives the token sent as `Authorization: Bearer ...`; only for our own services. */
+  /**
+   * Gives the token sent as `Authorization: Bearer ...`; only for our own services.
+   * @see RFC 6750
+   */
   readonly tokenProvider?: TokenProvider;
   /**
    * Credentials sent as `Authorization: Basic ...`, for a third party that wants them (Apache
@@ -615,6 +621,7 @@ function checkHeaders(headers: Readonly<Record<string, string>> | undefined): vo
 /**
  * `Basic` and the base64 of `user:password` in UTF-8.
  * @throws {DeveloperError} `leyyo.http.client.invalid-basic-auth` for a user with a `:`.
+ * @see RFC 7617
  */
 function basicHeader(credentials: BasicCredentials, baseUrl: string): string {
   if (credentials.user.includes(':')) {
