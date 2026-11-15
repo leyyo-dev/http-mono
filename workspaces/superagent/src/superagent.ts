@@ -66,9 +66,10 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
       req.abort();
     };
     request.signal?.addEventListener('abort', onAbort, { once: true });
+    const aborted = this._aborted(request);
     try {
       // An aborted request never settles in superagent; the signal ends the wait instead.
-      const res = await Promise.race([req.then((r) => r), this._aborted(request)]);
+      const res = await Promise.race([req.then((r) => r), aborted.promise]);
       return {
         status: res.status,
         headers: this.headersOf(res.headers),
@@ -78,6 +79,7 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
       throw this._failure(e, request);
     } finally {
       request.signal?.removeEventListener('abort', onAbort);
+      aborted.dispose();
     }
   }
   /**
@@ -100,6 +102,10 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
     };
     limit.signal.addEventListener('abort', onAbort, { once: true });
     const body = new PassThrough();
+    // The body is read when the caller iterates it, maybe much later or never: until then an error
+    // (a reset connection, a broken gzip) would have no listener and end the process. It stays on
+    // the stream, and the iteration throws it.
+    body.on('error', () => undefined);
     try {
       // `pipe` hands the raw answer on as it comes, whatever its status.
       const res = await new Promise<IncomingMessage>((resolve, reject) => {
@@ -193,14 +199,21 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
     return request.method.toLowerCase() as 'get';
   }
 
-  /** Rejects when the caller's signal aborts; never settles without one. */
-  private _aborted(request: HttpClientRequest): Promise<never> {
+  /**
+   * A promise that rejects when the caller's signal aborts and never settles without one;
+   * `dispose` removes its listener, so a signal shared by many requests keeps none of them.
+   */
+  private _aborted(request: HttpClientRequest): {
+    readonly promise: Promise<never>;
+    readonly dispose: () => void;
+  } {
     const signal = request.signal;
-    return new Promise((_resolve, reject) => {
+    let fail: (() => void) | undefined;
+    const promise = new Promise<never>((_resolve, reject) => {
       if (signal === undefined) {
         return;
       }
-      const fail = (): void => {
+      fail = (): void => {
         reject(this._failure(signal.reason, request));
       };
       if (signal.aborted) {
@@ -209,6 +222,14 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
         signal.addEventListener('abort', fail, { once: true });
       }
     });
+    return {
+      promise,
+      dispose: () => {
+        if (fail !== undefined) {
+          signal?.removeEventListener('abort', fail);
+        }
+      },
+    };
   }
 
   /** The body the parser collected; empty for a HEAD or a 204. */

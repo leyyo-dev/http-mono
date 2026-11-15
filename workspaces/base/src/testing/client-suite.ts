@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { getEventListeners } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
@@ -359,6 +360,18 @@ export function httpClientSuite(
         { timeout: 1000 },
       );
     });
+
+    test(`${id(4, 5)} a connection that breaks before the body is read never ends the process; reading throws`, async () => {
+      const answer = await client.stream('GET', '/stream-break');
+      // The break comes 20 ms after the headers, while nobody reads the body.
+      await testTool.settle(100);
+      const read = async (): Promise<void> => {
+        for await (const chunk of answer.body) {
+          assert.ok(chunk.length > 0);
+        }
+      };
+      await assert.rejects(read(), HttpClientNetworkError);
+    });
   });
 
   describe(`${id(5)} uploads`, () => {
@@ -429,6 +442,20 @@ export function httpClientSuite(
         'stock-service',
         'order-service',
       ]);
+    });
+
+    test(`${id(3, 7)} a signal shared by many requests keeps no listener of a finished one`, async () => {
+      const controller = new AbortController();
+      const before = getEventListeners(controller.signal, 'abort').length;
+      for (let index = 0; index < 3; index++) {
+        await client.get('/echo', { signal: controller.signal });
+        await client.stream('GET', '/stream', { signal: controller.signal }).then(async (r) => {
+          for await (const chunk of r.body) {
+            assert.ok(chunk.length > 0);
+          }
+        });
+      }
+      assert.equal(getEventListeners(controller.signal, 'abort').length, before);
     });
   });
 
