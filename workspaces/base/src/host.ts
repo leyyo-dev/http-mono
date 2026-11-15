@@ -1,10 +1,12 @@
-import { Injectable, OnBootstrap, packageGuard } from '@leyyo/core';
+import { Injectable, OnBootstrap, OnShutdown, packageGuard, provider } from '@leyyo/core';
+import { HttpClientProvider } from './provider.ts';
 import { httpClientMetrics } from './metrics.ts';
 import { remoteEndpoints } from './remote-endpoints.ts';
 
 /**
  * Puts the HTTP clients into the lifecycle: when the application has imported `@leyyo/app-infra`,
- * `httpClientMetrics` measures the outgoing requests from bootstrap on. Joins the application when
+ * `httpClientMetrics` measures the outgoing requests from bootstrap on; at shutdown the provider
+ * closes what it opened (`HttpClientProvider.close`). Joins the application when
  * the package is imported; never call it yourself.
  */
 @Injectable()
@@ -23,5 +25,11 @@ export class HttpClientHost {
     }
     const infra = await import('@leyyo/app-infra');
     httpClientMetrics.attach(infra.metrics);
+  }
+
+  /** Closes the agent of the provider, after the drain, when the requests are done. */
+  @OnShutdown()
+  async close(): Promise<void> {
+    await provider.find(HttpClientProvider)?.close();
   }
 }

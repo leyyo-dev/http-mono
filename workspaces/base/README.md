@@ -86,13 +86,14 @@ Only the application attaches; a second client with a taken name is
   its own.
 - `query`: lists repeat their name (`?status=a&status=b`), `undefined` and `null` are left out.
 - `body`: objects go as JSON, a string as text, a `Uint8Array` as it is.
-- `timeoutMs` of the request, else of the client, else of the provider (`.client({ timeoutMs })`);
-  without any, the request is a developer error. It limits each try of `request` as a whole, the
-  headers and the body, with every provider (`HttpClient` ends the try at it, whatever the
-  library's own timeout means: an idle socket for axios, the headers only for ky); a try that
-  runs out is `HttpClientTimeoutError`, and a retry gives the next try its own `timeoutMs`.
+- `timeoutMs` of the request, else of the client, else of the provider (`.client({ timeoutMs })`),
+  else `HTTP_CLIENT_TIMEOUT_MS`; without any, the request is a developer error. It limits each try
+  of `request` as a whole, the headers and the body, with every provider (`HttpClient` ends the
+  try at it, whatever the library's own timeout means: an idle socket for axios, the headers only
+  for ky); a try that runs out is `HttpClientTimeoutError`, and a retry gives the next try its own `timeoutMs`.
 - `maxResponseBytes` of the request, else of the client, else of the provider
-  (`.client({ maxResponseBytes })`), else `DEFAULT_MAX_RESPONSE_BYTES` (10 MiB): the most bytes of
+  (`.client({ maxResponseBytes })`), else `HTTP_CLIENT_MAX_RESPONSE_BYTES`, else
+  `DEFAULT_MAX_RESPONSE_BYTES` (10 MiB): the most bytes of
   an answer's body that are read. A body whose `Content-Length` says more, or that turns out
   longer, is not read on (the request ends) and fails with `HttpClientResponseTooLargeError`
   (502, never tried again). The body of `stream` is not limited (a large download), but the body
@@ -121,12 +122,22 @@ Only the application attaches; a second client with a taken name is
 - Answers are read by their content type: JSON parsed, text as a string, bytes otherwise; an empty
   body is `undefined`. Headers are lowercase, with `DURATION_HEADER_KEY` and
   `DURATION_KIND_HEADER_KEY` (a `DurationKind`: `expected`, `warn`, `error` against `durationThreshold`) added.
+- `HttpClientDefaultConfig` (`HTTP_CLIENT_*`) gives these defaults from the environment, as the
+  last level after the request, the client and the provider; a value in code always wins, and an
+  invalid one fails the config load:
+  | Key                                           | Default                        |
+  | --------------------------------------------- | ------------------------------ |
+  | `HTTP_CLIENT_TIMEOUT_MS`                      | none                           |
+  | `HTTP_CLIENT_MAX_RESPONSE_BYTES`              | 10 MiB                         |
+  | `HTTP_CLIENT_STREAM_IDLE_TIMEOUT_MS`          | 60 000 (`0`: no limit)         |
+  | `HTTP_CLIENT_WARN_MS`, `HTTP_CLIENT_ERROR_MS` | none (the `durationThreshold`) |
 - `client.stream(method, path, options)` gives the answer once its headers came, its body as it
   comes (`for await (const chunk of answer.body)`): the timeout runs until the headers, the
   duration is the time until them, and breaking off the loop ends the request. An error status is
   read whole and thrown like a request's; a connection that breaks while reading is
   `HttpClientNetworkError`. `streamIdleTimeoutMs` of the request, else of the client, else of the
-  provider, else `DEFAULT_STREAM_IDLE_TIMEOUT_MS` (60 seconds) is the longest wait for the next
+  provider, else `HTTP_CLIENT_STREAM_IDLE_TIMEOUT_MS`, else `DEFAULT_STREAM_IDLE_TIMEOUT_MS` (60
+  seconds) is the longest wait for the next
   chunk: a stream silent longer (a half-open connection, a server that stopped sending) ends the
   request and fails with `HttpClientTimeoutError`; `0` waits without a limit. The default lets an
   event stream of `@leyyo/server` (a keep-alive comment every 15 seconds) lose three of them; a
@@ -281,6 +292,12 @@ params }`), is `HttpClientBodyError`, without connecting again.
 ## Call endpoints on the hub
 
 The routes of every `@Remote` class are reported on the hub as client call endpoints (leyyo/common-mono `docs/hooks.md`, section 9): `http.endpoint-declared` at bootstrap, when the config gives their addresses (or at their first call), and `http.endpoint-observed` at the first call of each route. The target is the path the service serves, the path of `baseUrl` with the route's template (`/order-service/orders/:orderId`), so the central application matches it with the server's report; `source` is the class name, and `remote` the service it calls: the `remote` option of `@Remote({ baseUrl, remote: 'order-service' })`, else the first segment of the path of `baseUrl` (the context path of the service, its name), none without one. Calls made with a bare `HttpClient` have no template and are not reported.
+
+## Shutdown
+
+`HttpClientHost` calls `close()` of the provider at the shutdown of the application, after the
+drain: a provider closes what it opened itself (the undici `Agent`); an agent the application
+gave a setup (axios, got, superagent) is the application's to close.
 
 ## Metrics
 

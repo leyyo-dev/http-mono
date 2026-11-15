@@ -1,6 +1,7 @@
 import type { BaseError } from '@leyyo/core';
 import {
   attachGuard,
+  config,
   correlation,
   DeveloperError,
   type ErrorParams,
@@ -10,6 +11,7 @@ import {
   provider,
   reviveError,
 } from '@leyyo/core';
+import { HttpClientDefaultConfig } from './config/http-client-default.config.ts';
 import { HttpClientBodyError } from './errors/http-client-body.error.ts';
 import { publicErrorGuard } from './public-error-guard.ts';
 import { HttpClientCanceledError } from './errors/http-client-canceled.error.ts';
@@ -467,6 +469,7 @@ export class HttpClient {
       options.streamIdleTimeoutMs ??
       this._config.streamIdleTimeoutMs ??
       sender.streamIdleTimeoutMs ??
+      this._env()?.streamIdleTimeoutMs ??
       DEFAULT_STREAM_IDLE_TIMEOUT_MS;
     // Ends the request when the body of an error status takes too long or is too large.
     const ended = new AbortController();
@@ -561,7 +564,9 @@ export class HttpClient {
     checkHeaders(options.headers);
     const sender = provider.get(HttpClientProvider);
     const target = this._target(path);
-    const timeoutMs = options.timeoutMs ?? this._config.timeoutMs ?? sender.timeoutMs;
+    const env = this._env();
+    const timeoutMs =
+      options.timeoutMs ?? this._config.timeoutMs ?? sender.timeoutMs ?? env?.timeoutMs;
     if (timeoutMs === undefined) {
       throw new DeveloperError(
         'leyyo.http.client.missing-timeout',
@@ -569,12 +574,15 @@ export class HttpClient {
         {
           baseUrl: this.baseUrl,
           hint: 'A request without a time limit can hang forever; the timeout is taken from the request, then the client, then the provider of the http-client area.',
-          fix: "Give it at one of the levels:\nclient.get('/orders', { timeoutMs: 5_000 })\nnew HttpClient({ baseUrl, timeoutMs: 5_000 })\nAxiosProvider.create().client({ timeoutMs: 5_000 }) (the default of every client)",
+          fix: "Give it at one of the levels:\nclient.get('/orders', { timeoutMs: 5_000 })\nnew HttpClient({ baseUrl, timeoutMs: 5_000 })\nAxiosProvider.create().client({ timeoutMs: 5_000 }) (the default of every client)\nHTTP_CLIENT_TIMEOUT_MS=5000 (the default from the environment)",
         },
       );
     }
     const threshold =
-      options.durationThreshold ?? this._config.durationThreshold ?? sender.durationThreshold;
+      options.durationThreshold ??
+      this._config.durationThreshold ??
+      sender.durationThreshold ??
+      this._envThreshold(env);
     const headers = await this._headers(options);
     const body = await encodeBody(options.body, headers);
     const startedAt = performance.now();
@@ -590,6 +598,7 @@ export class HttpClient {
           options.maxResponseBytes ??
           this._config.maxResponseBytes ??
           sender.maxResponseBytes ??
+          env?.maxResponseBytes ??
           DEFAULT_MAX_RESPONSE_BYTES,
         ...(body === undefined ? {} : { body }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -600,6 +609,22 @@ export class HttpClient {
         const durationMs = Math.round(elapsedMs);
         return { durationMs, durationKind: kindOf(durationMs, threshold) };
       },
+    };
+  }
+
+  /** The defaults from the environment (`HTTP_CLIENT_*`); none before the config is loaded. */
+  private _env(): HttpClientDefaultConfig | undefined {
+    return config.isLoaded ? config.get(HttpClientDefaultConfig) : undefined;
+  }
+
+  /** The thresholds of `HTTP_CLIENT_WARN_MS` and `HTTP_CLIENT_ERROR_MS`; none when neither is set. */
+  private _envThreshold(env: HttpClientDefaultConfig | undefined): DurationThreshold | undefined {
+    if (env === undefined || (env.warnMs === undefined && env.errorMs === undefined)) {
+      return undefined;
+    }
+    return {
+      ...(env.warnMs === undefined ? {} : { warnMs: env.warnMs }),
+      ...(env.errorMs === undefined ? {} : { errorMs: env.errorMs }),
     };
   }
 

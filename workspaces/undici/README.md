@@ -49,4 +49,5 @@ UndiciProvider.create()
 ```
 
 Redirects are not followed: a 3xx is the answer, as with every provider. The time limit of a request is an `AbortSignal.timeout` joined with
-the caller's signal. `native` is the `Agent`.
+the caller's signal. `native` is the `Agent`; `HttpClientHost` closes it at the shutdown of the
+application (the running requests are cut after 5 seconds).

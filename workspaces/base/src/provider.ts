@@ -158,6 +158,15 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
   abstract send(request: HttpClientRequest): Promise<HttpClientReply>;
 
   /**
+   * Closes what the provider opened itself (an agent and its keep-alive connections) at the
+   * shutdown of the application; `HttpClientHost` calls it, after the drain. Nothing by default:
+   * an agent the application gave the setup is the application's to close.
+   */
+  close(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  /**
    * Sends the request and gives back the answer once its headers came, its body as it comes (a
    * stream of server-sent events); `timeoutMs` is the time until the headers, not of the whole
    * body. By default the body is read whole first (`send`); the providers of a library that can

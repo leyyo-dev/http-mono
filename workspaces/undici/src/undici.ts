@@ -23,6 +23,9 @@ export class UndiciSetup extends HttpClientSetup<UndiciProvider, UndiciSetupOpti
   }
 }
 
+/** How long `close` waits for the running requests before it cuts them. */
+const CLOSE_TIMEOUT_MS = 5_000;
+
 /**
  * Sends the requests of every `HttpClient` through undici, the HTTP client of Node.js:
  * `UndiciProvider.create().undici({ connections: 50 }).client({ timeoutMs: 5000 }).attach()`.
@@ -41,6 +44,27 @@ export class UndiciProvider extends HttpClientProvider<Agent> {
   protected constructor(name: string | undefined, options: Readonly<UndiciSetupOptions>) {
     super('undici', name, options.client);
     this.native = new Agent(options.undici);
+  }
+
+  /**
+   * Closes the undici `Agent` the provider made: its idle keep-alive connections at once, the
+   * requests still running when they end, cut after `CLOSE_TIMEOUT_MS`.
+   */
+  override async close(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<'late'>((resolve) => {
+      timer = setTimeout(() => {
+        resolve('late');
+      }, CLOSE_TIMEOUT_MS);
+      timer.unref();
+    });
+    try {
+      if ((await Promise.race([this.native.close(), late])) === 'late') {
+        await this.native.destroy();
+      }
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Sends the request with undici; every status is an answer. */

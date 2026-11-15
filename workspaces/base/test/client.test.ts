@@ -613,4 +613,33 @@ describe('[1.8] time limits', () => {
     );
     assert.ok(failed instanceof DeveloperError);
   });
+
+  test('[1.8.5] HTTP_CLIENT_* are the defaults after the provider; a value in code wins, an invalid one fails the load', async () => {
+    config.load({
+      sources: [
+        testTool.source({
+          HTTP_CLIENT_TIMEOUT_MS: '50',
+          HTTP_CLIENT_MAX_RESPONSE_BYTES: '8',
+          HTTP_CLIENT_STREAM_IDLE_TIMEOUT_MS: '0',
+        }),
+      ],
+    });
+    const fake = FakeHttpClientProvider.create().attach();
+    fake.answer = () => ({ status: 200, headers: {}, body: new Uint8Array(4) });
+    await new HttpClient({ baseUrl: 'http://a' }).get('/x');
+    await new HttpClient({ baseUrl: 'http://a', timeoutMs: 70 }).get('/x', {
+      maxResponseBytes: 16,
+    });
+    testMatch.same(
+      fake.sent.map((r) => [r.timeoutMs, r.maxResponseBytes]),
+      [
+        [50, 8],
+        [70, 16],
+      ],
+    );
+    config.$testReset();
+    assert.throws(() =>
+      config.load({ sources: [testTool.source({ HTTP_CLIENT_MAX_RESPONSE_BYTES: '0' })] }),
+    );
+  });
 });

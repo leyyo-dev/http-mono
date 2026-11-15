@@ -15,6 +15,7 @@ export {
   type QueryValue,
   type TokenProvider,
 } from './client.ts';
+export { HttpClientDefaultConfig } from './config/http-client-default.config.ts';
 export { DurationKindItems, type DurationKind } from './duration-kind.ts';
 export { HttpMethodItems, type HttpMethod } from './http-method.ts';
 export { httpClients, type HttpClients } from './clients.ts';

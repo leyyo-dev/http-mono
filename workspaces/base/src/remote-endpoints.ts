@@ -87,9 +87,8 @@ class RemoteEndpointsImpl implements RemoteEndpoints {
       basePath = new URL(url).pathname;
     } catch (e) {
       // Never in the way: the call itself tells of a wrong address.
-      log.debug('the address of a remote cannot be read yet', {
+      log.debug('the address of a remote cannot be read yet', e, {
         remote: report.cls.name,
-        cause: e,
       });
       return undefined;
     }
@@ -119,7 +118,16 @@ class RemoteEndpointsImpl implements RemoteEndpoints {
    */
   private _remoteOf(basePath: string): string | undefined {
     const [first] = basePath.split('/').filter((part) => part !== '');
-    return first === undefined || first === '' ? undefined : decodeURIComponent(first);
+    if (first === undefined || first === '') {
+      return undefined;
+    }
+    try {
+      return decodeURIComponent(first);
+    } catch {
+      // A malformed percent sequence names the service as it is written; the call itself is not
+      // in the way of a name.
+      return first;
+    }
   }
 }
 

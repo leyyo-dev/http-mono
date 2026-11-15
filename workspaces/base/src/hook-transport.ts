@@ -293,7 +293,7 @@ function poll(
       answer = response.body;
     } catch (e) {
       if (!isStopped) {
-        log.warn('a hook channel could not be polled', { channel, cause: e });
+        log.warn('a hook channel could not be polled', e, { channel });
       }
       return;
     }
@@ -309,7 +309,7 @@ function poll(
         try {
           await handler(item);
         } catch (e) {
-          log.warn('a hook handler failed', { channel, cause: e });
+          log.warn('a hook handler failed', e, { channel });
         }
         continue;
       }

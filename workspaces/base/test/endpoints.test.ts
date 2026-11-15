@@ -135,4 +135,25 @@ describe('[7.1] call endpoints', () => {
     assert.equal(remoteOf(StockRemote.name), undefined);
     assert.ok(sent.some((s) => s.data['source'] === StockRemote.name));
   });
+
+  test('[7.1.4] a base path with a malformed percent sequence names the service as written', async () => {
+    @HttpApi('/bins')
+    class BinApi {
+      @Get()
+      @Output('integer')
+      list(): Promise<number> {
+        return contract();
+      }
+    }
+    @Remote({ baseUrl: 'http://gw/bin%zz-service', timeoutMs: 1000 })
+    class BinRemote extends BinApi {}
+    const sent = central();
+    FakeProvider.create().attach();
+    await new HttpClientHost().attach();
+    assert.equal(
+      sent.find((s) => s.data['source'] === BinRemote.name)?.data['remote'],
+      'bin%zz-service',
+    );
+    assert.equal(await new BinRemote().list(), 1);
+  });
 });
