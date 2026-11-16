@@ -301,9 +301,10 @@ gave a setup (axios, got, superagent) is the application's to close.
 
 ## Metrics
 
-When the application has imported `@leyyo/app-infra`, `HttpClientHost` attaches
-`httpClientMetrics` at bootstrap, and every request of every `HttpClient` (whatever the provider)
-is measured on the metrics endpoint:
+Every request of every `HttpClient` (whatever the provider) is measured by `httpClientMetrics`,
+whose metrics are created through `metricFactory` of `@leyyo/core` at their first use; when the
+application has imported `@leyyo/app-infra` (which plugs itself into the core), they show on the
+metrics endpoint:
 
 | Metric                                 | Labels                       |
 | -------------------------------------- | ---------------------------- |
@@ -314,7 +315,8 @@ is measured on the metrics endpoint:
 `HttpClient`'s config, or `main`; never the address. `status` is the status code (`200`, `404`,
 ...), or `error` when no answer came (timeout, network failure, canceled). The duration runs until
 the answer or the failure, without the retries' waits. Without `@leyyo/app-infra` nothing is
-measured.
+measured; `@leyyo/http` never depends on it. Tests read the metrics from the recorder of
+`testTool.infra()` (`@leyyo/core/testing`).
 
 ## Hooks
 

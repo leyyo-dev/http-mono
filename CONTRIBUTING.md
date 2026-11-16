@@ -18,10 +18,11 @@ runs needs it.
   keeps the HTTP part (methods, retryable failures and statuses, `HttpClientBodyError`, the
   `Retry-After` of an answer, streams) and runs the tries with `retryTool`. Retries are never
   written again here (the leyyo `prd.5.4` rule); other areas use `@leyyo/util-retry` for their own.
-- `@leyyo/app-infra` (leyyo/app-mono) is only an optional peer of `@leyyo/http`, never a dev
-  dependency: `HttpClientHost` imports it by a name held in a variable and reads only the shape of
-  `MetricFactory`, so this repository builds and tests without leyyo/app-mono (whose
-  `@leyyo/app-config-client` builds on `@leyyo/http`) and the two repositories form no cycle.
+- `@leyyo/app-infra` (leyyo/app-mono) is no dependency of any kind, not even an optional peer
+  (the leyyo `inf.8.1` rule): `httpClientMetrics` creates its metrics through `metricFactory` of
+  `@leyyo/core`, which `@leyyo/app-infra` plugs itself into, so this repository builds and tests
+  without leyyo/app-mono (whose `@leyyo/app-config-client` builds on `@leyyo/http`) and the two
+  repositories form no cycle. Tests use the recorder of `testTool.infra()` (`@leyyo/core/testing`).
 - A provider package is the only one that installs its library, and re-exports it.
 - Inside this repository packages resolve to their source through the `@leyyo/http-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.

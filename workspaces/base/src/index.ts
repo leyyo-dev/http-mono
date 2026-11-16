@@ -46,7 +46,7 @@ export {
   type MemoryHttpClientReply,
   type MemoryHttpClientSetupOptions,
 } from './memory.ts';
-export { httpClientMetrics, type HttpClientMetrics, type MetricFactory } from './metrics.ts';
+export { httpClientMetrics, type HttpClientMetrics } from './metrics.ts';
 export {
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
