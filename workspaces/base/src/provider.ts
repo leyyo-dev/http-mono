@@ -24,6 +24,12 @@ export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
  */
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 60_000;
 
+/**
+ * The longest time limit a timer of Node.js keeps: 2^31 - 1 ms (about 24.8 days). A longer one
+ * would fire after 1 ms, so a limit above it is refused.
+ */
+export const MAX_TIMER_MS = 2_147_483_647;
+
 /** Leyyo options of the provider (`.client(...)`): defaults of every `HttpClient`. */
 export interface HttpClientOptions {
   /** Timeout of a request that gives none and whose client gives none. */
@@ -413,14 +419,17 @@ export function checkOptions(
 ): void {
   const values = { timeoutMs, warnMs: threshold?.warnMs, errorMs: threshold?.errorMs };
   for (const [option, value] of Object.entries(values)) {
-    if (value !== undefined && (!Number.isInteger(value) || value <= 0)) {
+    if (
+      value !== undefined &&
+      (!Number.isInteger(value) || value <= 0 || (option === 'timeoutMs' && value > MAX_TIMER_MS))
+    ) {
       throw new DeveloperError(
         'leyyo.http.client.invalid-options',
         `${option} must be a positive integer of milliseconds`,
         {
           option,
           value,
-          hint: 'Timeouts and duration thresholds are whole milliseconds above zero; 0, a negative number or a fraction cannot limit or grade a request.',
+          hint: 'Timeouts and duration thresholds are whole milliseconds above zero, a timeout at most 2147483647 (the longest timer of Node.js; a longer one fires at once); 0, a negative number or a fraction cannot limit or grade a request.',
           fix: `Give ${option} as a positive integer, e.g. ${option}: 5_000, on the request, on new HttpClient({ ... }) or on the provider's .client({ ... }); leave it out to use the next level's value.`,
         },
       );
@@ -452,14 +461,14 @@ export function checkMaxResponseBytes(value: number | undefined): void {
  * @throws {DeveloperError} `leyyo.http.client.invalid-options`.
  */
 export function checkStreamIdleTimeout(value: number | undefined): void {
-  if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
+  if (value !== undefined && (!Number.isSafeInteger(value) || value < 0 || value > MAX_TIMER_MS)) {
     throw new DeveloperError(
       'leyyo.http.client.invalid-options',
       'streamIdleTimeoutMs must be an integer of milliseconds, 0 for no limit',
       {
         option: 'streamIdleTimeoutMs',
         value,
-        hint: 'streamIdleTimeoutMs is the longest wait for the next chunk of a stream, so a connection that went silent fails instead of hanging; a negative number or a fraction cannot limit it.',
+        hint: 'streamIdleTimeoutMs is the longest wait for the next chunk of a stream, so a connection that went silent fails instead of hanging; a negative number, a fraction or more than 2147483647 (the longest timer of Node.js; a longer one fires at once) cannot limit it.',
         fix: "Give streamIdleTimeoutMs as a whole number of milliseconds, e.g. streamIdleTimeoutMs: 120_000, on the request, on new HttpClient({ ... }) or on the provider's .client({ ... }); 0 waits without a limit, leaving it out gives 60 seconds.",
       },
     );

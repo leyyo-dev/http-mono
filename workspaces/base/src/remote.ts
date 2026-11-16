@@ -5,7 +5,6 @@ import {
   DeveloperError,
   parseInput,
   registry,
-  reviveError,
   stereotypes,
   ValidationError,
   type AnyClass,
@@ -518,7 +517,7 @@ function dataOf(data: string, params: Record<string, string>): unknown {
 function errorOf(data: string, params: Record<string, string>): Error {
   const body = dataOf(data, params);
   if (publicErrorGuard.is(body)) {
-    return reviveError(body);
+    return publicErrorGuard.revive(body);
   }
   return new HttpClientBodyError({ ...params, $sensitive: { body } });
 }

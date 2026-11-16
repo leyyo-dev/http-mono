@@ -636,6 +636,19 @@ describe('[2.3] event streams', () => {
     }
     assert.equal(asked.length, 0);
   });
+
+  test('[2.3.10] the params of an error event lose the keys every object has (__proto__, constructor, prototype), at any depth', async () => {
+    const data =
+      '{"name":"OrderLockedError","message":"locked","params":{"orderId":7,"__proto__":{"isPolluted":true},"constructor":{"prototype":{"isPolluted":true}},"detail":{"prototype":1,"reason":"busy","list":[{"__proto__":{"isPolluted":true},"at":1}]}}}';
+    feed([[`event: error\ndata: ${data}\n\n`]]);
+    const failed = await testTool.rejectionOf(() => all(new FeedRemote().orders({})));
+    assert.ok(failed instanceof OrderLockedError);
+    assert.equal(failed.params['orderId'], 7);
+    assert.equal(Object.hasOwn(failed.params, '__proto__'), false);
+    assert.equal(Object.hasOwn(failed.params, 'constructor'), false);
+    testMatch.same(failed.params['detail'], { reason: 'busy', list: [{ at: 1 }] });
+    assert.equal(({} as { isPolluted?: boolean }).isPolluted, undefined);
+  });
 });
 
 @HttpApi('/versioned')

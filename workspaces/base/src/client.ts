@@ -9,7 +9,6 @@ import {
   httpErrorRegistry,
   propagation,
   provider,
-  reviveError,
 } from '@leyyo/core';
 import { HttpClientDefaultConfig } from './config/http-client-default.config.ts';
 import { HttpClientBodyError } from './errors/http-client-body.error.ts';
@@ -19,6 +18,7 @@ import { HttpClientNetworkError } from './errors/http-client-network.error.ts';
 import { HttpClientResponseTooLargeError } from './errors/http-client-response-too-large.error.ts';
 import { HttpClientTimeoutError } from './errors/http-client-timeout.error.ts';
 import { chunkReader } from './chunk-reader.ts';
+import { droppedStreams } from './dropped-streams.ts';
 import type { DurationKind } from './duration-kind.ts';
 import type { HttpMethod } from './http-method.ts';
 import { httpClients } from './clients.ts';
@@ -471,7 +471,8 @@ export class HttpClient {
       sender.streamIdleTimeoutMs ??
       this._env()?.streamIdleTimeoutMs ??
       DEFAULT_STREAM_IDLE_TIMEOUT_MS;
-    // Ends the request when the body of an error status takes too long or is too large.
+    // Ends the request when the headers or the body of an error status take too long, the body of
+    // an error status is too large, or the body is dropped unread.
     const ended = new AbortController();
     const request: HttpClientRequest = {
       ...prepared.request,
@@ -480,11 +481,40 @@ export class HttpClient {
           ? ended.signal
           : AbortSignal.any([options.signal, ended.signal]),
     };
+    const { timeoutMs } = request;
+    // The time until the headers is held here too, whatever the provider does before it sends (a
+    // library that reads an upload stream whole first): the request ends at it, and an answer
+    // that comes after it is closed unread.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new AbortController();
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        deadline.abort();
+        reject(new HttpClientTimeoutError({ ...call, timeoutMs }));
+        ended.abort();
+      }, timeoutMs);
+    });
+    const pending = sender.stream(request);
     let reply: Awaited<ReturnType<HttpClientProvider['stream']>>;
     try {
-      reply = await sender.stream(request);
+      reply = await Promise.race([pending, late]);
     } catch (e) {
-      throw failure(e, { ...call, timeoutMs: request.timeoutMs, ...measure('error') });
+      const isLate = deadline.signal.aborted;
+      if (isLate) {
+        pending.then(
+          (r) => {
+            closeBody(r.body);
+          },
+          () => undefined,
+        );
+      }
+      const error =
+        isLate && options.signal?.aborted !== true && !(e instanceof HttpClientTimeoutError)
+          ? HttpClientTimeoutError.from(e, { ...call, timeoutMs })
+          : e;
+      throw failure(error, { ...call, timeoutMs, ...measure('error') });
+    } finally {
+      clearTimeout(timer);
     }
     const duration = measure(String(reply.status));
     if (reply.status >= 400) {
@@ -496,6 +526,20 @@ export class HttpClient {
         reply.headers,
       );
     }
+    const body = idleLimited(
+      reply.body,
+      idleMs,
+      call,
+      () => {
+        ended.abort();
+      },
+      () => {
+        droppedStreams.settle(body, ended);
+      },
+    );
+    // A body dropped before its end (never read, or left in the middle) ends its request once it
+    // is collected; the connection is never held by an answer nobody reads.
+    droppedStreams.watch(body, ended);
     return {
       status: reply.status,
       headers: {
@@ -503,9 +547,7 @@ export class HttpClient {
         [DURATION_HEADER_KEY]: String(duration.durationMs),
         [DURATION_KIND_HEADER_KEY]: duration.durationKind,
       },
-      body: idleLimited(reply.body, idleMs, call, () => {
-        ended.abort();
-      }),
+      body,
     };
   }
 
@@ -841,7 +883,8 @@ function failure(e: unknown, params: ErrorParams): BaseError {
 /**
  * The chunks of a stream's body, each within `idleMs` of the one before (`0`: no limit). A body
  * that stays silent longer ends the request (`end`) and fails with `HttpClientTimeoutError`, so a
- * half-open connection never holds its reader; breaking off the loop ends the body.
+ * half-open connection never holds its reader; breaking off the loop ends the body. `settled` is
+ * called once the loop ended, whichever way.
  * @yields {Uint8Array} Each chunk as it comes.
  */
 async function* idleLimited(
@@ -849,9 +892,14 @@ async function* idleLimited(
   idleMs: number,
   call: { readonly method: HttpMethod; readonly url: string },
   end: () => void,
+  settled: () => void,
 ): AsyncGenerator<Uint8Array> {
   if (idleMs === 0) {
-    yield* body;
+    try {
+      yield* body;
+    } finally {
+      settled();
+    }
     return;
   }
   const iterator = body[Symbol.asyncIterator]();
@@ -888,11 +936,19 @@ async function* idleLimited(
       yield next.value;
     }
   } finally {
+    settled();
     if (!isDone) {
       // The reader broke off the loop: the body ends, as a loop over it would end it.
       await iterator.return?.();
     }
   }
+}
+
+/** Ends a body nobody will read (an answer that came after its time limit); a failure is moot. */
+function closeBody(body: AsyncIterable<Uint8Array>): void {
+  void Promise.resolve()
+    .then(() => body[Symbol.asyncIterator]().return?.())
+    .catch(() => undefined);
 }
 
 /**
@@ -951,7 +1007,7 @@ function statusError(reply: HttpClientReply, params: ErrorParams): HttpError {
   }
   const StatusClass = httpErrorRegistry.find(reply.status);
   if (StatusClass !== undefined && publicErrorGuard.is(body)) {
-    const revived = reviveError(body);
+    const revived = publicErrorGuard.revive(body);
     if (revived instanceof StatusClass) {
       revived.params = {
         ...revived.params,

@@ -7,6 +7,7 @@ import {
   correlation,
   defineAslRules,
   DeveloperError,
+  Logger,
   provider,
   ServiceUnavailableError,
 } from '@leyyo/core';
@@ -16,6 +17,7 @@ import {
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   HttpClient,
   HttpClientCanceledError,
+  HttpClientHost,
   HttpClientNetworkError,
   HttpClientResponseTooLargeError,
   HttpClientTimeoutError,
@@ -641,5 +643,111 @@ describe('[1.8] time limits', () => {
     assert.throws(() =>
       config.load({ sources: [testTool.source({ HTTP_CLIENT_MAX_RESPONSE_BYTES: '0' })] }),
     );
+  });
+
+  test('[1.8.6] timeoutMs and streamIdleTimeoutMs above the longest timer (2^31 - 1 ms) are refused', () => {
+    const tooLong = 2_147_483_648;
+    for (const options of [{ timeoutMs: tooLong }, { streamIdleTimeoutMs: tooLong }]) {
+      assert.equal(
+        testTool.codeOf(() => new HttpClient({ baseUrl: 'http://a', ...options })),
+        'leyyo.http.client.invalid-options',
+      );
+      assert.equal(
+        testTool.codeOf(() =>
+          FakeHttpClientProvider.create()
+            .client({ timeoutMs: 1, ...options })
+            .attach(),
+        ),
+        'leyyo.http.client.invalid-options',
+      );
+      provider.$testClear('http-client');
+    }
+    assert.equal(
+      testTool.codeOf(() => new HttpClient({ baseUrl: 'http://a', timeoutMs: tooLong - 1 })),
+      undefined,
+    );
+    assert.throws(() =>
+      config.load({ sources: [testTool.source({ HTTP_CLIENT_TIMEOUT_MS: String(tooLong) })] }),
+    );
+  });
+
+  test('[1.8.7] a stream whose provider answers after timeoutMs is HttpClientTimeoutError; the late answer is closed', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+    let seen: HttpClientRequest | undefined;
+    let isClosed = false;
+    vi.spyOn(fake, 'stream').mockImplementation(async (request) => {
+      seen = request;
+      await testTool.settle(100);
+      return {
+        status: 200,
+        headers: {},
+        body: {
+          [Symbol.asyncIterator]: () => ({
+            next: () => Promise.resolve({ done: true, value: undefined }),
+            return: () => {
+              isClosed = true;
+              return Promise.resolve({ done: true, value: undefined });
+            },
+          }),
+        },
+      };
+    });
+    const started = performance.now();
+    const failed = await testTool.rejectionOf(() =>
+      new HttpClient({ baseUrl: 'http://a' }).stream('GET', '/x', { timeoutMs: 30 }),
+    );
+    assert.ok(failed instanceof HttpClientTimeoutError);
+    testMatch.like(failed.params, { method: 'GET', url: 'http://a/x', timeoutMs: 30 });
+    assert.ok(performance.now() - started < 90);
+    assert.equal(seen?.signal?.aborted, true);
+    await vi.waitFor(() => {
+      assert.equal(isClosed, true);
+    });
+  });
+});
+
+describe('[1.9] error answers', () => {
+  test('[1.9.1] keys that are names of every object (__proto__, constructor, prototype) in an error answer pollute nothing', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+    const text =
+      '{"name":"ServiceUnavailableError","message":"down","params":{"__proto__":{"isPolluted":true},"constructor":{"prototype":{"isPolluted":true}},"reason":"maintenance"}}';
+    fake.answer = () => ({
+      status: 503,
+      headers: { 'content-type': 'application/json' },
+      body: new TextEncoder().encode(text),
+    });
+    const failed = await testTool.rejectionOf(() =>
+      new HttpClient({ baseUrl: 'http://a' }).get('/x'),
+    );
+    assert.ok(failed instanceof ServiceUnavailableError);
+    assert.equal(({} as { isPolluted?: boolean }).isPolluted, undefined);
+    assert.equal(Object.getPrototypeOf(failed.params), Object.prototype);
+    assert.equal(Object.hasOwn(failed.params, '__proto__'), false);
+    assert.equal(Object.hasOwn(failed.params, 'constructor'), false);
+  });
+});
+
+describe('[1.10] shutdown', () => {
+  test('[1.10.1] a provider that fails to close is a warning with its name; the shutdown hook still ends', async () => {
+    const fake = FakeHttpClientProvider.create('outbound').client({ timeoutMs: 1000 }).attach();
+    const broken = new TypeError('agent broke');
+    vi.spyOn(fake, 'close').mockRejectedValue(broken);
+    const warnings: unknown[][] = [];
+    const proto = Logger.prototype as unknown as { readonly warn: unknown };
+    vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
+      warnings.push(args);
+    });
+    try {
+      await new HttpClientHost().close();
+    } finally {
+      vi.restoreAllMocks();
+    }
+    const said = warnings.filter((l) => l[0] === 'an http client provider failed to close');
+    assert.equal(said.length, 1);
+    assert.equal(said[0]?.[1], broken);
+    testMatch.like(said[0][2], { provider: fake.label });
+    // Without a provider there is nothing to close.
+    provider.$testClear('http-client');
+    await new HttpClientHost().close();
   });
 });

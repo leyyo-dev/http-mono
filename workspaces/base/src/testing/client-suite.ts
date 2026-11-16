@@ -26,6 +26,7 @@ import {
   type HttpClientOptions,
   type HttpClientProvider,
 } from '@leyyo/http';
+import { droppedStreams } from '../dropped-streams.ts';
 
 /**
  * The behaviour every HTTP client provider must have, against a local server:
@@ -203,6 +204,9 @@ async function answer(request: IncomingMessage, response: ServerResponse): Promi
         silents.isClosed = true;
       });
       return;
+    case '/api/unavailable':
+      json(503, { name: 'ServiceUnavailableError', message: 'Unavailable', params: {} });
+      return;
     case '/api/empty':
       response.writeHead(204);
       response.end();
@@ -248,7 +252,11 @@ export function httpClientSuite(
   const id = (suite: number, test?: number): string =>
     `[${String(file)}.${String(suite)}${test === undefined ? '' : `.${String(test)}`}]`;
   const server = createServer((request, response) => {
-    void answer(request, response);
+    // A request the client gave up on (an upload it broke off) fails its read here; its answer
+    // is cut, never an unhandled rejection.
+    answer(request, response).catch(() => {
+      response.destroy();
+    });
   });
   // Another host: a redirect to it must never be followed.
   const other = createServer((_request, response) => {
@@ -590,6 +598,86 @@ export function httpClientSuite(
         }
       });
       assert.equal(redirects.hits, 0);
+    });
+  });
+
+  describe(`${id(8)} failures nobody waits for`, () => {
+    test(`${id(8, 1)} a stream canceled before its body is read never ends the process; reading throws HttpClientCanceledError`, async () => {
+      const controller = new AbortController();
+      const answer = await client.stream('GET', '/stream-endless', { signal: controller.signal });
+      controller.abort();
+      // The library fails the body now, while nobody reads it.
+      await testTool.settle(100);
+      const failed = await testTool.rejectionOf(async () => {
+        for await (const chunk of answer.body) {
+          assert.ok(chunk.length > 0);
+        }
+      });
+      assert.ok(failed instanceof HttpClientCanceledError, String(failed));
+    });
+
+    test(`${id(8, 2)} an upload that stalls before the headers is HttpClientTimeoutError within timeoutMs`, async () => {
+      const stalled = (): AsyncIterable<Uint8Array> => ({
+        [Symbol.asyncIterator]: () => ({
+          next: () => new Promise<IteratorResult<Uint8Array>>(() => undefined),
+        }),
+      });
+      for (const send of [
+        () => client.post('/upload', stalled(), { timeoutMs: 100 }),
+        () => client.stream('POST', '/upload', { body: stalled(), timeoutMs: 100 }),
+      ]) {
+        const started = performance.now();
+        const failed = await testTool.rejectionOf(send);
+        assert.ok(failed instanceof HttpClientTimeoutError, String(failed));
+        assert.ok(performance.now() - started < 1000);
+      }
+    });
+
+    test(`${id(8, 3)} an upload whose source fails is HttpClientNetworkError and never ends the process`, async () => {
+      async function* failing(): AsyncGenerator<Uint8Array> {
+        yield new TextEncoder().encode('a');
+        await testTool.settle(20);
+        throw new TypeError('source broke');
+      }
+      const failed = await testTool.rejectionOf(() => client.post('/upload', failing()));
+      assert.ok(failed instanceof HttpClientNetworkError, String(failed));
+      const streamed = await testTool.rejectionOf(() =>
+        client.stream('POST', '/upload', { body: failing() }),
+      );
+      assert.ok(streamed instanceof HttpClientNetworkError, String(streamed));
+    });
+
+    test(`${id(8, 4)} a signal shared by retried requests keeps no listener of a finished one`, async () => {
+      const controller = new AbortController();
+      const before = getEventListeners(controller.signal, 'abort').length;
+      for (let index = 0; index < 3; index++) {
+        await assert.rejects(
+          client.get('/unavailable', {
+            signal: controller.signal,
+            retry: { times: 2, delayMs: 1, jitter: 'none' },
+          }),
+        );
+      }
+      assert.equal(getEventListeners(controller.signal, 'abort').length, before);
+    });
+
+    test(`${id(8, 5)} a stream dropped unread ends its request once it is collected; one read to its end is no longer watched`, async () => {
+      silents.isClosed = false;
+      const answer = await client.stream('GET', '/stream-silent');
+      assert.equal(answer.status, 200);
+      // What the collection of the dropped body does, at once: the V8 collector has no set time.
+      assert.equal(droppedStreams.$testCollect(answer.body), true);
+      await vi.waitFor(
+        () => {
+          assert.equal(silents.isClosed, true);
+        },
+        { timeout: 1000 },
+      );
+      const read = await client.stream('GET', '/stream');
+      for await (const chunk of read.body) {
+        assert.ok(chunk.length > 0);
+      }
+      assert.equal(droppedStreams.$testCollect(read.body), false);
     });
   });
 }

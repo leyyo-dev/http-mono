@@ -398,6 +398,84 @@ describe('[4.1] httpHookTransport', () => {
       testMatch.same(seen, mode === 'shared' ? ['a', 'b', 'c'] : ['a'], mode);
     }
   });
+
+  test('[4.1.15] a poll answered with null or a string is logged and polling goes on, never an unhandled rejection', async () => {
+    const fake = server();
+    const answers = [json(200, null), json(200, 'items'), json(200, { items: ['a'] })];
+    fake.answer = () => answers.shift() ?? json(200, { items: [] });
+    const warnings: unknown[][] = [];
+    const proto = Logger.prototype as unknown as { readonly warn: unknown };
+    vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
+      warnings.push(args);
+    });
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+      pollMs: 10,
+      group: 'billing',
+      instance: 'pod-1',
+    });
+    const seen: unknown[] = [];
+    const stop = await transport.consume('scheduler.trigger-job', (data) => {
+      seen.push(data);
+      return Promise.resolve();
+    });
+    await vi.waitFor(() => {
+      testMatch.same(seen, ['a']);
+    });
+    await stop();
+    const said = warnings.filter((l) => l[0] === 'a hook channel answered without items');
+    assert.equal(said.length, 2);
+  });
+
+  test('[4.1.16] a handler that stops its own consume returns at once; no later poll reaches it', async () => {
+    for (const mode of ['shared', 'broadcast'] as const) {
+      provider.$testClear('http-client');
+      const fake = server();
+      fake.answer = () => json(200, { items: ['a'] });
+      const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+        pollMs: 10,
+        group: 'billing',
+        instance: 'pod-1',
+        stopTimeoutMs: 2000,
+      });
+      const seen: unknown[] = [];
+      let stopMs = -1;
+      let stop: () => Promise<void> = () => Promise.resolve();
+      stop = await transport.consume(
+        'scheduler.trigger-job',
+        async (data) => {
+          seen.push(data);
+          const started = performance.now();
+          await stop();
+          stopMs = performance.now() - started;
+        },
+        { mode },
+      );
+      await vi.waitFor(() => {
+        assert.ok(stopMs >= 0);
+      });
+      assert.ok(stopMs < 500, `${mode}: ${String(stopMs)}`);
+      const polls = fake.sent.length;
+      await testTool.settle(60);
+      assert.equal(fake.sent.length, polls, mode);
+      testMatch.same(seen, ['a'], mode);
+      // A stop from outside afterwards waits for nothing and ends.
+      await stop();
+    }
+  });
+
+  test('[4.1.17] pollMs and stopTimeoutMs above the longest timer are refused', () => {
+    for (const option of ['pollMs', 'stopTimeoutMs'] as const) {
+      assert.equal(
+        testTool.codeOf(() =>
+          httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+            [option]: 2_147_483_648,
+          }),
+        ),
+        'leyyo.http.hook.invalid-options',
+        option,
+      );
+    }
+  });
 });
 
 describe('[4.2] oidcClientCredentials', () => {

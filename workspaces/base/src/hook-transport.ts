@@ -5,8 +5,10 @@ import {
   type HookConsumeOptions,
   type HookTransport,
 } from '@leyyo/core';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { retryTool } from '@leyyo/util-retry';
 import type { HttpClient } from './client.ts';
+import { MAX_TIMER_MS } from './provider.ts';
 
 /**
  * The answer of `GET {path}/{channel}?mode=...&group=...&instance=...[&after=<cursor>]`, the poll
@@ -69,6 +71,9 @@ const MODES: readonly NonNullable<HookConsumeOptions['mode']>[] = ['shared', 'br
 
 const log = logger.named('leyyo.http.hooks');
 
+/** The consume whose handler runs in this async context: a stop from it cannot wait for itself. */
+const handlerScope = new AsyncLocalStorage<symbol>();
+
 /**
  * The HTTP transport of hooks (leyyo/common-mono `docs/hooks.md`, section 3) over an `HttpClient`:
  * `send` is `POST {path}/{channel}`, `request` is `POST {path}/{channel}/request` with the answer
@@ -104,26 +109,26 @@ export function httpHookTransport(
       },
     );
   }
-  if (!Number.isInteger(pollMs) || pollMs <= 0) {
+  if (!Number.isInteger(pollMs) || pollMs <= 0 || pollMs > MAX_TIMER_MS) {
     throw new DeveloperError(
       'leyyo.http.hook.invalid-options',
       'pollMs must be a positive integer of milliseconds',
       {
         option: 'pollMs',
         value: pollMs,
-        hint: 'pollMs is how long consume waits between two polls, in whole milliseconds above zero.',
+        hint: 'pollMs is how long consume waits between two polls, in whole milliseconds above zero and at most 2147483647 (the longest timer of Node.js; a longer one fires at once).',
         fix: 'Give a positive integer, e.g. httpHookTransport(client, { pollMs: 5_000 }), or leave it out for 5000.',
       },
     );
   }
-  if (!Number.isInteger(stopTimeoutMs) || stopTimeoutMs <= 0) {
+  if (!Number.isInteger(stopTimeoutMs) || stopTimeoutMs <= 0 || stopTimeoutMs > MAX_TIMER_MS) {
     throw new DeveloperError(
       'leyyo.http.hook.invalid-options',
       'stopTimeoutMs must be a positive integer of milliseconds',
       {
         option: 'stopTimeoutMs',
         value: stopTimeoutMs,
-        hint: 'stopTimeoutMs is how long a stop of consume waits for the running handler, in whole milliseconds above zero, so a stuck handler cannot hold the shutdown.',
+        hint: 'stopTimeoutMs is how long a stop of consume waits for the running handler, in whole milliseconds above zero and at most 2147483647 (the longest timer of Node.js), so a stuck handler cannot hold the shutdown.',
         fix: 'Give a positive integer, e.g. httpHookTransport(client, { stopTimeoutMs: 10_000 }), or leave it out for 10000.',
       },
     );
@@ -260,6 +265,8 @@ interface PollQuery {
  * (`error`), and a stop lets the handlers of the batch that came finish (each tried once) instead
  * of dropping the rest. Gives back what stops it: no poll starts after it, the running one is
  * canceled and awaited, its handlers at most `stopTimeoutMs` (then logged once and left running).
+ * Called from a handler of this consume, it stops the polls without waiting for that handler,
+ * which would wait for itself; the batch ends as after any stop.
  */
 function poll(
   client: HttpClient,
@@ -281,33 +288,42 @@ function poll(
   let controller: AbortController | undefined;
   /** Aborted by the stop: ends the waits between the tries of a failed `shared` handler. */
   const stopped = new AbortController();
+  /** Marks the handlers of this consume, so a stop knows when it is called from one. */
+  const scope = Symbol(channel);
+  const call = (item: unknown): Promise<void> => handlerScope.run(scope, () => handler(item));
 
   const once = async (): Promise<void> => {
     controller = new AbortController();
-    let answer: HookPollResponse | undefined;
+    let body: unknown;
     try {
-      const response = await client.get<HookPollResponse | undefined>(route, {
+      const response = await client.get(route, {
         query: { ...query, after: isBroadcast ? cursor : undefined },
         signal: controller.signal,
       });
-      answer = response.body;
+      body = response.body;
     } catch (e) {
       if (!isStopped) {
         log.warn('a hook channel could not be polled', e, { channel });
       }
       return;
     }
-    if (answer === undefined || !Array.isArray(answer.items)) {
+    // Whatever the server sent: `null`, a string or an object without a list is no answer.
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      !Array.isArray((body as Partial<HookPollResponse>).items)
+    ) {
       log.warn('a hook channel answered without items', { channel });
       return;
     }
+    const answer = body as HookPollResponse;
     for (const item of answer.items) {
       if (isBroadcast) {
         if (isStopped) {
           return;
         }
         try {
-          await handler(item);
+          await call(item);
         } catch (e) {
           log.warn('a hook handler failed', e, { channel });
         }
@@ -316,10 +332,10 @@ function poll(
       try {
         if (stopped.signal.aborted) {
           // A run with an aborted signal would not try the item at all.
-          await handler(item);
+          await call(item);
           continue;
         }
-        await retryTool.run(() => handler(item), {
+        await retryTool.run(() => call(item), {
           times: times.handlerRetries,
           delayMs: HANDLER_RETRY_DELAY_MS,
           signal: stopped.signal,
@@ -340,24 +356,34 @@ function poll(
   };
 
   const next = (): void => {
-    running = once().finally(() => {
-      running = undefined;
-      if (!isStopped) {
-        timer = setTimeout(next, times.pollMs);
-        timer.unref();
-      }
-    });
+    running = once()
+      .catch((e: unknown) => {
+        // `once` handles its failures; one it did not foresee must not end the process or stop
+        // the polls.
+        log.error('a hook poll failed', e, { channel });
+      })
+      .finally(() => {
+        running = undefined;
+        if (!isStopped) {
+          timer = setTimeout(next, times.pollMs);
+          timer.unref();
+        }
+      });
   };
   next();
 
   let stopping: Promise<void> | undefined;
-  const stop = async (): Promise<void> => {
+  /** No poll starts after it; the running one is canceled. */
+  const halt = (): void => {
     isStopped = true;
     stopped.abort();
     if (timer !== undefined) {
       clearTimeout(timer);
     }
     controller?.abort();
+  };
+  const stop = async (): Promise<void> => {
+    halt();
     if (running === undefined) {
       return;
     }
@@ -380,6 +406,13 @@ function poll(
       clearTimeout(limit);
     }
   };
-  // A second stop waits for the first one, and logs nothing again.
-  return () => (stopping ??= stop());
+  // A second stop waits for the first one, and logs nothing again. A stop from a handler of this
+  // consume would wait for itself: it stops the polls and returns, and the poll ends after it.
+  return () => {
+    if (handlerScope.getStore() === scope) {
+      halt();
+      return Promise.resolve();
+    }
+    return (stopping ??= stop());
+  };
 }

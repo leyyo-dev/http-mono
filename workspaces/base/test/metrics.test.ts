@@ -2,10 +2,56 @@ import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, Output, provider } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
-import { MetricsService } from '@leyyo/app-infra';
 import { contract, Get, HttpApi } from '@leyyo/common-http';
-import { HttpClient, httpClientMetrics, HttpClientNetworkError, Remote } from '@leyyo/http';
+import {
+  HttpClient,
+  httpClientMetrics,
+  HttpClientNetworkError,
+  Remote,
+  type MetricFactory,
+} from '@leyyo/http';
 import { FakeHttpClientProvider } from '@leyyo/http/testing';
+
+/**
+ * A metric factory in the shape of `metrics` of `@leyyo/app-infra`, which the client never imports:
+ * it keeps every count and observation as a line of the Prometheus text format.
+ */
+class RecordingMetrics implements MetricFactory {
+  private readonly _values = new Map<string, number>();
+
+  createCounter(config: { name: string }): {
+    inc(labels: Record<string, string>, value?: number): void;
+  } {
+    return {
+      inc: (labels, value = 1) => {
+        this._add(config.name, labels, value);
+      },
+    };
+  }
+
+  createHistogram(config: { name: string }): {
+    observe(labels: Record<string, string>, value: number): void;
+  } {
+    return {
+      observe: (labels) => {
+        this._add(`${config.name}_count`, labels, 1);
+      },
+    };
+  }
+
+  /** The lines of every metric, `name{labels} value`. */
+  render(): string {
+    return [...this._values].map(([key, value]) => `${key} ${String(value)}`).join('\n');
+  }
+
+  private _add(name: string, labels: Record<string, string>, value: number): void {
+    const text = Object.entries(labels)
+      .map(([k, v]) => `${k}="${v}"`)
+      .join(',');
+    const key = `${name}{${text}}`;
+    this._values.set(key, (this._values.get(key) ?? 0) + value);
+  }
+}
 
 @HttpApi('/stock')
 class StockApi {
@@ -28,7 +74,7 @@ afterEach(() => {
 describe('[3.1] metrics', () => {
   test('[3.1.1] requests are counted by remote, method and status; no answer is error', async () => {
     config.load({ sources: [testTool.source()] });
-    const service = new MetricsService();
+    const service = new RecordingMetrics();
     httpClientMetrics.attach(service);
     httpClientMetrics.attach(service);
     const fake = FakeHttpClientProvider.create().attach();
@@ -49,7 +95,7 @@ describe('[3.1] metrics', () => {
     await assert.rejects(orders.post('/down', {}), HttpClientNetworkError);
     await new HttpClient({ baseUrl: 'http://gw/other', timeoutMs: 1000 }).get('/1');
     await new StockRemote().count();
-    const text = await service.render();
+    const text = service.render();
     assert.ok(
       text.includes(
         'http_client_requests_total{remote="order-service",method="GET",status="200"} 1',
