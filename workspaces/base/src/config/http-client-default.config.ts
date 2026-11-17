@@ -31,19 +31,19 @@ export class HttpClientDefaultConfig {
    * Timeout of a request whose request, client and provider give none (`HTTP_CLIENT_TIMEOUT_MS`);
    * left out, such a request fails with `leyyo.http.client.missing-timeout`.
    */
-  @Field('integer | undefined') timeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') timeoutMs: number | undefined;
   /**
    * The most bytes of an answer's body a request reads (`HTTP_CLIENT_MAX_RESPONSE_BYTES`); 10 MiB
    * by default.
    */
-  @Field('integer') maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES;
+  @Field('leyyo.core.Integer') maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES;
   /**
    * The longest wait for the next chunk of the body of `stream`
    * (`HTTP_CLIENT_STREAM_IDLE_TIMEOUT_MS`); 60 seconds by default, `0` waits without a limit.
    */
-  @Field('integer') streamIdleTimeoutMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS;
+  @Field('leyyo.core.Integer') streamIdleTimeoutMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS;
   /** A request at or above it is graded `warn` (`HTTP_CLIENT_WARN_MS`); left out: never. */
-  @Field('integer | undefined') warnMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') warnMs: number | undefined;
   /** A request at or above it is graded `error` (`HTTP_CLIENT_ERROR_MS`); left out: never. */
-  @Field('integer | undefined') errorMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') errorMs: number | undefined;
 }

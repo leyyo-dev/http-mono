@@ -214,7 +214,7 @@ describe('[1.3] correlation header', () => {
 
 /** A propagated field, as a service declares one. */
 const tenant = defineAslRules<{ tenantId: string }>('test.http.Tenant', {
-  tenantId: { type: 'text', propagate: true },
+  tenantId: { type: 'leyyo.core.PlainText', propagate: true },
 });
 
 describe('[1.4] propagation', () => {

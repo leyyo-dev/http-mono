@@ -29,7 +29,7 @@ function render(infra: RecordingInfra): string {
 @HttpApi('/stock')
 class StockApi {
   @Get('/count')
-  @Output('integer | undefined')
+  @Output('leyyo.core.Integer | undefined')
   count(): Promise<number | undefined> {
     return contract();
   }

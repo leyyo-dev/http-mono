@@ -44,14 +44,14 @@ class FakeProvider extends HttpClientProvider<undefined> {
 }
 
 class ItemIdDto {
-  @Path() @Field('integer') itemId!: number;
+  @Path() @Field('leyyo.core.Integer') itemId!: number;
 }
 
 @HttpApi('/items')
 class ItemApi {
   @Get('/:itemId')
   @Input(ItemIdDto)
-  @Output('integer')
+  @Output('leyyo.core.Integer')
   one(input: ItemIdDto): Promise<number> {
     return contract(input);
   }
@@ -117,7 +117,7 @@ describe('[7.1] call endpoints', () => {
     @HttpApi('/carts')
     class CartApi {
       @Get()
-      @Output('integer')
+      @Output('leyyo.core.Integer')
       list(): Promise<number> {
         return contract();
       }
@@ -140,7 +140,7 @@ describe('[7.1] call endpoints', () => {
     @HttpApi('/bins')
     class BinApi {
       @Get()
-      @Output('integer')
+      @Output('leyyo.core.Integer')
       list(): Promise<number> {
         return contract();
       }

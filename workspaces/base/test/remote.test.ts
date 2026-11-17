@@ -59,26 +59,26 @@ const textOf = (request: HttpClientRequest | undefined): string =>
 class OrderLockedError extends ConflictError {}
 
 class OrderDto {
-  @Field('integer') id!: number;
-  @Field('text') title!: string;
+  @Field('leyyo.core.Integer') id!: number;
+  @Field('leyyo.core.PlainText') title!: string;
 }
 
 class OrderIdDto {
-  @Path() @Field('integer') orderId!: number;
+  @Path() @Field('leyyo.core.Integer') orderId!: number;
 }
 
 class NewOrderDto {
-  @Field('text') title!: string;
-  @Header('Accept-Language') @Field('text | undefined') language?: string;
+  @Field('leyyo.core.PlainText') title!: string;
+  @Header('Accept-Language') @Field('leyyo.core.PlainText | undefined') language?: string;
 }
 
 class OrderQuery extends PageQuery {
-  @Field('text | undefined') title?: string;
+  @Field('leyyo.core.PlainText | undefined') title?: string;
 }
 
 class AvatarDto {
-  @Path() @Field('integer') orderId!: number;
-  @Body() @Field('text') caption!: string;
+  @Path() @Field('leyyo.core.Integer') orderId!: number;
+  @Body() @Field('leyyo.core.PlainText') caption!: string;
   @Upload() @Field('leyyo.http.HttpFile') image!: HttpFile;
 }
 
@@ -217,11 +217,11 @@ describe('[2.1] calls', () => {
 
   test('[2.1.5] cookie fields go as one Cookie header; with a Cookie header field they are refused', async () => {
     class CartDto {
-      @Cookie('Session') @Field('text') session!: string;
-      @Cookie() @Field('text | undefined') theme?: string;
+      @Cookie('Session') @Field('leyyo.core.PlainText') session!: string;
+      @Cookie() @Field('leyyo.core.PlainText | undefined') theme?: string;
     }
     class MixedDto extends CartDto {
-      @Header('Cookie') @Field('text') raw!: string;
+      @Header('Cookie') @Field('leyyo.core.PlainText') raw!: string;
     }
     @HttpApi('/carts')
     class CartApi {
@@ -407,13 +407,13 @@ describe('[2.2] route options and errors', () => {
 });
 
 class NoteDto {
-  @Field('integer') noteId!: number;
-  @Field('text') text!: string;
+  @Field('leyyo.core.Integer') noteId!: number;
+  @Field('leyyo.core.PlainText') text!: string;
 }
 
 class FeedQuery {
-  @Field('text | undefined') kind?: string;
-  @Header('Last-Event-ID') @Field('text | undefined') lastEventId?: string;
+  @Field('leyyo.core.PlainText | undefined') kind?: string;
+  @Header('Last-Event-ID') @Field('leyyo.core.PlainText | undefined') lastEventId?: string;
 }
 
 @HttpApi('/feeds')
