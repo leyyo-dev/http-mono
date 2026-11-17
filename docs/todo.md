@@ -10,3 +10,8 @@
   and only `Bearer` and `Basic` are written), and a raw-reply mode that returns an error status
   with its body instead of an `HttpError` (the drivers map the database's own answer; htp.6.2,
   htp.6.4).
+
+## From the notes (user, 2026-11-17)
+
+- [11][low] got relies on `body.once('error', reject)` (`got/src/got.ts` near 131); give it a
+  permanent listener as superagent has (audit 3, 1.11).
