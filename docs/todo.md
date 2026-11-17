@@ -15,3 +15,13 @@
 
 - [11][low] got relies on `body.once('error', reject)` (`got/src/got.ts` near 131); give it a
   permanent listener as superagent has (audit 3, 1.11).
+
+## Docs out of date (user, 2026-11-17)
+
+Found while writing `docs/use-cases.md`; the code is right, the docs follow it.
+
+- [12][mid] The README says errors of another service come back as their classes; `statusError`
+  (`workspaces/base/src/client.ts` near 1000) keeps a revived error only when its class matches the
+  status of the answer, else it throws the status class (`NotFoundError`). Say so.
+- [13][mid] Say that `durationThreshold` writes no log: it sets the duration headers and the error
+  params only.

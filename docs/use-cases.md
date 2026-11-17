@@ -1,0 +1,424 @@
+# Use cases
+
+The reasons behind the features of outgoing HTTP (`@leyyo/http` and its providers), written down
+so the examples, the tutorials and the getting-started guide (Phase 6 of leyyo/common-mono's
+`todo.md`) can tell the story behind each API. One section per feature: the situation, what a
+NestJS team does today, what Leyyo offers, and why it is shaped this way.
+
+## One HTTP client over six libraries (fetch provider 2026-11-09)
+
+**Situation.** One team likes axios, another needs undici for its connection pool, a third already
+has got with its own agent. Each service grows its own wrapper: its own timeout handling, its own
+error mapping, its own way of adding the token. A developer who moves between services relearns
+the client every time.
+
+**In NestJS.** `@nestjs/axios` wraps axios only, and answers with rxjs Observables. A team that
+wants undici, got or `fetch` writes the provider and the error mapping by hand, and nothing keeps
+two services' clients alike.
+
+**What Leyyo offers.** One `HttpClient` that the code calls, and a provider that sends its requests
+through a library: `@leyyo/http-axios`, `-undici`, `-got`, `-ky`, `-superagent` or `-fetch` (the
+`fetch` of Node.js, no library). The provider is the only package that installs its library; the
+library's own options are passed through its setup method.
+
+```ts
+import { UndiciProvider } from '@leyyo/http-undici';
+
+UndiciProvider.create().undici({ connections: 50 }).client({ timeoutMs: 5000 }).attach();
+
+const orders = new HttpClient({ name: 'orders', baseUrl: config.get(OrdersConfig).baseUrl });
+const res = await orders.get<Order>(`/orders/${orderId}`, { query: { expand: 'lines' } });
+```
+
+**What it brings.**
+
+- Changing the library is one line at startup; no call site changes.
+- URL building, query encoding, headers, body encoding, errors and durations are done once in
+  `HttpClient`, so they are the same whatever sends the request.
+- Every provider runs the same shared test suite (`httpClientSuite` of `@leyyo/http/testing`)
+  against a local server, so "the same" is checked, not promised.
+- Library options that `HttpClient` sets itself are dropped with a warning that names them
+  (`ownOptions`), instead of silently fighting the client.
+
+**Why it is shaped this way.** A provider only sends and maps its library's failures; everything
+else is in the base, so a seventh library is a small class (`HttpClientProvider` and
+`HttpClientSetup`).
+
+## The same time and size limits with every library
+
+**Situation.** "Timeout 5 seconds" means an idle socket for axios, the headers only for ky, and
+the whole exchange for others. A server that streams a slow body, or a huge one, holds the caller
+much longer, or fills its memory, depending on which library the service happens to use.
+
+**In NestJS.** Whatever axios's `timeout` and `maxContentLength` mean; a stream that goes silent
+has no limit unless the team adds one.
+
+**What Leyyo offers.** `HttpClient` itself ends each try at `timeoutMs` (headers and body), reads
+at most `maxResponseBytes` of an answer (10 MiB by default), and ends a stream that is silent for
+`streamIdleTimeoutMs` (60 seconds by default). Each is set on the request, the client, the
+provider or the environment (`HTTP_CLIENT_TIMEOUT_MS`, ...), in that order.
+
+```ts
+const files = new HttpClient({ baseUrl, timeoutMs: 3000, maxResponseBytes: 50 * 1024 * 1024 });
+
+const answer = await files.stream('GET', `/exports/${id}`, { streamIdleTimeoutMs: 120_000 });
+for await (const chunk of answer.body) { ... }
+```
+
+**What it brings.**
+
+- A request without any timeout is a developer error at the call, not a hang in production.
+- A too large answer fails as `HttpClientResponseTooLargeError` (502) without being read whole.
+- A half-open connection under a stream ends as `HttpClientTimeoutError` instead of waiting
+  forever; a stream body that nobody reads to the end frees its connection once it is collected.
+
+## No redirects, no credentials in the address, no token to another host
+
+**Situation.** A service calls a partner with a bearer token. The partner (or someone in between)
+answers with a redirect to another host, and the library follows it, with the token and the
+correlation id. Or a developer writes `https://user:secret@host` into the base URL, and the secret
+shows up in error logs and metric labels.
+
+**In NestJS.** axios follows redirects by default; what it carries to the new host depends on the
+library's version and options. A base URL is whatever string the team passes.
+
+**What Leyyo offers.** No provider ever follows a redirect: a 3xx is the answer, with its
+`location` header. A `baseUrl` with credentials is a developer error
+(`leyyo.http.client.credentials-in-base-url`), and so is setting the correlation or the
+`Authorization` header by hand (`leyyo.http.client.reserved-header`); they come from
+`tokenProvider`, `basicAuth` and the context.
+
+```ts
+new HttpClient({
+  baseUrl: config.get(DruidConfig).url,
+  basicAuth: () => ({ user: config.get(DruidConfig).user, password: secrets.druidPassword() }),
+  shouldSendCorrelationId: false,
+});
+```
+
+**What it brings.**
+
+- The token and the context never reach a host the client was not made for.
+- Addresses in errors, logs and metrics carry no secret (and the `url` in an error's params has no
+  query).
+- A caller that wants to follow a redirect checks the target and sends it with a client of its
+  own: a decision in the code, not a library default.
+
+## The call's context on every outgoing request
+
+**Situation.** Service A handles a request and calls B and C. The logs of B and C must show the same
+correlation id, B must get the caller's token, and fields such as the tenant must travel along.
+Every outgoing call needs the same three headers, and forgetting one breaks the trace.
+
+**In NestJS.** An axios interceptor written by hand, reading the id from nestjs-cls or
+`AsyncLocalStorage`; third-party calls must remember to skip it.
+
+**What Leyyo offers.** Every request adds the correlation header of the active context
+(`correlation.toHeaders` of `@leyyo/core`), `Authorization: Bearer` from `tokenProvider`, and the
+context fields marked `propagate` in the W3C `baggage` header. `shouldSendCorrelationId: false`
+turns the context off for a third party, and `shouldPropagate` follows it unless given.
+
+```ts
+new HttpClient({
+  baseUrl: config.get(OrdersConfig).baseUrl,
+  tokenProvider: () => tokenCache.getToken(),
+});
+```
+
+**What it brings.**
+
+- Traces and logs connect across services without code at the call site.
+- A third-party client sends neither the id nor the baggage with one flag.
+- The token is asked for every try, so a retry after a refresh sends the new one.
+
+## Retries that are safe by default
+
+**Situation.** A downstream service restarts and answers 503 for a few seconds. The client should
+try again, but not a `POST` that may already have created an order, not all clients at the same
+moment, and not sooner than the server's `Retry-After`.
+
+**In NestJS.** axios-retry or rxjs `retry` in an interceptor, each with its own idea of which
+methods and statuses are retried; jitter and `Retry-After` are extra code.
+
+**What Leyyo offers.** `retry` on the client or the request tries again on a network failure, a
+timeout, 502, 503 or 504, only for `GET`, `HEAD`, `PUT`, `DELETE` and `OPTIONS` by default. It
+waits with full jitter (`@leyyo/util-retry`), honors `Retry-After` as it is, and gives every try its
+own timeout and token.
+
+```ts
+const orders = new HttpClient({ baseUrl, timeoutMs: 3000, retry: { times: 2 } });
+await orders.get('/orders/7'); // up to 3 tries
+await orders.post('/orders', order, {
+  headers: { 'Idempotency-Key': key },
+  retry: { times: 2, methods: ['POST'] },
+});
+```
+
+**What it brings.**
+
+- Retrying a `POST` or `PATCH` without naming it is a developer error
+  (`leyyo.http.client.unsafe-retry`), so it is always a decision, written next to its idempotency
+  key.
+- Clients that failed together do not try again together.
+- A `Retry-After` longer than `maxDelayMs` ends the tries instead of holding the caller.
+- One retry implementation for the client, `@Remote`, `@Retry` and the event streams' reconnects.
+
+## Errors from another service come back as their classes
+
+**Situation.** Service B throws `EmailTakenError` with its params. Service A calls B and wants to
+`catch` exactly that error, read its params, or let it pass to its own caller unchanged.
+
+**In NestJS.** An `AxiosError` with a status and a body; the team writes a mapper from status and
+message back to its own exceptions in every client.
+
+**What Leyyo offers.** An error answer whose body is a Leyyo error (`{ name, message, params }`) is
+revived as its registered class when that class has the answer's status; otherwise it is the error
+class of the status (`NotFoundError`). Failures without an answer have their own classes:
+`HttpClientTimeoutError`, `HttpClientNetworkError`, `HttpClientCanceledError`,
+`HttpClientBodyError`.
+
+```ts
+try {
+  await users.post('/users', input);
+} catch (e) {
+  if (e instanceof EmailTakenError) { ... }
+}
+```
+
+**What it brings.**
+
+- `instanceof` works across services; no mapping table per client.
+- The body of an error answer goes to `sensitive`, so it is not logged by default.
+- Params from another service are cleaned of prototype keys (`__proto__`, `constructor`,
+  `prototype`) at any depth before they reach an object.
+- Every error carries `method`, `url`, `status`, `durationMs` and `durationKind`.
+
+## Calling a service through its contract: `@Remote`
+
+**Situation.** Service A calls B's order API in ten places. A hand-written client repeats B's paths,
+where each field goes (path, query, header, cookie, body, upload), the answer's type and the
+errors, and drifts from B's controller.
+
+**In NestJS.** `HttpModule` knows nothing about the controller of the other service; ts-rest or
+nestia's generated SDK tie the two sides from outside Nest.
+
+**What Leyyo offers.** `@Remote` on a class that extends B's `@HttpApi` contract (from
+`@leyyo/common-http`) turns every route into a request. Fields go where their sources say, the
+answer is cast to the route's `@Output` type, and `@Timeout`, `@Retry` and `@Duration` of a route
+win over the client.
+
+```ts
+@Remote({ baseUrl: () => config.get(OrdersConfig).baseUrl, timeoutMs: 3000, tokenProvider })
+export class OrderRemote extends OrderApi {
+  @Timeout(10000)
+  @Retry({ times: 2 })
+  override one(input: OrderIdDto): Promise<OrderDto> {
+    return contract(input);
+  }
+}
+
+const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an OrderDto
+```
+
+**What it brings.**
+
+- No generated code and no second schema: the contract B serves is the client A calls.
+- `@Throws` errors are revived by class; an answer that does not match `@Output` is
+  `HttpClientBodyError`, not a silently wrong object.
+- `baseUrl` may be a function, read at the first call, after the config is loaded.
+- A path value `.` or `..` is refused (400) before it is sent, so a URL cannot step to another
+  route of the host with the token.
+- A route of `@Version(2)` names its version in `Accept` and `Content-Type`; a server without it
+  answers 406 or 415, revived as `UnacceptableVersionError` / `UnsupportedVersionError`.
+
+## Event streams that reconnect, typed
+
+**Situation.** Service A follows B's order feed over server-sent events. Connections break, pods
+restart, proxies close idle lines. The client must connect again from the last event, without
+hammering a server that is down, and read each event as a DTO.
+
+**In NestJS.** The `eventsource` package, with reconnects, `Last-Event-ID` and parsing written by
+hand; nothing ties the events to the server's types.
+
+**What Leyyo offers.** An `@EventStream` route of a `@Remote` class returns an async iterable of its
+`@Output` type. It connects again with `Last-Event-ID` after the server's `retry:` (taken between 1
+and 60 seconds), up to the `@Retry` times in a row, doubling the wait for connections that break
+within a minute.
+
+```ts
+for await (const order of orders.feed({})) {
+  handle(order); // an OrderDto
+}
+```
+
+**What it brings.**
+
+- A server cannot make every client reconnect at once, and a half-open connection is a break, not
+  a silent hang (`streamIdleTimeoutMs`).
+- An `error` event is thrown as its revived error class.
+- An event or line over 1 MiB fails without reconnecting; breaking off the loop ends the request.
+
+## Service-to-service tokens: `oidcClientCredentials`
+
+**Situation.** A service calls another with a machine token from the company's identity server. It
+must discover the token endpoint, cache the token, refresh it before it expires, and not send a
+storm of token requests when a hundred calls start at once.
+
+**In NestJS.** openid-client or a hand-written token cache wired into an axios interceptor.
+
+**What Leyyo offers.** `oidcClientCredentials(options)` is a `tokenProvider` for the OAuth 2.0
+client-credentials grant: discovery from `{issuer}/.well-known/openid-configuration` (or a
+`tokenUrl`), `client_secret_basic`, a cached token refreshed `earlyRefreshMs` before expiry, one
+request shared by concurrent callers.
+
+```ts
+const registry = new HttpClient({
+  name: 'registry',
+  baseUrl: config.get(RegistryConfig).url,
+  tokenProvider: oidcClientCredentials({
+    issuer: config.get(RegistryConfig).issuer,
+    clientId: config.get(RegistryConfig).clientId,
+    clientSecret: config.get(RegistryConfig).clientSecret,
+    scope: 'hooks',
+  }),
+});
+```
+
+**What it brings.**
+
+- A discovered endpoint is trusted only when the document's `issuer` matches and the endpoint is on
+  the issuer's origin or `tokenOrigins`; otherwise `OidcUntrustedDiscoveryError`, and the secret is
+  never sent.
+- `https` is required except on a local run or a loopback host.
+- A refusal (`OidcTokenRefusedError`) is not retried; an unavailable endpoint is, like any call.
+
+**Why it is shaped this way.** Only `client_secret_basic` is supported; a server that takes the
+secret only in the body is not.
+
+## Slow calls marked and measured
+
+**Situation.** A downstream call usually takes 50 ms. Some days it takes two seconds and the team
+only learns it from users. They want slow calls marked where they happen and counted per target.
+
+**In NestJS.** An axios interceptor that times requests, plus nestjs-prometheus metrics written by
+hand.
+
+**What Leyyo offers.** `durationThreshold: { warnMs, errorMs }` on a client (or `@Duration` on a
+route) classifies every answer as `expected`, `warn` or `error`; the duration and its kind are in
+the answer's headers (`DURATION_HEADER_KEY`, `DURATION_KIND_HEADER_KEY`) and in the params of every
+error. `httpClientMetrics` counts `http_client_requests_total` and
+`http_client_request_duration_seconds` by `remote`, `method` and `status`.
+
+**What it brings.**
+
+- The same measurement whatever library sends the request.
+- `remote` is the client's name, never its address, so the labels stay bounded.
+- Metrics show once `@leyyo/app-infra` is imported; `@leyyo/http` never depends on it.
+
+## Client call endpoints reported to the hub
+
+**Situation.** An architect wants a map of which service calls which route of which other service,
+without reading every code base.
+
+**In NestJS.** Nothing; teams use tracing after the fact.
+
+**What Leyyo offers.** The routes of every `@Remote` class are reported on the hub:
+`http.endpoint-declared` at bootstrap and `http.endpoint-observed` at the first call of each route,
+with the path the other service serves (`/order-service/orders/:orderId`) and the service it calls
+(`@Remote({ baseUrl, remote: 'order-service' })`, else the first path segment of `baseUrl`).
+
+**What it brings.**
+
+- The central application matches each client route with the server's own report: declared calls
+  and calls that really happened.
+- Calls made with a bare `HttpClient` have no template and are not reported, so the map has no
+  noise of raw URLs.
+
+## Hooks over HTTP: `httpHookTransport`
+
+**Situation.** A library tells a central application what its instances do (a connection opened, a
+job ran), and some environments have no broker, only HTTP.
+
+**In NestJS.** Nothing of the kind; a team would write its own polling client.
+
+**What Leyyo offers.** `httpHookTransport(client)` carries hooks over an `HttpClient`: `send`
+posts an event, `request` asks and revives a refusal as its error class, and `consume` polls in
+`shared` mode (each item to one instance of the service) or `broadcast` mode (every instance).
+
+```ts
+sqls.hook(httpHookTransport(registry), { digestKey });
+```
+
+**What it brings.**
+
+- The hub protocol works without a broker.
+- A stuck handler never holds the shutdown (`stopTimeoutMs`), and a failed poll is logged and
+  polling goes on.
+
+**Why it is shaped this way.** The protocol has no acknowledgement, so `shared` delivery is at
+most once per group; a failing handler is tried again `handlerRetries` times and then logged as
+lost.
+
+## Tests without the network
+
+**Situation.** A service's tests call other services. Mocking axios per test is brittle and ties
+the tests to the library.
+
+**In NestJS.** `jest.mock` of axios, or nock, or overriding `HttpService` in the testing module.
+
+**What Leyyo offers.** `MemoryHttpClientProvider` sends every request to a function, and the test
+kit (`@leyyo/test`, `remote: true`) points it at its in-memory server, so a service's remotes call
+the service itself. `FakeHttpClientProvider` of `@leyyo/http/testing` records every request in
+`sent` and answers from `replies`.
+
+```ts
+const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+fake.replies = [FakeHttpClientProvider.reply(201, { id: 1 })];
+```
+
+**What it brings.**
+
+- Tests do not depend on the library the provider uses.
+- A handler may answer a body as chunks, so streams are tested too.
+
+## Request hooks as middleware (planned, todo [8])
+
+**Situation.** A team wants to log, sign or rewrite every outgoing request in one place.
+
+**In NestJS.** axios interceptors, for axios only.
+
+**What Leyyo plans.** The hooks of the old `@leyyo/client` (`@OnHttpRequest`, `@OnHttpSuccess`,
+`@OnHttpError`) as middleware of the `http-client` context, so they run the same with every
+provider. Not available yet.
+
+**What it will bring.**
+
+- One middleware model for incoming and outgoing calls.
+
+## Signed requests and raw answers (planned, todo [10])
+
+**Situation.** Database drivers over HTTP (ArcadeDB, Amazon Neptune) need what a service client
+does not: an AWS SigV4 signature or another `Authorization` scheme, and the database's own error
+answer instead of an `HttpError`.
+
+**In NestJS.** aws4 in an axios interceptor, and `validateStatus` to read error bodies.
+
+**What Leyyo plans.** A request signer (or an own `Authorization` scheme; today only `Bearer` and
+`Basic` are written) and a raw-reply mode that returns an error status with its body, so the
+drivers of leyyo/graphdb-mono move onto `HttpClient`. Not available yet.
+
+**What it will bring.**
+
+- The drivers get the same limits, metrics and providers as every other client.
+
+## At parity with NestJS
+
+Some features work about as well in Nest, natively or with a well-known package, and need no story
+of their own:
+
+- Query encoding, JSON and text bodies, multipart uploads and the options of `HttpModule`.
+- Clients by name (`httpClients.get('panel')`) and Nest's `HttpModule.register` per module.
+- Streaming uploads and downloads, as axios and undici do.
+- API keys as a client header (`headers: { 'Api-Key': key }`).
+- Closing the provider's own pool (the undici `Agent`) at shutdown (`HttpClientHost`), as Nest's
+  `onModuleDestroy`.
