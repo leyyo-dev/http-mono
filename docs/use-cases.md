@@ -163,6 +163,34 @@ await orders.post('/orders', order, {
 - A `Retry-After` longer than `maxDelayMs` ends the tries instead of holding the caller.
 - One retry implementation for the client, `@Remote`, `@Retry` and the event streams' reconnects.
 
+## A circuit breaker on a client or a `@Remote` (2026-11-18)
+
+**Situation.** A downstream service is down for minutes. Every request waits for its timeout,
+the retries multiply the load, and the caller's own requests pile up behind them.
+
+**In NestJS.** opossum around each call, by hand; the HTTP module knows nothing of it.
+
+**What Leyyo offers.** `circuit` on an `HttpClient` (and a `@Remote`, which passes it on) guards it
+with a circuit of `@leyyo/util-circuit`: too many network failures, timeouts, 502, 503 or 504 open
+it, and the next requests fail at once with `CircuitOpenError` (503) until a few trial requests
+close it again.
+
+```ts
+const stock = new HttpClient({
+  baseUrl,
+  name: 'stock',
+  timeoutMs: 3000,
+  retry: { times: 2 },
+  circuit: { failureRate: 0.5, windowSize: 20, openMs: 30_000 },
+});
+```
+
+**What it brings.**
+
+- A 4xx never counts: a wrong request does not cut the service off.
+- Each try of a retry goes through the circuit, and an open circuit is never tried again.
+- Clients of one `name` share one circuit in the process.
+
 ## Errors from another service come back as their classes
 
 **Situation.** Service B throws `EmailTakenError` with its params. Service A calls B and wants to
