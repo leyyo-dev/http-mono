@@ -170,6 +170,21 @@ Only the application attaches; a second client with a taken name is
     retry: { times: 2, methods: ['POST'] },
   });
   ```
+- `circuit` guards a client (and a `@Remote`, which passes it on) with a circuit breaker of
+  `@leyyo/util-circuit` (a peer dependency): when its requests fail too often (the server not
+  reached, no answer in time, 502, 503, 504; a 4xx never counts), the next ones fail at once with
+  `CircuitOpenError` (503) for `openMs`, then a few trial requests close it again. Each try of a
+  retry goes through the circuit, and an open circuit is never tried again. The circuit is named
+  after the client; clients of one `name` share it.
+  ```ts
+  const stock = new HttpClient({
+    baseUrl,
+    name: 'stock',
+    timeoutMs: 3000,
+    retry: { times: 2 },
+    circuit: { failureRate: 0.5, windowSize: 20, openMs: 30_000 },
+  });
+  ```
 
 ## Errors
 

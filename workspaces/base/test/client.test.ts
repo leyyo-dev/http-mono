@@ -8,6 +8,7 @@ import {
   defineAslRules,
   DeveloperError,
   Logger,
+  NotFoundError,
   provider,
   ServiceUnavailableError,
 } from '@leyyo/core';
@@ -26,6 +27,7 @@ import {
   type HttpClientRequest,
 } from '@leyyo/http';
 import { FakeHttpClientProvider } from '@leyyo/http/testing';
+import { CircuitOpenError, circuits } from '@leyyo/util-circuit';
 
 afterEach(() => {
   provider.$testClear('http-client');
@@ -474,6 +476,27 @@ describe('[1.6] retries', () => {
     assert.equal(of({ times: 1, jitter: 0.2 }), undefined);
     assert.equal(of({ times: 1, jitter: 1.5 }), 'leyyo.util.retry.invalid-options');
     assert.equal(of({ times: 1, jitter: 'half' }), 'leyyo.util.retry.invalid-options');
+  });
+
+  test('[1.6.9] a circuit fails requests at once after too many server failures; a 4xx never counts', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({
+      baseUrl: 'http://gw',
+      name: 'stock',
+      retry: { times: 3, delayMs: 1 },
+      circuit: { windowSize: 2, minimumCalls: 2, openMs: 60_000 },
+    });
+    answers(fake, [status(404), status(404), status(404)]);
+    for (let i = 0; i < 3; i++) {
+      await assert.rejects(client.get('/a'), NotFoundError);
+    }
+    answers(fake, [status(503), status(503), status(503), status(503)]);
+    // Two tries fail and open the circuit; the next try fails at once and is not tried again.
+    await assert.rejects(client.get('/a'), CircuitOpenError);
+    const sent = fake.sent.length;
+    await assert.rejects(client.get('/a'), CircuitOpenError);
+    assert.equal(fake.sent.length, sent);
+    circuits.$testReset();
   });
 });
 

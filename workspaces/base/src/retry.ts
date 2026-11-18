@@ -4,6 +4,7 @@ import {
   GatewayTimeoutError,
   ServiceUnavailableError,
 } from '@leyyo/core';
+import { CircuitOpenError } from '@leyyo/util-circuit';
 import { retryTool, type RetryOptions as UtilRetryOptions } from '@leyyo/util-retry';
 import { HttpClientBodyError } from './errors/http-client-body.error.ts';
 import { HttpClientCanceledError } from './errors/http-client-canceled.error.ts';
@@ -108,6 +109,8 @@ class HttpRetryImpl implements HttpRetry {
     // 502 too, but asking again gives the same answer: a refused client (a 4xx of the token
     // endpoint) is refused again. A 5xx of the token endpoint keeps its class and is retried.
     if (
+      // An open circuit answers at once; trying it again only waits on it.
+      e instanceof CircuitOpenError ||
       e instanceof HttpClientBodyError ||
       e instanceof HttpClientResponseTooLargeError ||
       e instanceof OidcTokenRefusedError ||

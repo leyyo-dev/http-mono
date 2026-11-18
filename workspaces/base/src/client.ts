@@ -34,6 +34,7 @@ import {
   type HttpClientReply,
   type HttpClientRequest,
 } from './provider.ts';
+import { circuits, type Circuit, type CircuitOptions } from '@leyyo/util-circuit';
 import { httpRetry, type RetryOptions } from './retry.ts';
 
 /** Response header that carries the duration of the request in milliseconds. */
@@ -131,6 +132,14 @@ export interface HttpClientConfig {
    * own `retry`.
    */
   readonly retry?: RetryOptions;
+  /**
+   * Guards the client with a circuit of `@leyyo/util-circuit`: when its requests fail too often
+   * (the server not reached, no answer in time, 502, 503, 504; a 4xx never counts), the next
+   * ones fail at once with `CircuitOpenError` for `openMs`, then a few trial requests close it.
+   * Each try of a retry goes through it; an open circuit is never tried again. Named after the
+   * client unless `name` is given; clients of one name share it.
+   */
+  readonly circuit?: CircuitOptions & { readonly name?: string };
 }
 
 /** Options of one request. */
@@ -581,14 +590,29 @@ export class HttpClient {
     const retry = own ?? this._config.retry;
     const body = options.body;
     const isStream = typeof body === 'object' && body !== null && Symbol.asyncIterator in body;
+    const guarded = this._circuitOf();
+    const once = guarded === undefined ? attempt : () => guarded.run(attempt);
     if (retry === undefined || retry === false || isStream || !httpRetry.allows(retry, method)) {
-      return attempt();
+      return once();
     }
     return httpRetry.run(
       retry,
       { method, url: () => this._target(path), signal: options.signal },
-      attempt,
+      once,
     );
+  }
+
+  /** The client's circuit, when it has one; failures are what a retry would try again. */
+  private _circuitOf(): Circuit | undefined {
+    const options = this._config.circuit;
+    if (options === undefined) {
+      return undefined;
+    }
+    const { name, isFailure, ...rest } = options;
+    return circuits.of(name ?? this.name, {
+      ...rest,
+      isFailure: (e) => httpRetry.isRetryable(e) && (isFailure?.(e) ?? true),
+    });
   }
 
   /**
