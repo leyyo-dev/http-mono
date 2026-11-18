@@ -231,6 +231,18 @@ const DECODER = new TextDecoder('utf-8', { fatal: true });
 const ENCODER = new TextEncoder();
 
 /**
+ * A value as JSON text, a `bigint` written as its decimal text: JSON has no bigint, and
+ * `JSON.stringify` throws on one (the wire form of leyyo/common-mono's `docs/type-reflection.md`).
+ * @see RFC 8259 6
+ * @internal
+ */
+export function jsonOf(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    typeof item === 'bigint' ? item.toString() : item,
+  );
+}
+
+/**
  * Calls one target service: `new HttpClient({ baseUrl, timeoutMs, tokenProvider })`, held by an
  * injectable and created once, after the config is loaded. Sends through the provider of the
  * `http-client` area (`AxiosProvider.create().attach()`), adds the correlation id and the token,
@@ -837,7 +849,7 @@ async function encodeBody(
   if (contentType === undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  return ENCODER.encode(JSON.stringify(body));
+  return ENCODER.encode(jsonOf(body));
 }
 
 /** The URL with the query; lists repeat their name, empty values are left out. */

@@ -169,6 +169,22 @@ describe('[1.2] requests', () => {
     assert.equal(fake.sent[1]?.url, 'http://gw/a?token=s3cret');
     assert.equal((failed as HttpClientNetworkError).params['url'], 'http://gw/a');
   });
+
+  test('[1.2.7] a bigint of a JSON body goes as its decimal text, a date as ISO 8601', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    // Velo: a branch's ledger entry, past 2^53.
+    await new HttpClient({ baseUrl: 'http://gw' }).post('/ledger', {
+      branch: 'velo-lisbon',
+      number: 9007199254740993n,
+      at: new Date('2026-11-19T08:30:00.000Z'),
+    });
+    const body = fake.sent[0]?.body;
+    assert.ok(body instanceof Uint8Array);
+    assert.equal(
+      new TextDecoder().decode(body),
+      '{"branch":"velo-lisbon","number":"9007199254740993","at":"2026-11-19T08:30:00.000Z"}',
+    );
+  });
 });
 
 describe('[1.3] correlation header', () => {

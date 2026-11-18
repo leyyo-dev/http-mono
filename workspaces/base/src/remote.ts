@@ -15,6 +15,7 @@ import { mediaVersion, routesOf, sourcesOf, type HttpRoute } from '@leyyo/common
 import { retryTool } from '@leyyo/util-retry';
 import {
   HttpClient,
+  jsonOf,
   type HttpClientConfig,
   type HttpRequestOptions,
   type QueryValue,
@@ -481,14 +482,14 @@ function textOf(value: unknown): string {
   if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
     return value.toString();
   }
-  return JSON.stringify(value);
+  return jsonOf(value);
 }
 
 /** A multipart form: the files under their fields, the other body fields as text or JSON. */
 function formOf(body: Record<string, unknown>, files: readonly [string, unknown][]): FormData {
   const form = new FormData();
   for (const [name, value] of Object.entries(body)) {
-    form.append(name, typeof value === 'string' ? value : JSON.stringify(value));
+    form.append(name, typeof value === 'string' ? value : jsonOf(value));
   }
   for (const [name, value] of files) {
     for (const file of Array.isArray(value) ? value : [value]) {
