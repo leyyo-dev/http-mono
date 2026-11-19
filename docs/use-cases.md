@@ -323,6 +323,96 @@ const registry = new HttpClient({
 **Why it is shaped this way.** Only `client_secret_basic` is supported; a server that takes the
 secret only in the body is not.
 
+## Calls on behalf of the user: `oidcTokenExchange`
+
+**Situation.** A Velo customer reserves a bike; `orders` calls `stock` for them. `stock` accepts
+only tokens for its own audience (`velo.stock`) and must know both who the customer is and that
+`orders` acts for them. Passing the customer's token on as it is fails the audience check (and
+would let any service replay it anywhere); the machine token of `orders` loses the customer.
+
+**In NestJS.** No built-in support; teams write an interceptor that posts RFC 8693 by hand, or pass
+the user's token on unchanged.
+
+**What Leyyo offers.** `oidcTokenExchange({ issuer, clientId, clientSecret, audience,
+actorToken })` exchanges the caller's token (`AUTH_TOKEN` of the call) for one meant for the
+target, with `orders` in `act`. Per called service it is the `token` of its `@RemoteService`; a
+service that takes no token (a third party) simply has none.
+
+```ts
+const machine = oidcClientCredentials({ issuer, clientId, clientSecret });
+
+@RemoteService({
+  baseUrl: () => config.get(StockConfig).baseUrl,
+  token: oidcTokenExchange({
+    issuer,
+    clientId,
+    clientSecret,
+    audience: 'velo.stock',
+    actorToken: machine,
+  }),
+})
+export class StockService {}
+```
+
+**What it brings.**
+
+- `stock` sees the customer as the caller and `orders` as `caller.actorId`; `@DenyDelegation`
+  refuses routes that a service must not call for a user.
+- Exchanged tokens are kept per caller (by a hash of the caller's token) until shortly before they
+  expire, never shared between callers; concurrent calls of one caller make one request.
+- A refused exchange fails the call (`OidcTokenRefusedError`); it never falls back to the
+  machine token, which would drop the user.
+- Work without a caller (a job) cannot use it by mistake: it is a developer error that names the
+  fix, a client with its own token.
+
+**Why it is shaped this way.** The token providers stay in `@leyyo/http` because they fetch the
+token over HTTP; `@leyyo/util-remote` holds only their type (the user, 2026-11-19).
+
+## Each called service defined once: `@RemoteService`
+
+**Situation.** The `orders` service of Velo calls `catalog` from a contract client and from a
+plain client in a job. Each one names the address, the token, the time limit and the circuit
+again; a change of the token setup misses one of them, and the two clients count failures in two
+circuits, so the job keeps calling a service the remote already gave up on.
+
+**In NestJS.** The address and the token live in an `HttpModule.register` per module or in an
+axios interceptor; a circuit breaker (opossum) is wired by hand around each client. Nothing ties
+them to one service.
+
+**What Leyyo offers.** The service is written once, on an empty class, with `@RemoteService` of
+`@leyyo/util-remote`; every client refers to the class.
+
+```ts
+@RemoteService({
+  baseUrl: () => config.get(CatalogConfig).baseUrl,
+  remote: 'catalog-service',
+  token: oidcClientCredentials({ issuer, clientId, clientSecret, audience: 'velo.catalog' }),
+  timeoutMs: 3000,
+  retry: { times: 2 },
+  circuit: { failureRate: 0.5 },
+})
+export class CatalogService {}
+
+@Remote(CatalogService)
+export class CatalogRemote extends CatalogApi {}
+
+const catalog = new HttpClient({ service: CatalogService });
+```
+
+**What it brings.**
+
+- One circuit per service, named after the FQN of the class (`velo.catalog.CatalogService`),
+  whatever client calls it.
+- One token setup per service, and a different one per service; a service without `token` gets
+  none, as a third party should.
+- A client's own options win over the service's; its own `basicAuth` or `tokenProvider` drops the
+  service's token.
+- The definition is transport-free: the gRPC client takes it too (todo [20] of leyyo/grpc-mono).
+
+**Why it is shaped this way.** The definition lives in util-mono, not in `@leyyo/http` or the
+core (the user, 2026-11-19): HTTP and gRPC call the same services, and the core stays slim. The
+token providers stay with the transport that fetches the token (`oidcClientCredentials` here).
+
 ## Slow calls marked and measured
 
 **Situation.** A downstream call usually takes 50 ms. Some days it takes two seconds and the team

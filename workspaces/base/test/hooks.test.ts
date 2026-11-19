@@ -3,7 +3,11 @@ import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
   asl,
+  AUTH_TOKEN,
   BaseError,
+  callScope,
+  DeveloperError,
+  runInScope,
   ConflictError,
   Logger,
   provider,
@@ -19,6 +23,7 @@ import {
   httpHookTransport,
   OidcAnswerError,
   oidcClientCredentials,
+  oidcTokenExchange,
   OidcTokenRefusedError,
   OidcUntrustedDiscoveryError,
   type HookPollResponse,
@@ -848,5 +853,91 @@ describe('[4.3] texts', () => {
       assert.equal(resolveType(fqn).name, fqn, fqn);
       testMatch.same(Object.keys(texts[fqn] ?? {}).sort(), [...items].sort(), fqn);
     }
+  });
+});
+
+describe('[4.4] oidcTokenExchange', () => {
+  const TOKEN_URL = 'https://idp.velo.example/realms/velo/protocol/openid-connect/token';
+
+  /** An identity provider that exchanges `<subject>` for `<subject>@<audience>#<n>`. */
+  const idp = (status = 200): FakeHttpClientProvider => {
+    const fake = server();
+    let issued = 0;
+    fake.answer = async (r) => {
+      await testTool.settle(5);
+      if (status !== 200) {
+        return json(status, { error: 'unauthorized_client' });
+      }
+      const form = new URLSearchParams(textOf(r));
+      issued++;
+      return json(200, {
+        access_token: `${form.get('subject_token') ?? ''}@${form.get('audience') ?? ''}#${String(issued)}`,
+        issued_token_type: 'urn:ietf:params:oauth:token-type:access_token',
+        expires_in: 300,
+      });
+    };
+    return fake;
+  };
+  /** Runs `work` in a call whose verified caller sent `token`. */
+  const asCaller = <R>(token: string, work: () => R): R =>
+    runInScope('test', () => {
+      callScope()?.set(AUTH_TOKEN, token);
+      return work();
+    });
+  const options = {
+    tokenUrl: TOKEN_URL,
+    clientId: 'orders',
+    clientSecret: 'secret',
+    audience: 'velo.stock',
+  };
+
+  test('[4.4.1] exchanges the token of the active call for one of the target audience', async () => {
+    const fake = idp();
+    const token = oidcTokenExchange({ ...options, actorToken: () => 'orders-machine' });
+    assert.equal(await asCaller('user-a', token), 'user-a@velo.stock#1');
+    testMatch.same(Object.fromEntries(new URLSearchParams(textOf(fake.sent[0]))), {
+      grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
+      subject_token: 'user-a',
+      subject_token_type: 'urn:ietf:params:oauth:token-type:access_token',
+      requested_token_type: 'urn:ietf:params:oauth:token-type:access_token',
+      actor_token: 'orders-machine',
+      actor_token_type: 'urn:ietf:params:oauth:token-type:access_token',
+      audience: 'velo.stock',
+    });
+    assert.ok(fake.sent[0]?.headers['Authorization']?.startsWith('Basic '));
+  });
+
+  test('[4.4.2] tokens are kept per caller, never shared between callers, and concurrent calls share one request', async () => {
+    const fake = idp();
+    const token = oidcTokenExchange(options);
+    const [a1, a2] = await Promise.all([asCaller('user-a', token), asCaller('user-a', token)]);
+    assert.equal(a1, 'user-a@velo.stock#1');
+    assert.equal(a2, a1);
+    assert.equal(await asCaller('user-b', token), 'user-b@velo.stock#2');
+    assert.equal(await asCaller('user-a', token), 'user-a@velo.stock#1');
+    assert.equal(fake.sent.length, 2);
+    later(300_000);
+    assert.equal(await asCaller('user-a', token), 'user-a@velo.stock#3');
+  });
+
+  test('[4.4.3] a refused exchange fails with OidcTokenRefusedError, never with a token of the service', async () => {
+    idp(403);
+    const token = oidcTokenExchange(options);
+    await assert.rejects(async () => asCaller('user-a', token), OidcTokenRefusedError);
+  });
+
+  test('[4.4.4] without a caller token it is a developer error; a missing audience fails at once', () => {
+    idp();
+    const error = testTool.errorOf(() => oidcTokenExchange(options)());
+    assert.ok(error instanceof DeveloperError);
+    assert.equal(error.code, 'leyyo.http.oidc.no-subject-token');
+    const audience = testTool.errorOf(() => oidcTokenExchange({ ...options, audience: '' }));
+    assert.equal((audience as DeveloperError).code, 'leyyo.http.oidc.invalid-options');
+  });
+
+  test("[4.4.5] a given subjectToken is used instead of the call's", async () => {
+    idp();
+    const token = oidcTokenExchange({ ...options, subjectToken: () => 'user-c' });
+    assert.equal(await token(), 'user-c@velo.stock#1');
   });
 });

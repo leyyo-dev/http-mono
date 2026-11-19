@@ -25,22 +25,3 @@ Found while writing `docs/use-cases.md`; the code is right, the docs follow it.
   status of the answer, else it throws the status class (`NotFoundError`). Say so.
 - [13][mid] Say that `durationThreshold` writes no log: it sets the duration headers and the error
   params only.
-
-## Services as objects and tokens per service (user, 2026-11-18)
-
-- [14][hot] Define a called service once, by FQN (`com.acme.stock`), instead of in every
-  `@Remote` and `HttpClient`: its `baseUrl` from config, its identity (client credentials or the
-  token exchange of [15], with its audience and scopes, or no token for a third party), its
-  circuit, retry and time limits, and its `remote` name for the hub. `@Remote(StockService)`,
-  `HttpClient` and the hub's endpoint reports refer to it by FQN, so one service has one circuit
-  and one token setup, and each service may get a different token.
-  - Decide where it lives (`@leyyo/http` or the core, if other transports such as gRPC take it too)
-    and whether GraphQL subgraph names (graphql-mono [7]) refer to it.
-- [15][hot] Add the OAuth 2.0 token exchange (RFC 8693) as a `tokenProvider`: the caller's token is
-  exchanged for one with the target service's audience, the acting service in `act`, so a call on
-  behalf of a user passes `SECURITY_JWT_AUDIENCES` of the target (leyyo/security-mono already reads
-  `act`: `@DenyDelegation`, `caller.actorId`).
-  - Cache the exchanged tokens by the caller's token and the target audience, never across users,
-    until their expiry minus the early refresh.
-  - A service not allowed to exchange fails with its own error, never falls back to its machine
-    token.

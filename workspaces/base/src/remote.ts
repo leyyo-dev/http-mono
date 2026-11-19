@@ -13,6 +13,7 @@ import {
 } from '@leyyo/core';
 import { mediaVersion, routesOf, sourcesOf, type HttpRoute } from '@leyyo/common-http';
 import { retryTool } from '@leyyo/util-retry';
+import { remoteServices } from '@leyyo/util-remote';
 import {
   HttpClient,
   jsonOf,
@@ -36,13 +37,17 @@ const EVENT_STREAM_MIN_RETRY_MS = 1000;
 /** The longest wait between two connections of an event stream, also as it grows. */
 const EVENT_STREAM_MAX_RETRY_MS = 60_000;
 
-/** Options of `@Remote`: those of `HttpClient`, with a `baseUrl` that may be read late. */
+/**
+ * Options of `@Remote`: those of `HttpClient`, with a `baseUrl` that may be read late. With a
+ * `service` (`@RemoteService` of `@leyyo/util-remote`) the remote takes the service's address,
+ * token, time limit, retry, circuit and `remote` name where it gives none.
+ */
 export interface RemoteOptions extends Omit<HttpClientConfig, 'baseUrl'> {
   /**
    * The address of the target service. A function is read on the first call, after the config
-   * is loaded: `() => config.get(OrdersConfig).baseUrl`.
+   * is loaded: `() => config.get(OrdersConfig).baseUrl`. Required unless `service` gives it.
    */
-  readonly baseUrl: string | (() => string);
+  readonly baseUrl?: string | (() => string);
   /**
    * The name of the service it calls (`order-service`), reported on the hub as the `remote` of its
    * call endpoints; the first segment of the path of `baseUrl` (its context path,
@@ -136,11 +141,18 @@ export const Retry = retryDef.factory((options: RetryOptions) => retryDef.decora
  * ```ts
  * @Remote({ baseUrl: () => config.get(OrdersConfig).baseUrl, timeoutMs: 3000 })
  * export class OrderRemote extends OrderApi {}
+ *
+ * // the service defined once (`@RemoteService` of `@leyyo/util-remote`), shared by its clients
+ * @Remote(OrderService)
+ * export class OrderRemote extends OrderApi {}
  * ```
+ * @throws {DeveloperError} `leyyo.http.client.missing-base-url`, `leyyo.util.remote.not-a-service`,
+ * `leyyo.http.remote.no-routes`, `leyyo.http.remote.unsafe-retry` as the class is defined.
  */
 export const Remote = remoteDef.factory(
-  (options: RemoteOptions): UniversalDecorator =>
+  (given: RemoteOptions | AnyClass): UniversalDecorator =>
     (value, context) => {
+      const options: RemoteOptions = typeof given === 'function' ? { service: given } : given;
       remoteDef.decorate(options)(value, context);
       context.addInitializer(function (this: unknown) {
         install(this as AnyClass, options);
@@ -171,15 +183,30 @@ function install(cls: AnyClass, options: RemoteOptions): void {
       },
     );
   }
-  remoteEndpoints.add(cls, routes, options.baseUrl, options.remote);
+  const service = options.service === undefined ? undefined : remoteServices.get(options.service);
+  const baseUrl = options.baseUrl ?? service?.baseUrl;
+  if (baseUrl === undefined) {
+    throw new DeveloperError(
+      'leyyo.http.client.missing-base-url',
+      `@Remote ${cls.name} needs baseUrl or a service`,
+      {
+        target: cls.name,
+        ...(service === undefined ? {} : { service: service.fqn }),
+        hint: 'baseUrl is the root every route of the remote is added to.',
+        fix: `Name the service: @Remote(StockService), where @RemoteService({ baseUrl: () => config.get(XConfig).baseUrl }) export class StockService {}; or give the address: @Remote({ baseUrl: () => config.get(XConfig).baseUrl }) export class ${cls.name} extends StockApi {}.`,
+      },
+    );
+  }
+  remoteEndpoints.add(cls, routes, baseUrl, options.remote ?? service?.remote);
   let client: HttpClient | undefined;
   const clientOf = (): HttpClient => {
     // `remote` stays in `rest`: the client has no use for it and leaves it.
-    const { baseUrl, ...rest } = options;
+    const { baseUrl: own, ...rest } = options;
     client ??= new HttpClient({
-      name: cls.name,
+      // With a service the client is named after it, so every remote of it shares its metrics.
+      ...(service === undefined ? { name: cls.name } : {}),
       ...rest,
-      baseUrl: typeof baseUrl === 'function' ? baseUrl() : baseUrl,
+      ...(own === undefined ? {} : { baseUrl: typeof own === 'function' ? own() : own }),
     });
     return client;
   };

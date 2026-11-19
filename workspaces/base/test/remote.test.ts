@@ -4,6 +4,7 @@ import {
   BadRequestError,
   ConflictError,
   Container,
+  Fqn,
   DeveloperError,
   ErrorDef,
   Field,
@@ -15,6 +16,8 @@ import {
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { retryTool } from '@leyyo/util-retry';
+import { CircuitOpenError, circuits } from '@leyyo/util-circuit';
+import { RemoteService } from '@leyyo/util-remote';
 import {
   Body,
   contract,
@@ -37,6 +40,7 @@ import {
 } from '@leyyo/common-http';
 import {
   Duration,
+  HttpClient,
   HttpClientBodyError,
   HttpClientNetworkError,
   HttpClientResponseTooLargeError,
@@ -717,5 +721,79 @@ describe('[2.4] versions', () => {
     const sent = feed([['id: 1\ndata: {"id":1,"title":"a"}\n\n']]);
     await all(new VersionedRemote().feed());
     assert.equal(sent[0]?.headers['Accept'], 'text/event-stream; version=3');
+  });
+});
+
+@Fqn('velo.orders.OrderService')
+@RemoteService({
+  baseUrl: () => 'http://gw/order-service',
+  token: () => 'service-token',
+  timeoutMs: 2000,
+  circuit: { windowSize: 2, minimumCalls: 2, openMs: 60_000 },
+})
+class OrderService {}
+
+@Remote(OrderService)
+class OrderServiceRemote extends OrderApi {}
+
+describe('[2.5] remote services', () => {
+  test('[2.5.1] @Remote(Service) sends to the address of the service with its token', async () => {
+    const fake = attach();
+    fake.replies = [reply(200, { id: 1, title: 'a' })];
+    await new OrderServiceRemote().one({ orderId: 1 });
+    assert.equal(fake.sent[0]?.url, 'http://gw/order-service/orders/1');
+    assert.equal(fake.sent[0].headers['Authorization'], 'Bearer service-token');
+    assert.equal(fake.sent[0].timeoutMs, 2000);
+  });
+
+  test('[2.5.2] a client of the service shares its circuit, named after its FQN', async () => {
+    const fake = attach();
+    fake.answer = () => reply(503);
+    const client = new HttpClient({ service: OrderService });
+    await assert.rejects(client.get('/orders/1'), ServiceUnavailableError);
+    await assert.rejects(new OrderServiceRemote().one({ orderId: 1 }), ServiceUnavailableError);
+    await assert.rejects(client.get('/orders/1'), CircuitOpenError);
+    assert.equal(circuits.of('velo.orders.OrderService').state, 'open');
+    circuits.$testReset();
+  });
+
+  test('[2.5.3] the options of the client win over the service, and its own auth drops the service token', async () => {
+    const fake = attach();
+    const client = new HttpClient({
+      service: OrderService,
+      baseUrl: 'http://other/order-service',
+      timeoutMs: 500,
+      basicAuth: { user: 'u', password: 'p' },
+    });
+    await client.get('/orders');
+    assert.equal(fake.sent[0]?.url, 'http://other/order-service/orders');
+    assert.equal(fake.sent[0].timeoutMs, 500);
+    assert.ok(fake.sent[0].headers['Authorization']?.startsWith('Basic '));
+  });
+
+  test('[2.5.4] a client without baseUrl or a service, or a service without an address, is a developer error', () => {
+    @RemoteService({ timeoutMs: 1000 })
+    class NowhereService {}
+    for (const make of [
+      () => new HttpClient({}),
+      () => new HttpClient({ service: NowhereService }),
+      () => {
+        @Remote(NowhereService)
+        class NowhereRemote extends OrderApi {}
+        return NowhereRemote;
+      },
+    ]) {
+      const error = testTool.errorOf(make);
+      assert.ok(error instanceof DeveloperError);
+      assert.equal(error.code, 'leyyo.http.client.missing-base-url');
+    }
+  });
+
+  test('[2.5.5] a class without @RemoteService is refused', () => {
+    class NoService {
+      readonly isPlain = true;
+    }
+    const error = testTool.errorOf(() => new HttpClient({ service: NoService }));
+    assert.equal((error as DeveloperError).code, 'leyyo.util.remote.not-a-service');
   });
 });

@@ -1,4 +1,4 @@
-import type { BaseError } from '@leyyo/core';
+import type { AnyClass, BaseError } from '@leyyo/core';
 import {
   attachGuard,
   config,
@@ -35,6 +35,9 @@ import {
   type HttpClientRequest,
 } from './provider.ts';
 import { circuits, type Circuit, type CircuitOptions } from '@leyyo/util-circuit';
+import { remoteServices, type TokenProvider } from '@leyyo/util-remote';
+
+export type { TokenProvider };
 import { httpRetry, type RetryOptions } from './retry.ts';
 
 /** Response header that carries the duration of the request in milliseconds. */
@@ -47,9 +50,6 @@ const MAX_ERROR_BODY_BYTES = 64 * 1024;
 
 /** An http(s) address without credentials, a query or a fragment. */
 export const HTTP_URL_PATTERN = /^https?:\/\/[^/?#@]+(\/[^?#]*)?$/;
-
-/** Gives the token of our own services; it caches and refreshes it, the client never stores it. */
-export type TokenProvider = () => string | undefined | Promise<string | undefined>;
 
 /**
  * The user and password of HTTP Basic authentication (RFC 7617).
@@ -80,9 +80,17 @@ export interface HttpClientConfig {
   /**
    * The address of the target service, e.g. `http://gateway/order-service`; without a query and
    * without credentials (`user:password@`), which go through `basicAuth`, `tokenProvider` or
-   * `headers`.
+   * `headers`. Required unless `service` gives it.
    */
-  readonly baseUrl: string;
+  readonly baseUrl?: string;
+  /**
+   * The service it calls, a class of `@RemoteService` (`@leyyo/util-remote`): its `baseUrl`,
+   * `timeoutMs`, `retry`, its token (when the client gives neither `tokenProvider` nor
+   * `basicAuth`) and its circuit, one per service whatever client calls it, named after the FQN
+   * of the class. The options of the client win over the service's; the client is named after the
+   * service's `remote`, else its FQN.
+   */
+  readonly service?: AnyClass;
   /**
    * Timeout of every request of this client, the provider's by default: the whole of a try of
    * `request` (until its body is read), the time until the headers of `stream`.
@@ -242,6 +250,50 @@ export function jsonOf(value: unknown): string {
   );
 }
 
+/** A client config with a known `baseUrl`. */
+type ResolvedConfig = HttpClientConfig & { readonly baseUrl: string };
+
+/**
+ * The config of a client with the values of its `service` filled in where the client gives none.
+ * @throws {DeveloperError} `leyyo.http.client.missing-base-url`, `leyyo.util.remote.not-a-service`.
+ */
+function withService(config: HttpClientConfig): ResolvedConfig {
+  const service = config.service === undefined ? undefined : remoteServices.get(config.service);
+  const hasAuth = config.tokenProvider !== undefined || config.basicAuth !== undefined;
+  const token = hasAuth ? undefined : service?.token;
+  const name = config.name ?? service?.remote ?? service?.fqn;
+  const timeoutMs = config.timeoutMs ?? service?.timeoutMs;
+  const retry = config.retry ?? service?.retry;
+  const circuit =
+    config.circuit ??
+    (service?.circuit === undefined ? undefined : { ...service.circuit, name: service.fqn });
+  const baseUrl =
+    config.baseUrl ??
+    (config.service === undefined ? undefined : remoteServices.baseUrlOf(config.service));
+  if (baseUrl === undefined) {
+    throw new DeveloperError(
+      'leyyo.http.client.missing-base-url',
+      service === undefined
+        ? 'An HttpClient needs baseUrl or a service'
+        : `${service.fqn} gives no baseUrl, and neither does the client`,
+      {
+        ...(service === undefined ? {} : { service: service.fqn }),
+        hint: 'baseUrl is the root every path of the client is added to.',
+        fix: 'Give the address on the service, @RemoteService({ baseUrl: () => config.get(XConfig).baseUrl }), or on the client: new HttpClient({ baseUrl }).',
+      },
+    );
+  }
+  return {
+    ...config,
+    baseUrl,
+    ...(name === undefined ? {} : { name }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(retry === undefined ? {} : { retry }),
+    ...(circuit === undefined ? {} : { circuit }),
+    ...(token === undefined ? {} : { tokenProvider: token }),
+  };
+}
+
 /**
  * Calls one target service: `new HttpClient({ baseUrl, timeoutMs, tokenProvider })`, held by an
  * injectable and created once, after the config is loaded. Sends through the provider of the
@@ -253,16 +305,18 @@ export class HttpClient {
   readonly baseUrl: string;
   /** The name of the target in the metrics; `main` when the config gives none. */
   readonly name: string;
-  private readonly _config: HttpClientConfig;
+  private readonly _config: ResolvedConfig;
 
   /**
    * Checks the options.
    * @throws {DeveloperError} `leyyo.http.client.credentials-in-base-url`,
    * `leyyo.http.client.invalid-base-url`, `leyyo.http.client.invalid-options`,
    * `leyyo.http.client.reserved-header`, `leyyo.http.client.conflicting-auth`, `leyyo.http.client.invalid-basic-auth`,
-   * `leyyo.http.client.invalid-retry`.
+   * `leyyo.http.client.invalid-retry`, `leyyo.http.client.missing-base-url`,
+   * `leyyo.util.remote.not-a-service`.
    */
-  constructor(config: HttpClientConfig) {
+  constructor(given: HttpClientConfig) {
+    const config = withService(given);
     if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i.test(config.baseUrl)) {
       // The address is left out of the error: it holds the credentials.
       throw new DeveloperError(

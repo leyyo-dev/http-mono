@@ -274,6 +274,13 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   not match is `HttpClientBodyError`. Errors are those of `HttpClient`, the `@Throws` classes
   revived.
 - `baseUrl` may be a function, read on the first call, after the config is loaded.
+- `@Remote(CatalogService)` takes a service defined once with `@RemoteService` of
+  `@leyyo/util-remote`: its `baseUrl`, token, `timeoutMs`, `retry`, circuit and `remote` name;
+  `@Remote({ service: CatalogService, timeoutMs: 1000 })` gives some of its own over them.
+  `new HttpClient({ service: CatalogService })` does the same for a plain client; the options of
+  the client win, its own `tokenProvider` or `basicAuth` drops the service's token, and every
+  client of the service shares one circuit, named after the FQN of the class. Without `baseUrl`
+  from either side the client is a developer error (`leyyo.http.client.missing-base-url`).
 - `@Timeout(ms)` and `@Duration({ warnMs, errorMs })` of a route win over the client.
   `@Retry({ times, delayMs, maxDelayMs, jitter, methods })` of a route wins over the `retry` of `@Remote`;
   both are the `retry` of `HttpClient` (see Requests): a `GET`, `PUT` or `DELETE` is tried again
@@ -326,8 +333,8 @@ metrics endpoint:
 | `http_client_requests_total`           | `remote`, `method`, `status` |
 | `http_client_request_duration_seconds` | `remote`, `method`           |
 
-`remote` is the client's `name`: the class name of a `@Remote` (`OrderRemote`), the `name` of an
-`HttpClient`'s config, or `main`; never the address. `status` is the status code (`200`, `404`,
+`remote` is the client's `name`: the class name of a `@Remote` (`OrderRemote`), the `remote` name
+(else the FQN) of its `@RemoteService`, the `name` of an `HttpClient`'s config, or `main`; never the address. `status` is the status code (`200`, `404`,
 ...), or `error` when no answer came (timeout, network failure, canceled). The duration runs until
 the answer or the failure, without the retries' waits. Without `@leyyo/app-infra` nothing is
 measured; `@leyyo/http` never depends on it. Tests read the metrics from the recorder of
@@ -427,4 +434,20 @@ As every `HttpClient`: a bearer token through `tokenProvider`, or a header.
   its status (`ServiceUnavailableError`, `BadGatewayError`, `GatewayTimeoutError`; a 500 is
   `InternalServerError`, which `retry` never tries again), and one that cannot be reached or does
   not answer in time is `HttpClientNetworkError` / `HttpClientTimeoutError`. A failed request is not kept; the next call tries again.
+- `oidcTokenExchange(options)` (the options of `oidcClientCredentials`, a required `audience`,
+  and optionally `actorToken`, `subjectToken`, `maxCachedTokens`) is a `tokenProvider` of the
+  OAuth 2.0 token exchange (RFC 8693): the token of the caller (`AUTH_TOKEN` of the active call,
+  written by `@leyyo/security` for a verified caller, or `subjectToken()`) is exchanged for one
+  meant for `audience`, the target service, so a call on behalf of a user passes the target's
+  `SECURITY_JWT_AUDIENCES`. With `actorToken` (usually an `oidcClientCredentials`) the service's
+  own token goes as `actor_token` and the server writes it into `act`, which `@DenyDelegation`
+  and `caller.actorId` of `@leyyo/security` read. The endpoint, its checks, Basic authentication,
+  the lifetimes and the errors are those of `oidcClientCredentials`. Exchanged tokens are kept by
+  a hash of the caller's token, never shared between callers, until `expires_in` minus
+  `earlyRefreshMs`; at most `maxCachedTokens` (10 000), the expired and then the oldest dropped
+  first. A refused exchange is `OidcTokenRefusedError`; there is never a fallback to a token of the
+  service alone. Without a caller's token the call is a developer error
+  (`leyyo.http.oidc.no-subject-token`): work without a caller uses a client with its own token.
+  Per service it goes into `@RemoteService({ token: oidcTokenExchange({ ... }) })`; a service that
+  takes no token gets none.
 - An API key is a header of the client, no code: `headers: { 'Api-Key': key }` (no `X-` prefix).

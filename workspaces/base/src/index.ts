@@ -38,6 +38,7 @@ export {
   oidcClientCredentials,
   type OidcClientCredentialsOptions,
 } from './oidc-client-credentials.ts';
+export { oidcTokenExchange, type OidcTokenExchangeOptions } from './oidc-token-exchange.ts';
 export { HttpClientHost } from './host.ts';
 export {
   MemoryHttpClientProvider,

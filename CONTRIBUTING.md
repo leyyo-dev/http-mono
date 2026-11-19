@@ -50,8 +50,9 @@ standard TC39 decorators, `@leyyo/core` imported first.
   hand it their options, and an event stream's reconnect loop sends with `retry: false` and uses
   the same `isRetryable` and `wait`. The `Retry-After` of an error answer travels with its error in
   a `WeakMap`, never in its params.
-- `httpHookTransport` (the HTTP transport of hooks, leyyo/common-mono `docs/hooks.md`) and
-  `oidcClientCredentials` (a `tokenProvider`) are built on `HttpClient` only, never on a provider;
+- `httpHookTransport` (the HTTP transport of hooks, leyyo/common-mono `docs/hooks.md`),
+  `oidcClientCredentials` and `oidcTokenExchange` (`tokenProvider`s, sharing the token endpoint of
+  `src/oidc-endpoint.ts`) are built on `HttpClient` only, never on a provider;
   requests of their own (the token endpoint) send nothing of the context.
 - `httpHookTransport`'s `consume` sends `mode`, `group` and `instance` with every poll, and `after`
   only for `broadcast`; for `shared` the server keeps the cursor per group. `group` falls back to
