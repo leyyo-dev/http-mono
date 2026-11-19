@@ -7,6 +7,8 @@ import { HttpClientResponseTooLargeError } from './errors/http-client-response-t
 import { HttpClientTimeoutError } from './errors/http-client-timeout.error.ts';
 import type { HttpMethod } from './http-method.ts';
 
+const log = logger.named('leyyo.http.HttpClientProvider');
+
 /** Thresholds a request's duration is compared to; a request at or above one is that kind. */
 export interface DurationThreshold {
   readonly warnMs?: number;
@@ -314,9 +316,10 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
     if (ignored.length === 0) {
       return options;
     }
-    logger
-      .named(`leyyo.http.${this.tech}`)
-      .warn(`${this.tech} options are set by the http client; ignored`, { options: ignored });
+    log.warn(`${this.tech} options are set by the http client; ignored`, {
+      tech: this.tech,
+      options: ignored,
+    });
     return Object.fromEntries(
       Object.entries(options).filter(([key]) => !ignored.includes(key)),
     ) as T;

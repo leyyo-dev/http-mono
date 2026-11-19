@@ -2,6 +2,8 @@ import { Injectable, logger, OnBootstrap, OnShutdown, provider } from '@leyyo/co
 import { HttpClientProvider } from './provider.ts';
 import { remoteEndpoints } from './remote-endpoints.ts';
 
+const log = logger.named('leyyo.http.HttpClientHost');
+
 /**
  * Puts the HTTP clients into the lifecycle: at bootstrap the routes of the remotes go up as client
  * call endpoints; at shutdown the provider closes what it opened (`HttpClientProvider.close`).
@@ -31,9 +33,7 @@ export class HttpClientHost {
     try {
       await sender.close();
     } catch (e) {
-      logger
-        .named('leyyo.http.HttpClientHost')
-        .warn('an http client provider failed to close', e, { provider: sender.label });
+      log.warn('an http client provider failed to close', e, { provider: sender.label });
     }
   }
 }
