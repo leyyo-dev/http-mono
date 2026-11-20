@@ -216,7 +216,7 @@ describe('[4.1] httpHookTransport', () => {
     await stop();
     const shared =
       'http://registry/leyyo/hooks/scheduler.trigger-job' +
-      '?mode=shared&group=billing-service&instance=billing-service-7d9f-x2k';
+      '?mode=shared&group=billing-service&instance=billing-service-7d9f-x2k&ack=on';
     testMatch.same(seen, ['a']);
     assert.ok(fake.sent.length > 1);
     for (const request of fake.sent) {
@@ -480,6 +480,78 @@ describe('[4.1] httpHookTransport', () => {
         option,
       );
     }
+  });
+
+  test('[4.1.18] a shared poll asks for acknowledgement; the items whose handler ran are acknowledged after the batch, a failed one is left to the server', async () => {
+    const fake = server();
+    let polls = 0;
+    fake.answer = (request) => {
+      if (request.method === 'POST') {
+        return json(204);
+      }
+      polls++;
+      return json(
+        200,
+        polls === 1 ? { items: ['ok-1', 'bad', 'ok-2'], ids: ['7', '8', '9'] } : { items: [] },
+      );
+    };
+    const warnings: unknown[][] = [];
+    const proto = Logger.prototype as unknown as { readonly warn: unknown };
+    vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
+      warnings.push(args);
+    });
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+      pollMs: 10,
+      group: 'billing',
+      instance: 'pod-1',
+      handlerRetries: 0,
+    });
+    const stop = await transport.consume('scheduler.trigger-job', (data) =>
+      data === 'bad' ? Promise.reject(new UnauthorizedError()) : Promise.resolve(),
+    );
+    await vi.waitFor(() => {
+      assert.ok(fake.sent.some((r) => r.method === 'POST'));
+    });
+    await stop();
+    const acks = fake.sent.filter((r) => r.method === 'POST');
+    assert.equal(acks.length, 1);
+    assert.equal(acks[0]?.url, 'http://registry/leyyo/hooks/scheduler.trigger-job/ack');
+    testMatch.same(JSON.parse(textOf(acks[0])), {
+      group: 'billing',
+      instance: 'pod-1',
+      ids: ['7', '9'],
+    });
+    assert.ok(
+      warnings.some(
+        (l) => l[0] === 'a hook handler failed; the server gives the item again after its lease',
+      ),
+    );
+  });
+
+  test('[4.1.19] a broadcast poll asks for no acknowledgement; an answer without ids acknowledges nothing', async () => {
+    const fake = server();
+    fake.answer = () => json(200, { items: ['a'], ids: ['1'] });
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+      pollMs: 10,
+      group: 'billing',
+      instance: 'pod-1',
+    });
+    const stopBroadcast = await transport.consume('scheduler.cancel-run', () => Promise.resolve(), {
+      mode: 'broadcast',
+    });
+    await vi.waitFor(() => {
+      assert.ok(fake.sent.length > 1);
+    });
+    await stopBroadcast();
+    assert.ok(fake.sent.every((r) => r.method === 'GET' && !r.url.includes('ack=')));
+    fake.answer = () => json(200, { items: ['a'] });
+    const before = fake.sent.length;
+    const stopShared = await transport.consume('scheduler.trigger-job', () => Promise.resolve());
+    await vi.waitFor(() => {
+      assert.ok(fake.sent.length > before + 1);
+    });
+    await stopShared();
+    assert.ok(fake.sent.slice(before).every((r) => r.method === 'GET'));
   });
 });
 

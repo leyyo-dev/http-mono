@@ -385,17 +385,23 @@ sqls.hook(httpHookTransport(registry), { digestKey });
     (the previous one when the answer has none). The first poll has no `after`.
   - `shared`: the server keeps one cursor per channel and `group`. A poll never sends `after`,
     and the `cursor` of the answer is ignored. The server hands each item to one poll of the
-    group and moves the group's cursor past what it answered; an item answered to one instance is
-    never answered to another (at most once per group: an instance that dies while handling
-    loses its items).
-- The server answers a poll with a `HookPollResponse`, `{ items: unknown[], cursor?: string }`.
+    group and moves the group's cursor past what it answered. The poll asks for acknowledgement
+    (`ack=on`): a server that keeps it answers the delivery `ids` of the items, the transport
+    acknowledges the ones whose handler ran (`POST {path}/{channel}/ack`, `{ group, instance,
+ids }`), and the server gives an item not acknowledged within its lease to another poll of
+    the group: at least once per group, so a handler may see an item twice. A server without it
+    answers no `ids`; then an item answered to one instance is never answered to another (at
+    most once per group: an instance that dies while handling loses its items).
+- The server answers a poll with a `HookPollResponse`, `{ items: unknown[], cursor?: string,
+ids?: string[] }`.
   The handler gets the items one by one, in order. The first poll runs at once, the next one
   `pollMs` after a poll ends. A failed poll is logged (`warn`) and polling goes on; the function
   `consume` gives back stops it. A failing `broadcast` handler is logged (`warn`) and the next
   item goes on. A `shared` item is this instance's only, so a failing handler is tried again
-  `handlerRetries` times (2 by default; waits from 100 ms, doubling, ended by a stop) and an item
-  whose last try fails is logged at `error` as lost: delivery stays at most once per group, as the
-  protocol has no acknowledgement. Stopping cancels the running poll; a `broadcast` consume skips
+  `handlerRetries` times (2 by default; waits from 100 ms, doubling, ended by a stop). An item
+  whose last try fails is not acknowledged, so the server gives it again after its lease (`warn`);
+  on a server without acknowledgement it is logged at `error` as lost. A failed acknowledgement
+  is logged (`warn`): its items may come again. Stopping cancels the running poll; a `broadcast` consume skips
   the rest of the items it got, a `shared` one lets them run (each tried once). It waits for the
   running handlers at most `stopTimeoutMs` (10000 by default); handlers that take longer are left
   running and logged once at `error`, so a stuck handler never holds the shutdown.

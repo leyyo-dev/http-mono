@@ -11,15 +11,32 @@ import type { HttpClient } from './client.ts';
 import { MAX_TIMER_MS } from './provider.ts';
 
 /**
- * The answer of `GET {path}/{channel}?mode=...&group=...&instance=...[&after=<cursor>]`, the poll
- * of `httpHookTransport`'s `consume`: the items of the channel for this poll, oldest first. A
- * `broadcast` poll gets the items written after its `after` and the cursor to ask with next time
- * (without a `cursor` the transport keeps the one it had); a `shared` poll gets the items the
- * server hands to this instance of the group, and its `cursor` is ignored.
+ * The answer of `GET {path}/{channel}?mode=...&group=...&instance=...[&after=<cursor>][&ack=on]`,
+ * the poll of `httpHookTransport`'s `consume`: the items of the channel for this poll, oldest
+ * first. A `broadcast` poll gets the items written after its `after` and the cursor to ask with
+ * next time (without a `cursor` the transport keeps the one it had); a `shared` poll gets the
+ * items the server hands to this instance of the group, and its `cursor` is ignored.
+ *
+ * A `shared` poll with `ack=on` asks for acknowledgement (leyyo/common-mono `docs/hooks.md`,
+ * section 3): a server that keeps it answers `ids`, one per item in the same order, and gives an
+ * item whose id is not acknowledged (`POST {path}/{channel}/ack`) within its lease to another
+ * poll of the group. A server without it answers no `ids`, and every item counts as taken.
  */
 export interface HookPollResponse {
   readonly items: readonly unknown[];
   readonly cursor?: string;
+  /** The delivery id of each item, in the order of `items`; only for an acknowledged poll. */
+  readonly ids?: readonly string[];
+}
+
+/**
+ * The body of `POST {path}/{channel}/ack`: the delivery ids of the items of a `shared` poll whose
+ * handler ran, so the server keeps them from the other instances of the group.
+ */
+export interface HookAckRequest {
+  readonly group: string;
+  readonly instance: string;
+  readonly ids: readonly string[];
 }
 
 /** Options of `httpHookTransport`. */
@@ -48,9 +65,10 @@ export interface HttpHookTransportOptions {
   readonly stopTimeoutMs?: number;
   /**
    * How many times a `shared` consume tries an item again whose handler failed, 2 by default; 0
-   * tries it once. The server hands a `shared` item to one instance and moves the cursor of the
-   * group past it, so an item whose last try fails is lost (logged at `error`). The waits double
-   * from 100 ms and end when the consume stops. A `broadcast` handler is tried once.
+   * tries it once. The waits double from 100 ms and end when the consume stops. An item whose last
+   * try fails is not acknowledged, so a server that keeps acknowledgements gives it to another
+   * poll of the group after its lease; on a server without them it is lost (logged at `error`).
+   * A `broadcast` handler is tried once.
    */
   readonly handlerRetries?: number;
 }
@@ -254,16 +272,28 @@ interface PollQuery {
   readonly instance: string;
 }
 
+/** The delivery ids of an answer, when it has one valid id per item; else none. */
+function idsOf(answer: HookPollResponse): readonly string[] | undefined {
+  const { ids } = answer;
+  return Array.isArray(ids) &&
+    ids.length === answer.items.length &&
+    ids.every((i) => typeof i === 'string')
+    ? ids
+    : undefined;
+}
+
 /**
  * Polls the route at once and then `pollMs` after each poll ends, so polls never overlap. A
  * failed poll is logged and tried again with the same cursor. Only `broadcast` keeps a cursor and
  * sends it as `after`; for `shared` the server keeps it per group.
  *
  * A failing `broadcast` handler is logged (`warn`) and the next item goes on. The items of a
- * `shared` poll were handed to this instance only and the server's cursor is past them, so a
- * failing handler is tried again `handlerRetries` times before the item is logged as lost
- * (`error`), and a stop lets the handlers of the batch that came finish (each tried once) instead
- * of dropping the rest. Gives back what stops it: no poll starts after it, the running one is
+ * `shared` poll were handed to this instance only, so a failing handler is tried again
+ * `handlerRetries` times, and a stop lets the handlers of the batch that came finish (each tried
+ * once) instead of dropping the rest. A `shared` poll asks for acknowledgement (`ack=on`): when
+ * the server answers `ids`, the items whose handler ran are acknowledged after the batch
+ * (`POST {route}/ack`), and an item whose last try failed is left to the server, which gives it to
+ * another poll of the group after its lease; without `ids` such an item is lost (`error`). Gives back what stops it: no poll starts after it, the running one is
  * canceled and awaited, its handlers at most `stopTimeoutMs` (then logged once and left running).
  * Called from a handler of this consume, it stops the polls without waiting for that handler,
  * which would wait for itself; the batch ends as after any stop.
@@ -297,7 +327,11 @@ function poll(
     let body: unknown;
     try {
       const response = await client.get(route, {
-        query: { ...query, after: isBroadcast ? cursor : undefined },
+        query: {
+          ...query,
+          after: isBroadcast ? cursor : undefined,
+          ack: isBroadcast ? undefined : 'on',
+        },
         signal: controller.signal,
       });
       body = response.body;
@@ -317,7 +351,9 @@ function poll(
       return;
     }
     const answer = body as HookPollResponse;
-    for (const item of answer.items) {
+    const ids = isBroadcast ? undefined : idsOf(answer);
+    const done: string[] = [];
+    for (const [index, item] of answer.items.entries()) {
       if (isBroadcast) {
         if (isStopped) {
           return;
@@ -333,21 +369,43 @@ function poll(
         if (stopped.signal.aborted) {
           // A run with an aborted signal would not try the item at all.
           await call(item);
-          continue;
+        } else {
+          await retryTool.run(() => call(item), {
+            times: times.handlerRetries,
+            delayMs: HANDLER_RETRY_DELAY_MS,
+            signal: stopped.signal,
+            onRetry: ({ attempt, error }) => {
+              log.warn('a hook handler failed; the item is tried again', error, {
+                channel,
+                attempt,
+              });
+            },
+          });
         }
-        await retryTool.run(() => call(item), {
-          times: times.handlerRetries,
-          delayMs: HANDLER_RETRY_DELAY_MS,
-          signal: stopped.signal,
-          onRetry: ({ attempt, error }) => {
-            log.warn('a hook handler failed; the item is tried again', error, {
-              channel,
-              attempt,
-            });
-          },
-        });
+        const id = ids?.[index];
+        if (id !== undefined) {
+          done.push(id);
+        }
       } catch (e) {
-        log.error('a hook handler failed; the shared item is lost', e, { channel });
+        if (ids === undefined) {
+          log.error('a hook handler failed; the shared item is lost', e, { channel });
+        } else {
+          log.warn('a hook handler failed; the server gives the item again after its lease', e, {
+            channel,
+          });
+        }
+      }
+    }
+    if (done.length > 0 && query.group !== undefined) {
+      const ack: HookAckRequest = { group: query.group, instance: query.instance, ids: done };
+      try {
+        await client.post(`${route}/ack`, ack);
+      } catch (e) {
+        // The items ran here; the server will give them again after their lease (a duplicate).
+        log.warn('a hook poll could not be acknowledged; its items may come again', e, {
+          channel,
+          items: done.length,
+        });
       }
     }
     if (isBroadcast && typeof answer.cursor === 'string') {

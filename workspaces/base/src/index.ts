@@ -31,6 +31,7 @@ export { OidcTokenRefusedError } from './errors/oidc-token-refused.error.ts';
 export { OidcUntrustedDiscoveryError } from './errors/oidc-untrusted-discovery.error.ts';
 export {
   httpHookTransport,
+  type HookAckRequest,
   type HookPollResponse,
   type HttpHookTransportOptions,
 } from './hook-transport.ts';

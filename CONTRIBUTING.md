@@ -54,8 +54,9 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `oidcClientCredentials` and `oidcTokenExchange` (`tokenProvider`s, sharing the token endpoint of
   `src/oidc-endpoint.ts`) are built on `HttpClient` only, never on a provider;
   requests of their own (the token endpoint) send nothing of the context.
-- `httpHookTransport`'s `consume` sends `mode`, `group` and `instance` with every poll, and `after`
-  only for `broadcast`; for `shared` the server keeps the cursor per group. `group` falls back to
+- `httpHookTransport`'s `consume` sends `mode`, `group` and `instance` with every poll, `after`
+  only for `broadcast` and `ack=on` only for `shared`; for `shared` the server keeps the cursor
+  per group, and the items whose handler ran are acknowledged after the batch. `group` falls back to
   `systemInfo.serviceName` and `instance` to `systemInfo.hostname` of `@leyyo/core`, as in the
   broker transport. A refused `request` rejects with the error the client revives from the body.
 
