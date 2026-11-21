@@ -1,6 +1,7 @@
 # Workspaces
 
 - @leyyo/http - the `http-client` area, `HttpClient`, `httpClients`, remotes
+- @leyyo/http-signers - request signers of cloud providers, `node:crypto` only
 - @leyyo/http-axios - npm > axios
 - @leyyo/http-undici - npm > undici
 - @leyyo/http-got - npm > got
