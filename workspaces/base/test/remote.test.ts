@@ -44,13 +44,13 @@ import {
   HttpClientBodyError,
   HttpClientNetworkError,
   HttpClientResponseTooLargeError,
-  MemoryHttpClientProvider,
   Remote,
   Retry,
   Timeout,
   type HttpClientReply,
   type HttpClientRequest,
 } from '@leyyo/http';
+import { MemoryHttpClientProvider } from '@leyyo/http/testing';
 import { FakeHttpClientProvider } from '@leyyo/http/testing';
 
 const ENCODER = new TextEncoder();

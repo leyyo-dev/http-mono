@@ -41,13 +41,6 @@ export {
 } from './oidc-client-credentials.ts';
 export { oidcTokenExchange, type OidcTokenExchangeOptions } from './oidc-token-exchange.ts';
 export { HttpClientHost } from './host.ts';
-export {
-  MemoryHttpClientProvider,
-  MemoryHttpClientSetup,
-  type MemoryHttpClientHandler,
-  type MemoryHttpClientReply,
-  type MemoryHttpClientSetupOptions,
-} from './memory.ts';
 export { httpClientMetrics, type HttpClientMetrics } from './metrics.ts';
 export {
   DEFAULT_MAX_RESPONSE_BYTES,

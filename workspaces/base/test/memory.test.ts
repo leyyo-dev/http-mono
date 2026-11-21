@@ -2,7 +2,8 @@ import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import { provider } from '@leyyo/core';
-import { HttpClient, MemoryHttpClientProvider } from '@leyyo/http';
+import { HttpClient } from '@leyyo/http';
+import { MemoryHttpClientProvider } from '@leyyo/http/testing';
 
 afterEach(() => {
   provider.$testClear('http-client');

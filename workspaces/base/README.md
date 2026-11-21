@@ -229,7 +229,7 @@ guardSuite(3, '@velo/http-my', () => import('@velo/http-my'));
 
 ## In tests
 
-`MemoryHttpClientProvider` sends every request to a function instead of the network:
+`MemoryHttpClientProvider` of `@leyyo/http/testing` sends every request to a function instead of the network:
 `MemoryHttpClientProvider.create().client({ timeoutMs: 1000 }).handle((request) => reply).attach()`.
 A setup without `.handle(...)` fails at `.attach()` (`leyyo.http.client.no-handler`). The test kit
 (`@leyyo/test`, `remote: true`) points it at its in-memory server, so the remotes of a service call

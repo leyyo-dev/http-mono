@@ -1,5 +1,5 @@
 import { DeveloperError, type ProviderFactory } from '@leyyo/core';
-import { chunkReader } from './chunk-reader.ts';
+import { chunkReader } from '../chunk-reader.ts';
 import {
   HttpClientProvider,
   HttpClientSetup,
@@ -7,7 +7,7 @@ import {
   type HttpClientRequest,
   type HttpClientSetupOptions,
   type HttpClientStreamReply,
-} from './provider.ts';
+} from '../provider.ts';
 
 /**
  * What the handler of the memory provider answers: a reply, its body whole or as chunks (a

@@ -22,10 +22,10 @@ import {
   HttpClientNetworkError,
   HttpClientResponseTooLargeError,
   HttpClientTimeoutError,
-  MemoryHttpClientProvider,
   type HttpClientReply,
   type HttpClientRequest,
 } from '@leyyo/http';
+import { MemoryHttpClientProvider } from '@leyyo/http/testing';
 import { FakeHttpClientProvider } from '@leyyo/http/testing';
 import { CircuitOpenError, circuits } from '@leyyo/util-circuit';
 

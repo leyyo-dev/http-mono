@@ -484,7 +484,7 @@ the tests to the library.
 
 **In NestJS.** `jest.mock` of axios, or nock, or overriding `HttpService` in the testing module.
 
-**What Leyyo offers.** `MemoryHttpClientProvider` sends every request to a function, and the test
+**What Leyyo offers.** `MemoryHttpClientProvider` (`@leyyo/http/testing`) sends every request to a function, and the test
 kit (`@leyyo/test`, `remote: true`) points it at its in-memory server, so a service's remotes call
 the service itself. `FakeHttpClientProvider` of `@leyyo/http/testing` records every request in
 `sent` and answers from `replies`.
