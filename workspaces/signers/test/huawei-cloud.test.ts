@@ -6,9 +6,11 @@ import { huaweiCloudSigner } from '@leyyo/http-signers';
 // The worked example of the AK/SK signing (a VPC query):
 // https://support.huaweicloud.com/intl/en-us/devg-apisign/api-sign-algorithm-002.html . The page
 // gives the canonical request and its hash (b25362e6...) but masks the keys, so [5.1.1] checks
-// the signature against the page's own string to sign with a test secret. [5.1.2] uses the same
-// example as Huawei published it before the keys were masked (AK QTWAOYTTINDUT2QVKYUC, signature
-// 7be66680...); that version is no longer on the page.
+// the signature against the page's own string to sign with a test secret. [5.1.2] and [5.1.4] use
+// signatures made by Huawei's own SDK (`AKSKSigner.sign` of @huaweicloud/huaweicloud-sdk-core
+// 3.1.223) for the same requests, keys and time, so they are independent of this code.
+const SDK_ACCESS_KEY = 'HWAKEXAMPLE0000000001';
+const SDK_SECRET_KEY = 'hwSecretKeyExample0000000000000000000001';
 const DOC_STRING_TO_SIGN = [
   'SDK-HMAC-SHA256',
   '20191115T033655Z',
@@ -33,15 +35,15 @@ describe('[5.1] huaweiCloudSigner', () => {
     });
   });
 
-  test('[5.1.2] gives the signature of the published example', async () => {
+  test('[5.1.2] gives the signature of Huawei SDK for the example of the docs', async () => {
     const signer = huaweiCloudSigner({
-      accessKey: 'QTWAOYTTINDUT2QVKYUC',
-      secretKey: 'MFyfvK41ba2giqM7Uio6PznpdUKGpownRZlmVmHc',
+      accessKey: SDK_ACCESS_KEY,
+      secretKey: SDK_SECRET_KEY,
       now: NOW,
     });
     assert.equal(
       (await signer(DOC_REQUEST))['Authorization'],
-      'SDK-HMAC-SHA256 Access=QTWAOYTTINDUT2QVKYUC, SignedHeaders=content-type;host;x-sdk-date, Signature=7be6668032f70418fcc22abc52071e57aff61b84a1d2381bb430d6870f4f6ebe',
+      `SDK-HMAC-SHA256 Access=${SDK_ACCESS_KEY}, SignedHeaders=content-type;host;x-sdk-date, Signature=eae7e2fa42cd7b97e3c9acb7602913ad98f88a05fa8d365da6a79081f7734de9`,
     );
   });
 
@@ -58,6 +60,27 @@ describe('[5.1] huaweiCloudSigner', () => {
     assert.match(
       headers['Authorization'] ?? '',
       /SignedHeaders=content-type;host;x-sdk-content-sha256;x-sdk-date;x-security-token,/,
+    );
+  });
+
+  test('[5.1.4] gives the signature of Huawei SDK for a JSON body and an encoded path', async () => {
+    const signer = huaweiCloudSigner({
+      accessKey: SDK_ACCESS_KEY,
+      secretKey: SDK_SECRET_KEY,
+      now: NOW,
+    });
+    const headers = await signer({
+      method: 'POST',
+      url: 'https://smsapi.cn-north-4.myhuaweicloud.com/v1/projects/p%201/messages',
+      headers: { 'Content-Type': 'application/json' },
+      body: new TextEncoder().encode(
+        JSON.stringify({ to: '+8613500000000', text: 'Hello, dünya' }),
+      ),
+      isStreamBody: false,
+    });
+    assert.equal(
+      headers['Authorization'],
+      `SDK-HMAC-SHA256 Access=${SDK_ACCESS_KEY}, SignedHeaders=content-type;host;x-sdk-date, Signature=45010893f39c6457556a31cd215aa6aced6d8f1e9a5cc80925cc1e8e486ec696`,
     );
   });
 });
