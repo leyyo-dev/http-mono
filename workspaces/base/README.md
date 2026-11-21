@@ -224,7 +224,7 @@ Run the shared tests in the provider's own tests:
 import { guardSuite, httpClientSuite } from '@leyyo/http/testing';
 
 httpClientSuite(1, (client) => MyProvider.create().client(client).attach());
-guardSuite(3, '@acme/http-my', () => import('@acme/http-my'));
+guardSuite(3, '@velo/http-my', () => import('@velo/http-my'));
 ```
 
 ## In tests
