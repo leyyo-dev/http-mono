@@ -10,8 +10,10 @@ import {
   Fqn,
   Input,
   Output,
+  parseInput,
   provider,
   testResets,
+  ValidationError,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { contract, Get, HttpApi, Path, Throws } from '@leyyo/common-http';
@@ -121,5 +123,28 @@ describe('[9.2] errors across services', () => {
       message: 'Order order-1042 is locked',
       params: { orderId: 'order-1042' },
     });
+  });
+  test('[9.2.2] an input the service refuses comes back as a ValidationError with the paths of its items', async () => {
+    @Remote({ baseUrl: 'http://gw/orders-api', timeoutMs: 1000 })
+    class OrdersRemote extends OrdersApi {}
+
+    // The service's input pipeline refuses the call: a ValidationError is no HTTP class.
+    serve(() => {
+      const refused = (() => {
+        try {
+          parseInput({ id: 'o-1', total: 'many' }, OrderDto);
+        } catch (e) {
+          return e as ValidationError;
+        }
+        throw new Error('the input was taken');
+      })();
+      return FakeHttpClientProvider.reply(422, refused.toPublicJSON());
+    });
+    const failed = await testTool.rejectionOf(() => new OrdersRemote().one({ orderId: 'o' }));
+    assert.ok(failed instanceof ValidationError);
+    testMatch.same(
+      failed.items.map((i) => i.params['path']),
+      ['$.total'],
+    );
   });
 });

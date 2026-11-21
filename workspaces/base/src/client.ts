@@ -1,6 +1,7 @@
 import type { AnyClass, BaseError } from '@leyyo/core';
 import {
   attachGuard,
+  BaseError as BaseErrorClass,
   config,
   correlation,
   DeveloperError,
@@ -1085,10 +1086,10 @@ async function errorBodyOf(
 
 /**
  * The error of an error status: the error the service answered when its class is known here and
- * has that status (`EmailTakenError`), otherwise the class of the status. The body goes to
- * `sensitive`.
+ * has that status (`EmailTakenError`, also one that is no HTTP class, such as `ValidationError`
+ * with its items), otherwise the class of the status. The body goes to `sensitive`.
  */
-function statusError(reply: HttpClientReply, params: ErrorParams): HttpError {
+function statusError(reply: HttpClientReply, params: ErrorParams): BaseError {
   let body: unknown;
   try {
     body = decodeBody('GET', reply, params);
@@ -1098,7 +1099,12 @@ function statusError(reply: HttpClientReply, params: ErrorParams): HttpError {
   const StatusClass = httpErrorRegistry.find(reply.status);
   if (StatusClass !== undefined && publicErrorGuard.is(body)) {
     const revived = publicErrorGuard.revive(body);
-    if (revived instanceof StatusClass) {
+    // A class of its own with the answer's status counts as much as an HTTP class: a
+    // `ValidationError` (422) keeps the paths of its items. A plain `BaseError` (a class unknown
+    // here) never does.
+    const isOwnClass =
+      revived.constructor !== BaseErrorClass && revived.params['$status'] === reply.status;
+    if (revived instanceof StatusClass || isOwnClass) {
       revived.params = {
         ...revived.params,
         durationMs: params['durationMs'],
