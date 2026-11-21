@@ -1,5 +1,6 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { Readable } from 'node:stream';
 import {
   asl,
   BadRequestError,
@@ -24,6 +25,7 @@ import {
   HttpClientTimeoutError,
   type HttpClientReply,
   type HttpClientRequest,
+  type SignableRequest,
 } from '@leyyo/http';
 import { MemoryHttpClientProvider } from '@leyyo/http/testing';
 import { FakeHttpClientProvider } from '@leyyo/http/testing';
@@ -788,5 +790,91 @@ describe('[1.10] shutdown', () => {
     // Without a provider there is nothing to close.
     provider.$testClear('http-client');
     await new HttpClientHost().close();
+  });
+});
+
+describe('[1.11] request signer', () => {
+  test('[1.11.1] signer sees the method, the URL with its query, the headers and the encoded body; its headers are sent', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    const seen: SignableRequest[] = [];
+    const client = new HttpClient({
+      baseUrl: 'http://ses',
+      headers: { 'X-Date': 'old' },
+      shouldSendCorrelationId: false,
+      signer: (request) => {
+        seen.push(request);
+        return { Authorization: 'TC3-HMAC-SHA256 Signature=abc', 'x-date': 'new' };
+      },
+    });
+    await client.post('/send', { a: 1 }, { query: { b: '2' } });
+    assert.ok(seen[0]);
+    assert.equal(seen[0].method, 'POST');
+    assert.equal(seen[0].url, 'http://ses/send?b=2');
+    assert.equal(seen[0].headers['Content-Type'], 'application/json');
+    assert.equal(seen[0].headers['Authorization'], undefined);
+    assert.equal(seen[0].isStreamBody, false);
+    assert.equal(new TextDecoder().decode(seen[0].body), '{"a":1}');
+    const sent = fake.sent[0]?.headers ?? {};
+    assert.equal(sent['Authorization'], 'TC3-HMAC-SHA256 Signature=abc');
+    assert.equal(sent['x-date'], 'new');
+    assert.equal(sent['X-Date'], undefined);
+  });
+
+  test('[1.11.2] every try is signed again', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    const replies = [503];
+    fake.answer = () =>
+      Promise.resolve({ status: replies.shift() ?? 200, headers: {}, body: new Uint8Array() });
+    let calls = 0;
+    const client = new HttpClient({
+      baseUrl: 'http://x',
+      retry: { times: 2, delayMs: 1 },
+      signer: () => ({ Authorization: `Sig ${String(++calls)}` }),
+    });
+    await client.get('/a');
+    assert.equal(calls, 2);
+    assert.equal(fake.sent[0]?.headers['Authorization'], 'Sig 1');
+    assert.equal(fake.sent[1]?.headers['Authorization'], 'Sig 2');
+  });
+
+  test('[1.11.3] shouldSendToken: false leaves the signature out; a stream body is not given', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    const seen: SignableRequest[] = [];
+    const client = new HttpClient({
+      baseUrl: 'http://x',
+      signer: (request) => {
+        seen.push(request);
+        return { Authorization: 'Sig' };
+      },
+    });
+    await client.get('/a', { shouldSendToken: false });
+    assert.equal(seen.length, 0);
+    assert.equal(fake.sent[0]?.headers['Authorization'], undefined);
+    await client.post('/b', Readable.from([new Uint8Array([1])]));
+    assert.ok(seen[0]);
+    assert.equal(seen[0].isStreamBody, true);
+    assert.equal(seen[0].body, undefined);
+  });
+
+  test('[1.11.4] signer with tokenProvider, or a signer that gives the correlation header, is a developer error', async () => {
+    assert.equal(
+      testTool.codeOf(
+        () =>
+          new HttpClient({
+            baseUrl: 'http://x',
+            tokenProvider: () => 't',
+            signer: () => ({}),
+          }),
+      ),
+      'leyyo.http.client.conflicting-auth',
+    );
+    FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    await assert.rejects(
+      new HttpClient({
+        baseUrl: 'http://x',
+        signer: () => ({ 'Correlation-Id': 'x' }),
+      }).get('/a'),
+      testMatch.error({ code: 'leyyo.http.client.reserved-header' }),
+    );
   });
 });

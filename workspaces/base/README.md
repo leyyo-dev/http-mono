@@ -116,6 +116,22 @@ Only the application attaches; a second client with a taken name is
     shouldSendCorrelationId: false,
   });
   ```
+- `signer` signs every request for a third party whose authorization is neither a bearer token
+  nor Basic credentials (AWS SigV4, Tencent TC3, Azure HMAC, iyzico `IYZWSv2`, Huawei WSSE, ...).
+  It is called before every try (a retry is signed again, with a fresh timestamp) with the
+  method, the full URL with its query, the headers as sent (without `Authorization`,
+  `Content-Type` already set) and the encoded body (`undefined` for a stream, with
+  `isStreamBody`), and gives back the headers to add, `Authorization` among them; a header it
+  gives replaces one of the same name in any case. A client has one of `tokenProvider`,
+  `basicAuth` and `signer` (a developer error otherwise); `shouldSendToken: false` leaves the
+  signature out, and a signer cannot give the correlation header.
+  ```ts
+  new HttpClient({
+    baseUrl: 'https://ses.tencentcloudapi.com',
+    shouldSendCorrelationId: false,
+    signer: (request) => tc3.sign(request, credentials()),
+  });
+  ```
 - The context fields marked `propagate` go in the W3C `baggage` header (`propagation` of
   `@leyyo/core`), after the request's own entries; `shouldPropagate` turns it on or off and follows
   `shouldSendCorrelationId` when it is not given, so a third-party client sends neither.

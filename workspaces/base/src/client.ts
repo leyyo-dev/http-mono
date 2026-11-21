@@ -66,6 +66,32 @@ export interface BasicCredentials {
 export type BasicAuthProvider = () =>
   BasicCredentials | undefined | Promise<BasicCredentials | undefined>;
 
+/**
+ * A request as it goes out, handed to a `RequestSigner` before each try: the method, the full
+ * URL with its query, the headers (without `Authorization`) and the encoded body.
+ */
+export interface SignableRequest {
+  readonly method: HttpMethod;
+  /** The full URL with its query, as sent. */
+  readonly url: string;
+  /** The headers as sent, without `Authorization`; `Content-Type` is set already. */
+  readonly headers: Readonly<Record<string, string>>;
+  /** The encoded body; `undefined` without a body or when it is a stream (`isStreamBody`). */
+  readonly body?: Uint8Array;
+  /** Whether the body is a stream, sent as it comes and not known to the signer. */
+  readonly isStreamBody: boolean;
+}
+
+/**
+ * Signs a request for a provider whose authorization is not a bearer token or Basic credentials
+ * (AWS SigV4, Tencent TC3, Azure HMAC, iyzico `IYZWSv2`, Huawei WSSE, ...): gives the headers to
+ * add, `Authorization` among them, called again for every try so a timestamp is always fresh.
+ * A header it gives replaces one of the same name (in any case).
+ */
+export type RequestSigner = (
+  request: SignableRequest,
+) => Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>;
+
 /** A value of the query; a list is written once per item, `undefined` and `null` are left out. */
 export type QueryValue =
   string | number | boolean | null | undefined | readonly (string | number | boolean)[];
@@ -122,7 +148,15 @@ export interface HttpClientConfig {
    * `tokenProvider`.
    */
   readonly basicAuth?: BasicCredentials | BasicAuthProvider;
-  /** Sends the `Authorization` header of `tokenProvider` or `basicAuth`; `true` by default. */
+  /**
+   * Signs every request, for a third party with its own scheme in `Authorization` or in other
+   * headers; not together with `tokenProvider` or `basicAuth`.
+   */
+  readonly signer?: RequestSigner;
+  /**
+   * Sends the `Authorization` header of `tokenProvider` or `basicAuth` and the headers of
+   * `signer`; `true` by default.
+   */
   readonly shouldSendToken?: boolean;
   /** Sends the correlation id of the active context; `true` by default. */
   readonly shouldSendCorrelationId?: boolean;
@@ -260,7 +294,10 @@ type ResolvedConfig = HttpClientConfig & { readonly baseUrl: string };
  */
 function withService(config: HttpClientConfig): ResolvedConfig {
   const service = config.service === undefined ? undefined : remoteServices.get(config.service);
-  const hasAuth = config.tokenProvider !== undefined || config.basicAuth !== undefined;
+  const hasAuth =
+    config.tokenProvider !== undefined ||
+    config.basicAuth !== undefined ||
+    config.signer !== undefined;
   const token = hasAuth ? undefined : service?.token;
   const name = config.name ?? service?.remote ?? service?.fqn;
   const timeoutMs = config.timeoutMs ?? service?.timeoutMs;
@@ -348,14 +385,17 @@ export class HttpClient {
     if (config.retry !== undefined) {
       httpRetry.check(config.retry);
     }
-    if (config.tokenProvider !== undefined && config.basicAuth !== undefined) {
+    const authKinds = [config.tokenProvider, config.basicAuth, config.signer].filter(
+      (i) => i !== undefined,
+    );
+    if (authKinds.length > 1) {
       throw new DeveloperError(
         'leyyo.http.client.conflicting-auth',
-        'Give either tokenProvider or basicAuth; both write the Authorization header',
+        'Give one of tokenProvider, basicAuth or signer; each writes the Authorization header',
         {
           baseUrl: config.baseUrl,
-          hint: 'A request carries one Authorization header, so a client authenticates either with a bearer token or with Basic credentials.',
-          fix: 'Keep one of them: new HttpClient({ baseUrl, tokenProvider: oidcClientCredentials({ ... }) }) for a token, or new HttpClient({ baseUrl, basicAuth: () => credentials }) for Basic; for both kinds of target, use two clients.',
+          hint: 'A request carries one Authorization header, so a client authenticates with a bearer token, Basic credentials or a signature, one of them.',
+          fix: 'Keep one of them: new HttpClient({ baseUrl, tokenProvider: oidcClientCredentials({ ... }) }) for a token, new HttpClient({ baseUrl, basicAuth: () => credentials }) for Basic, new HttpClient({ baseUrl, signer }) for a signature; for several kinds of target, use several clients.',
         },
       );
     }
@@ -718,13 +758,15 @@ export class HttpClient {
       this._envThreshold(env);
     const headers = await this._headers(options);
     const body = await encodeBody(options.body, headers);
+    const url = withQuery(target, options.query);
+    await this._sign(method, url, headers, body, options);
     const startedAt = performance.now();
     return {
       sender,
       call: { method, url: target },
       request: {
         method,
-        url: withQuery(target, options.query),
+        url,
         headers,
         timeoutMs,
         maxResponseBytes:
@@ -798,6 +840,54 @@ export class HttpClient {
       }
     }
     return headers;
+  }
+
+  /**
+   * Adds the headers of the client's `signer`, unless the request sends no token.
+   * @throws {DeveloperError} `leyyo.http.client.reserved-header` for a signer that gives the
+   * correlation header.
+   */
+  private async _sign(
+    method: HttpMethod,
+    url: string,
+    headers: Record<string, string>,
+    body: Uint8Array | AsyncIterable<Uint8Array> | undefined,
+    options: HttpRequestOptions,
+  ): Promise<void> {
+    const { signer } = this._config;
+    const shouldSendToken = options.shouldSendToken ?? this._config.shouldSendToken ?? true;
+    if (signer === undefined || !shouldSendToken) {
+      return;
+    }
+    const isStreamBody = body !== undefined && !(body instanceof Uint8Array);
+    const signed = await signer({
+      method,
+      url,
+      headers: { ...headers },
+      ...(body instanceof Uint8Array ? { body } : {}),
+      isStreamBody,
+    });
+    const correlationName = correlation.header?.toLowerCase();
+    for (const [name, value] of Object.entries(signed)) {
+      const lower = name.toLowerCase();
+      if (lower === correlationName) {
+        throw new DeveloperError(
+          'leyyo.http.client.reserved-header',
+          `${name} is written by the client (the context); a signer cannot give it`,
+          {
+            header: name,
+            hint: 'The correlation header comes from the active context; a signer gives its signature headers and Authorization only.',
+            fix: 'Leave the correlation header out of what the signer returns; sign it from request.headers when the scheme needs it.',
+          },
+        );
+      }
+      for (const existing of Object.keys(headers)) {
+        if (existing.toLowerCase() === lower) {
+          Reflect.deleteProperty(headers, existing);
+        }
+      }
+      headers[name] = value;
+    }
   }
 
   /** The value of `Authorization`: `Bearer` of the token or `Basic` of the credentials. */

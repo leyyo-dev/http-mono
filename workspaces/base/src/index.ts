@@ -13,6 +13,8 @@ export {
   type HttpResponse,
   type HttpStreamResponse,
   type QueryValue,
+  type RequestSigner,
+  type SignableRequest,
   type TokenProvider,
 } from './client.ts';
 export { HttpClientDefaultConfig } from './config/http-client-default.config.ts';
