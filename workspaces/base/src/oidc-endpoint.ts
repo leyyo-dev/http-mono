@@ -54,16 +54,39 @@ const MIN_LIFETIME_MS = 30_000;
 const MAX_LIFETIME_MS = 24 * 60 * 60 * 1000;
 /** Hosts of the machine itself, where `http` stays on it. */
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
-
 /**
  * The token endpoint of an OpenID Connect server as the token providers use it: its discovery,
  * the checks of its address, and the grant posted to it. Not exported from the package.
  */
-class OidcEndpointImpl {
+export interface OidcEndpoint {
   /**
    * Checks the options given in code; `name` is the provider's (`oidcClientCredentials`).
    * @throws {DeveloperError} `leyyo.http.oidc.invalid-options`.
    */
+  check(options: OidcEndpointOptions, name: string): void;
+  /**
+   * The token endpoint: `tokenUrl`, or discovered from the issuer.
+   * @throws {DeveloperError} `leyyo.http.oidc.insecure-url`.
+   * @throws {OidcAnswerError} without a `token_endpoint`.
+   * @throws {OidcUntrustedDiscoveryError} when the document cannot be trusted.
+   */
+  tokenUrlOf(options: OidcEndpointOptions): Promise<string>;
+  /**
+   * Posts a grant (`grant_type` and its fields, with `scope` and `audience` of the options) and
+   * reads the token of the answer; a 4xx is `OidcTokenRefusedError`, a 5xx keeps the class of its
+   * status, and an endpoint that cannot be reached keeps its own error. `expires_in` is taken
+   * between 30 seconds and 24 hours (5 minutes without it), `earlyRefreshMs` at most half of it.
+   * @throws {OidcAnswerError} without an `access_token`.
+   * @see RFC 6749 2.3.1
+   */
+  grant(
+    tokenUrl: string,
+    options: OidcEndpointOptions,
+    fields: Readonly<Record<string, string>>,
+  ): Promise<GrantedToken>;
+}
+
+class OidcEndpointImpl implements OidcEndpoint {
   check(options: OidcEndpointOptions, name: string): void {
     const invalid = (option: string, message: string, hint: string, fix: string): DeveloperError =>
       new DeveloperError('leyyo.http.oidc.invalid-options', message, { option, hint, fix });
@@ -115,12 +138,6 @@ class OidcEndpointImpl {
     }
   }
 
-  /**
-   * The token endpoint: `tokenUrl`, or discovered from the issuer.
-   * @throws {DeveloperError} `leyyo.http.oidc.insecure-url`.
-   * @throws {OidcAnswerError} without a `token_endpoint`.
-   * @throws {OidcUntrustedDiscoveryError} when the document cannot be trusted.
-   */
   async tokenUrlOf(options: OidcEndpointOptions): Promise<string> {
     if (options.tokenUrl !== undefined) {
       this._checkSecure(options.tokenUrl, 'tokenUrl');
@@ -130,14 +147,6 @@ class OidcEndpointImpl {
     return this._discover(options.issuer ?? '', options.tokenOrigins ?? []);
   }
 
-  /**
-   * Posts a grant (`grant_type` and its fields, with `scope` and `audience` of the options) and
-   * reads the token of the answer; a 4xx is `OidcTokenRefusedError`, a 5xx keeps the class of its
-   * status, and an endpoint that cannot be reached keeps its own error. `expires_in` is taken
-   * between 30 seconds and 24 hours (5 minutes without it), `earlyRefreshMs` at most half of it.
-   * @throws {OidcAnswerError} without an `access_token`.
-   * @see RFC 6749 2.3.1
-   */
   async grant(
     tokenUrl: string,
     options: OidcEndpointOptions,
@@ -282,4 +291,4 @@ class OidcEndpointImpl {
 }
 
 /** The token endpoint of an OpenID Connect server, for the token providers of the package. */
-export const oidcEndpoint = new OidcEndpointImpl();
+export const oidcEndpoint: OidcEndpoint = new OidcEndpointImpl();
