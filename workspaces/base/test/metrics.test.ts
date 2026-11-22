@@ -45,8 +45,8 @@ afterEach(async () => {
   await testResets.$testRun();
 });
 
-describe('[3.1] metrics', () => {
-  test('[3.1.1] requests are counted by remote, method and status; no answer is error', async () => {
+describe('metrics', () => {
+  test('[http-t168] requests are counted by remote, method and status; no answer is error', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
     const fake = FakeHttpClientProvider.create().attach();

@@ -8,8 +8,8 @@ afterEach(async () => {
   await testResets.$testRun();
 });
 
-describe('[6.1] httpClients', () => {
-  test('[6.1.1] keeps the attached clients by name; get, find and list', () => {
+describe('httpClients', () => {
+  test('[http-t117] keeps the attached clients by name; get, find and list', () => {
     const panel = new HttpClient({ name: 'panel', baseUrl: 'http://panel.local' }).attach();
     const main = new HttpClient({ baseUrl: 'http://main.local' }).attach();
     assert.equal(httpClients.get('panel'), panel);
@@ -18,7 +18,7 @@ describe('[6.1] httpClients', () => {
     testMatch.same(httpClients.list(), [panel, main]);
   });
 
-  test('[6.1.2] a missing name and a taken one are developer errors; attaching again is no change', () => {
+  test('[http-t118] a missing name and a taken one are developer errors; attaching again is no change', () => {
     const panel = new HttpClient({ name: 'panel', baseUrl: 'http://panel.local' }).attach();
     assert.equal(panel.attach(), panel);
     assert.equal(
@@ -33,7 +33,7 @@ describe('[6.1] httpClients', () => {
     );
   });
 
-  test('[6.1.3] clients that are not attached stay out; the reset forgets the attached ones', async () => {
+  test('[http-t119] clients that are not attached stay out; the reset forgets the attached ones', async () => {
     new HttpClient({ name: 'loose', baseUrl: 'http://loose.local' });
     new HttpClient({ name: 'kept', baseUrl: 'http://kept.local' }).attach();
     testMatch.same(

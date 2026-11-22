@@ -8,14 +8,14 @@ afterEach(() => {
   provider.$testClear('http-client');
 });
 
-describe('[2.1] undici provider', () => {
-  test('[2.1.1] native is the agent of the options', () => {
+describe('undici provider', () => {
+  test('[http-t233] native is the agent of the options', () => {
     const created = UndiciProvider.create().undici({ connections: 2 }).attach();
     assert.ok(created.native instanceof undici.Agent);
     assert.equal(created.tech, 'undici');
   });
 
-  test('[2.1.2] the host closes the agent at shutdown; a closed agent takes no request', async () => {
+  test('[http-t234] the host closes the agent at shutdown; a closed agent takes no request', async () => {
     const created = UndiciProvider.create().attach();
     await new HttpClientHost().close();
     assert.equal(created.native.closed, true);

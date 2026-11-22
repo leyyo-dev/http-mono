@@ -9,8 +9,8 @@ afterEach(() => {
   provider.$testClear('http-client');
 });
 
-describe('[5.1] MemoryHttpClientProvider', () => {
-  test('[5.1.1] every request goes to the handler, and its reply comes back', async () => {
+describe('MemoryHttpClientProvider', () => {
+  test('[http-t166] every request goes to the handler, and its reply comes back', async () => {
     const seen: string[] = [];
     MemoryHttpClientProvider.create()
       .client({ timeoutMs: 100 })
@@ -29,7 +29,7 @@ describe('[5.1] MemoryHttpClientProvider', () => {
     testMatch.same(seen, ['GET http://orders/orders-api/orders/1']);
   });
 
-  test('[5.1.2] a setup without a handler fails at attach', () => {
+  test('[http-t167] a setup without a handler fails at attach', () => {
     assert.throws(
       () => MemoryHttpClientProvider.create().attach(),
       testMatch.error({ code: 'leyyo.http.client.no-handler' }),

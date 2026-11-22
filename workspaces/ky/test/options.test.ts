@@ -8,8 +8,8 @@ afterEach(() => {
   logger.$testReset();
 });
 
-describe('[2.1] ky provider', () => {
-  test('[2.1.1] options Leyyo sets are ignored with a warning', () => {
+describe('ky provider', () => {
+  test('[http-t203] options Leyyo sets are ignored with a warning', () => {
     const lines = logger.$testCapture();
     const created = KyProvider.create().ky({ retry: 5, redirect: 'manual' }).attach();
     assert.equal(typeof created.native.get, 'function');
@@ -19,7 +19,7 @@ describe('[2.1] ky provider', () => {
     );
   });
 
-  test('[2.1.2] re-exports ky', () => {
+  test('[http-t204] re-exports ky', () => {
     assert.equal(typeof ky.create, 'function');
   });
 });

@@ -17,8 +17,8 @@ const signer = alibabaCloudSigner({
   nonce: () => '3156853299f313e23d1673dc12e1703d',
 });
 
-describe('[4.1] alibabaCloudSigner', () => {
-  test('[4.1.1] signs the RunInstances example of the docs', async () => {
+describe('alibabaCloudSigner', () => {
+  test('[http-t205] signs the RunInstances example of the docs', async () => {
     const headers = await signer({
       method: 'POST',
       url: 'https://ecs.cn-shanghai.aliyuncs.com/?RegionId=cn-shanghai&ImageId=win2019_1809_x64_dtc_zh-cn_40G_alibase_20230811.vhd',
@@ -36,7 +36,7 @@ describe('[4.1] alibabaCloudSigner', () => {
     });
   });
 
-  test('[4.1.2] signs content-type and the security token; a new nonce per request', async () => {
+  test('[http-t206] signs content-type and the security token; a new nonce per request', async () => {
     let count = 0;
     const tokenSigner = alibabaCloudSigner({
       accessKeyId: 'id',
@@ -64,7 +64,7 @@ describe('[4.1] alibabaCloudSigner', () => {
     );
   });
 
-  test('[4.1.3] a stream body is a developer error', async () => {
+  test('[http-t207] a stream body is a developer error', async () => {
     const error = await testTool.rejectionOf(() =>
       signer({ method: 'POST', url: 'https://ecs.aliyuncs.com/', headers: {}, isStreamBody: true }),
     );

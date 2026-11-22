@@ -243,14 +243,12 @@ export interface HttpClientSuiteOptions {
   readonly streamsUploads?: boolean;
 }
 
-/** Runs the shared tests as file `file` of the provider's tests. */
+/** Runs the shared tests (`_file`, the number of the test file, is kept for the callers). */
 export function httpClientSuite(
-  file: number,
+  _file: number,
   attach: (options: HttpClientOptions) => HttpClientProvider,
   options: HttpClientSuiteOptions = {},
 ): void {
-  const id = (suite: number, test?: number): string =>
-    `[${String(file)}.${String(suite)}${test === undefined ? '' : `.${String(test)}`}]`;
   const server = createServer((request, response) => {
     // A request the client gave up on (an upload it broke off) fails its read here; its answer
     // is cut, never an unhandled rejection.
@@ -280,8 +278,8 @@ export function httpClientSuite(
     await close(other);
   });
 
-  describe(`${id(1)} requests`, () => {
-    test(`${id(1, 1)} sends the method, the path below baseUrl and the query`, async () => {
+  describe(`requests`, () => {
+    test(`[http-t40] sends the method, the path below baseUrl and the query`, async () => {
       const res = await client.get<Echo>('/echo', {
         query: { limit: 10, status: ['open', 'closed'], skipped: undefined },
       });
@@ -290,7 +288,7 @@ export function httpClientSuite(
       assert.equal(res.body.url, '/api/echo?limit=10&status=open&status=closed');
     });
 
-    test(`${id(1, 2)} sends a body as JSON, a string as text and bytes as they are`, async () => {
+    test(`[http-t41] sends a body as JSON, a string as text and bytes as they are`, async () => {
       const json = await client.post<Echo>('echo', { title: 'one' });
       assert.equal(json.body.body, '{"title":"one"}');
       assert.equal(json.body.headers['content-type'], 'application/json');
@@ -301,7 +299,7 @@ export function httpClientSuite(
       assert.equal(bytes.body.headers['content-type'], 'application/octet-stream');
     });
 
-    test(`${id(1, 3)} sends the correlation id of the context and the token`, async () => {
+    test(`[http-t42] sends the correlation id of the context and the token`, async () => {
       const withToken = new HttpClient({
         baseUrl: `${origin}/api`,
         tokenProvider: () => Promise.resolve('secret'),
@@ -323,8 +321,8 @@ export function httpClientSuite(
     });
   });
 
-  describe(`${id(2)} answers`, () => {
-    test(`${id(2, 1)} reads JSON, text and bytes by the content type; empty is undefined`, async () => {
+  describe(`answers`, () => {
+    test(`[http-t43] reads JSON, text and bytes by the content type; empty is undefined`, async () => {
       assert.equal((await client.get('/text')).body, 'plain');
       testMatch.same([...(await client.get<Uint8Array>('/bytes')).body], [1, 2, 3]);
       const empty = await client.get('/empty');
@@ -333,23 +331,23 @@ export function httpClientSuite(
       assert.equal((await client.head('/echo')).body, undefined);
     });
 
-    test(`${id(2, 2)} adds the duration and its kind to the headers`, async () => {
+    test(`[http-t44] adds the duration and its kind to the headers`, async () => {
       const res = await client.get('/slow', { durationThreshold: { warnMs: 50, errorMs: 5000 } });
       assert.ok(Number(res.headers[DURATION_HEADER_KEY]) >= 100);
       assert.equal(res.headers[DURATION_KIND_HEADER_KEY], 'warn');
       assert.equal(res.headers['content-type'], 'application/json');
     });
 
-    test(`${id(2, 3)} a body that cannot be read is HttpClientBodyError`, async () => {
+    test(`[http-t45] a body that cannot be read is HttpClientBodyError`, async () => {
       await assert.rejects(client.get('/broken'), HttpClientBodyError);
     });
   });
 
-  describe(`${id(4)} streams`, () => {
+  describe(`streams`, () => {
     const text = (chunks: readonly Uint8Array[]): string =>
       chunks.map((c) => new TextDecoder().decode(c)).join('');
 
-    test(`${id(4, 1)} gives the body as it comes; the time limit runs until the headers`, async () => {
+    test(`[http-t46] gives the body as it comes; the time limit runs until the headers`, async () => {
       const started = performance.now();
       const answer = await client.stream('GET', '/stream', { timeoutMs: 50 });
       assert.equal(answer.status, 200);
@@ -364,7 +362,7 @@ export function httpClientSuite(
       assert.ok(firstAt < 90);
     });
 
-    test(`${id(4, 2)} an error status is thrown like a request's; headers too late time out`, async () => {
+    test(`[http-t47] an error status is thrown like a request's; headers too late time out`, async () => {
       await assert.rejects(client.stream('GET', '/locked'), SuiteLockedError);
       await assert.rejects(
         client.stream('GET', '/slow', { timeoutMs: 30 }),
@@ -372,7 +370,7 @@ export function httpClientSuite(
       );
     });
 
-    test(`${id(4, 3)} a connection that breaks while reading is HttpClientNetworkError`, async () => {
+    test(`[http-t48] a connection that breaks while reading is HttpClientNetworkError`, async () => {
       const answer = await client.stream('GET', '/stream-break');
       const read = async (): Promise<void> => {
         for await (const chunk of answer.body) {
@@ -382,7 +380,7 @@ export function httpClientSuite(
       await assert.rejects(read(), HttpClientNetworkError);
     });
 
-    test(`${id(4, 4)} breaking off the loop ends the request`, async () => {
+    test(`[http-t49] breaking off the loop ends the request`, async () => {
       streams.isClosed = false;
       const answer = await client.stream('GET', '/stream-endless');
       for await (const chunk of answer.body) {
@@ -397,7 +395,7 @@ export function httpClientSuite(
       );
     });
 
-    test(`${id(4, 5)} a connection that breaks before the body is read never ends the process; reading throws`, async () => {
+    test(`[http-t50] a connection that breaks before the body is read never ends the process; reading throws`, async () => {
       const answer = await client.stream('GET', '/stream-break');
       // The break comes 20 ms after the headers, while nobody reads the body.
       await testTool.settle(100);
@@ -421,8 +419,8 @@ export function httpClientSuite(
     });
   });
 
-  describe(`${id(5)} uploads`, () => {
-    test(`${id(5, 1)} a body stream goes out as it comes, as octet-stream`, async () => {
+  describe(`uploads`, () => {
+    test(`[http-t51] a body stream goes out as it comes, as octet-stream`, async () => {
       uploads.isSecondMade = false;
       uploads.wasFirstEarly = false;
       async function* body(): AsyncGenerator<Uint8Array> {
@@ -437,8 +435,8 @@ export function httpClientSuite(
     });
   });
 
-  describe(`${id(3)} errors`, () => {
-    test(`${id(3, 1)} an error status is the class of that status, the body sensitive`, async () => {
+  describe(`errors`, () => {
+    test(`[http-t52] an error status is the class of that status, the body sensitive`, async () => {
       const error: unknown = await testTool.rejectionOf(client.get('/missing'));
       assert.ok(error instanceof NotFoundError);
       const { params, sensitive } = error;
@@ -447,7 +445,7 @@ export function httpClientSuite(
       assert.equal(sensitive['body'], 'no such order');
     });
 
-    test(`${id(3, 2)} a known error of the service is revived; an unknown one is not`, async () => {
+    test(`[http-t53] a known error of the service is revived; an unknown one is not`, async () => {
       const locked: unknown = await testTool.rejectionOf(client.get('/locked'));
       assert.ok(locked instanceof SuiteLockedError);
       assert.equal(locked.params['orderId'], 7);
@@ -456,7 +454,7 @@ export function httpClientSuite(
       assert.equal(stranger.name, 'ConflictError');
     });
 
-    test(`${id(3, 3)} a timeout is HttpClientTimeoutError`, async () => {
+    test(`[http-t54] a timeout is HttpClientTimeoutError`, async () => {
       const error: unknown = await testTool.rejectionOf(client.get('/slow', { timeoutMs: 30 }));
       assert.ok(error instanceof HttpClientTimeoutError);
       testMatch.like(error.params, {
@@ -466,7 +464,7 @@ export function httpClientSuite(
       });
     });
 
-    test(`${id(3, 4)} a server that cannot be reached is HttpClientNetworkError`, async () => {
+    test(`[http-t55] a server that cannot be reached is HttpClientNetworkError`, async () => {
       const closed = createServer();
       const address = await listen(closed);
       await close(closed);
@@ -474,7 +472,7 @@ export function httpClientSuite(
       await assert.rejects(nowhere.get('/x'), HttpClientNetworkError);
     });
 
-    test(`${id(3, 5)} a canceled request is HttpClientCanceledError`, async () => {
+    test(`[http-t56] a canceled request is HttpClientCanceledError`, async () => {
       const controller = new AbortController();
       const pending = client.get('/slow', { signal: controller.signal });
       setTimeout(() => {
@@ -483,7 +481,7 @@ export function httpClientSuite(
       await assert.rejects(pending, HttpClientCanceledError);
     });
 
-    test(`${id(3, 6)} the services of the answer stay with the revived error`, async () => {
+    test(`[http-t57] the services of the answer stay with the revived error`, async () => {
       const locked: unknown = await testTool.rejectionOf(client.get('/locked'));
       testMatch.same(errorServices.find(locked as SuiteLockedError), [
         'stock-service',
@@ -491,7 +489,7 @@ export function httpClientSuite(
       ]);
     });
 
-    test(`${id(3, 7)} a signal shared by many requests keeps no listener of a finished one`, async () => {
+    test(`[http-t58] a signal shared by many requests keeps no listener of a finished one`, async () => {
       const controller = new AbortController();
       const before = getEventListeners(controller.signal, 'abort').length;
       for (let index = 0; index < 3; index++) {
@@ -506,8 +504,8 @@ export function httpClientSuite(
     });
   });
 
-  describe(`${id(7)} limits`, () => {
-    test(`${id(7, 1)} a body over maxResponseBytes is HttpClientResponseTooLargeError; one within it is read`, async () => {
+  describe(`limits`, () => {
+    test(`[http-t59] a body over maxResponseBytes is HttpClientResponseTooLargeError; one within it is read`, async () => {
       const bytes = await client.get('/large', { maxResponseBytes: 2048 });
       assert.equal((bytes.body as Uint8Array).byteLength, 2048);
       const failed = await testTool.rejectionOf(() =>
@@ -521,7 +519,7 @@ export function httpClientSuite(
       });
     });
 
-    test(`${id(7, 2)} a body without a Content-Length and without an end is cut at the limit`, async () => {
+    test(`[http-t60] a body without a Content-Length and without an end is cut at the limit`, async () => {
       larges.isClosed = false;
       const limited = new HttpClient({ baseUrl: `${origin}/api`, maxResponseBytes: 64 * 1024 });
       await assert.rejects(
@@ -536,7 +534,7 @@ export function httpClientSuite(
       );
     });
 
-    test(`${id(7, 3)} the body of an error status of a stream is read within the time limit`, async () => {
+    test(`[http-t61] the body of an error status of a stream is read within the time limit`, async () => {
       const started = performance.now();
       await assert.rejects(
         client.stream('GET', '/error-endless', { timeoutMs: 100 }),
@@ -545,7 +543,7 @@ export function httpClientSuite(
       assert.ok(performance.now() - started < 1000);
     });
 
-    test(`${id(7, 4)} timeoutMs limits a request as a whole: a body that drips past it is HttpClientTimeoutError`, async () => {
+    test(`[http-t62] timeoutMs limits a request as a whole: a body that drips past it is HttpClientTimeoutError`, async () => {
       const started = performance.now();
       const failed = await testTool.rejectionOf(() => client.get('/drip', { timeoutMs: 200 }));
       assert.ok(failed instanceof HttpClientTimeoutError);
@@ -553,7 +551,7 @@ export function httpClientSuite(
       assert.ok(performance.now() - started < 1000);
     });
 
-    test(`${id(7, 5)} a stream silent for streamIdleTimeoutMs is HttpClientTimeoutError and ends the request`, async () => {
+    test(`[http-t63] a stream silent for streamIdleTimeoutMs is HttpClientTimeoutError and ends the request`, async () => {
       silents.isClosed = false;
       const answer = await client.stream('GET', '/stream-silent', { streamIdleTimeoutMs: 100 });
       const chunks: Uint8Array[] = [];
@@ -578,8 +576,8 @@ export function httpClientSuite(
     });
   });
 
-  describe(`${id(6)} redirects`, () => {
-    test(`${id(6, 1)} a redirect is the answer, never followed to another host`, async () => {
+  describe(`redirects`, () => {
+    test(`[http-t64] a redirect is the answer, never followed to another host`, async () => {
       redirects.hits = 0;
       const withToken = new HttpClient({
         baseUrl: `${origin}/api`,
@@ -601,8 +599,8 @@ export function httpClientSuite(
     });
   });
 
-  describe(`${id(8)} failures nobody waits for`, () => {
-    test(`${id(8, 1)} a stream canceled before its body is read never ends the process; reading throws HttpClientCanceledError`, async () => {
+  describe(`failures nobody waits for`, () => {
+    test(`[http-t65] a stream canceled before its body is read never ends the process; reading throws HttpClientCanceledError`, async () => {
       const controller = new AbortController();
       const answer = await client.stream('GET', '/stream-endless', { signal: controller.signal });
       controller.abort();
@@ -616,7 +614,7 @@ export function httpClientSuite(
       assert.ok(failed instanceof HttpClientCanceledError, String(failed));
     });
 
-    test(`${id(8, 2)} an upload that stalls before the headers is HttpClientTimeoutError within timeoutMs`, async () => {
+    test(`[http-t66] an upload that stalls before the headers is HttpClientTimeoutError within timeoutMs`, async () => {
       const stalled = (): AsyncIterable<Uint8Array> => ({
         [Symbol.asyncIterator]: () => ({
           next: () => new Promise<IteratorResult<Uint8Array>>(() => undefined),
@@ -633,7 +631,7 @@ export function httpClientSuite(
       }
     });
 
-    test(`${id(8, 3)} an upload whose source fails is HttpClientNetworkError and never ends the process`, async () => {
+    test(`[http-t67] an upload whose source fails is HttpClientNetworkError and never ends the process`, async () => {
       async function* failing(): AsyncGenerator<Uint8Array> {
         yield new TextEncoder().encode('a');
         await testTool.settle(20);
@@ -647,7 +645,7 @@ export function httpClientSuite(
       assert.ok(streamed instanceof HttpClientNetworkError, String(streamed));
     });
 
-    test(`${id(8, 4)} a signal shared by retried requests keeps no listener of a finished one`, async () => {
+    test(`[http-t68] a signal shared by retried requests keeps no listener of a finished one`, async () => {
       const controller = new AbortController();
       const before = getEventListeners(controller.signal, 'abort').length;
       for (let index = 0; index < 3; index++) {
@@ -661,7 +659,7 @@ export function httpClientSuite(
       assert.equal(getEventListeners(controller.signal, 'abort').length, before);
     });
 
-    test(`${id(8, 5)} a stream dropped unread ends its request once it is collected; one read to its end is no longer watched`, async () => {
+    test(`[http-t69] a stream dropped unread ends its request once it is collected; one read to its end is no longer watched`, async () => {
       silents.isClosed = false;
       const answer = await client.stream('GET', '/stream-silent');
       assert.equal(answer.status, 200);

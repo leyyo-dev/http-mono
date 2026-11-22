@@ -44,6 +44,10 @@ const res = await orders.get<Order>(`/orders/${orderId}`, { query: { expand: 'li
 else is in the base, so a seventh library is a small class (`HttpClientProvider` and
 `HttpClientSetup`).
 
+**http-u16** http-t38, http-t233, http-t201, http-t203, http-t232, http-t200, http-t79
+
+**http-e235** http-t39, http-t202, http-t204
+
 ## The same time and size limits with every library
 
 **Situation.** "Timeout 5 seconds" means an idle socket for axios, the headers only for ky, and
@@ -71,6 +75,12 @@ for await (const chunk of answer.body) { ... }
 - A too large answer fails as `HttpClientResponseTooLargeError` (502) without being read whole.
 - A half-open connection under a stream ends as `HttpClientTimeoutError` instead of waiting
   forever; a stream body that nobody reads to the end frees its connection once it is collected.
+
+**http-u17** http-t78, http-t102, http-t104, http-t106, http-t108
+
+**http-e236** http-t105, http-t109, http-t110
+
+**http-d237** http-t76, http-t103, http-t107
 
 ## No redirects, no credentials in the address, no token to another host
 
@@ -104,6 +114,12 @@ new HttpClient({
 - A caller that wants to follow a redirect checks the target and sends it with a client of its
   own: a decision in the code, not a library default.
 
+**http-u18** http-t77, http-t81, http-t88, http-t89
+
+**http-e238** http-t72, http-t90
+
+**http-d239** http-t74, http-t75, http-t91
+
 ## The call's context on every outgoing request
 
 **Situation.** Service A handles a request and calls B and C. The logs of B and C must show the same
@@ -130,6 +146,10 @@ new HttpClient({
 - Traces and logs connect across services without code at the call site.
 - A third-party client sends neither the id nor the baggage with one flag.
 - The token is asked for every try, so a retry after a refresh sends the new one.
+
+**http-u19** http-t83, http-t86, http-t87
+
+**http-e240** http-t84, http-t85
 
 ## Retries that are safe by default
 
@@ -163,6 +183,12 @@ await orders.post('/orders', order, {
 - A `Retry-After` longer than `maxDelayMs` ends the tries instead of holding the caller.
 - One retry implementation for the client, `@Remote`, `@Retry` and the event streams' reconnects.
 
+**http-u20** http-t93, http-t94, http-t96, http-t100
+
+**http-e241** http-t97, http-t98
+
+**http-d242** http-t95, http-t99
+
 ## A circuit breaker on a client or a `@Remote` (2026-11-18)
 
 **Situation.** A downstream service is down for minutes. Every request waits for its timeout,
@@ -190,6 +216,8 @@ const stock = new HttpClient({
 - A 4xx never counts: a wrong request does not cut the service off.
 - Each try of a retry goes through the circuit, and an open circuit is never tried again.
 - Clients of one `name` share one circuit in the process.
+
+**http-u21** http-t101
 
 ## Errors from another service come back as their classes
 
@@ -220,6 +248,10 @@ try {
 - Params from another service are cleaned of prototype keys (`__proto__`, `constructor`,
   `prototype`) at any depth before they reach an object.
 - Every error carries `method`, `url`, `status`, `durationMs` and `durationKind`.
+
+**http-u22** http-t80, http-t121, http-t122
+
+**http-e243** http-t111
 
 ## Calling a service through its contract: `@Remote`
 
@@ -259,6 +291,12 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
 - A route of `@Version(2)` names its version in `Accept` and `Content-Type`; a server without it
   answers 406 or 415, revived as `UnacceptableVersionError` / `UnsupportedVersionError`.
 
+**http-u23** http-t169, http-t170, http-t171, http-t175, http-t180, http-t120
+
+**http-e244** http-t174, http-t177, http-t193
+
+**http-d245** http-t178, http-t182
+
 ## Event streams that reconnect, typed
 
 **Situation.** Service A follows B's order feed over server-sent events. Connections break, pods
@@ -285,6 +323,10 @@ for await (const order of orders.feed({})) {
   a silent hang (`streamIdleTimeoutMs`).
 - An `error` event is thrown as its revived error class.
 - An event or line over 1 MiB fails without reconnecting; breaking off the loop ends the request.
+
+**http-u24** http-t183, http-t184, http-t185, http-t190, http-t194
+
+**http-e246** http-t186, http-t187, http-t192
 
 ## Service-to-service tokens: `oidcClientCredentials`
 
@@ -322,6 +364,12 @@ const registry = new HttpClient({
 
 **Why it is shaped this way.** Only `client_secret_basic` is supported; a server that takes the
 secret only in the body is not.
+
+**http-u25** http-t146, http-t147, http-t148, http-t152
+
+**http-e247** http-t149, http-t155, http-t158
+
+**http-d248** http-t156, http-t157
 
 ## Calls on behalf of the user: `oidcTokenExchange`
 
@@ -368,6 +416,33 @@ export class StockService {}
 **Why it is shaped this way.** The token providers stay in `@leyyo/http` because they fetch the
 token over HTTP; `@leyyo/util-remote` holds only their type (the user, 2026-11-19).
 
+**http-u26** http-t161, http-t162, http-t163
+
+**http-e249** http-t165
+
+**http-d250** http-t164
+
+## Signed requests for cloud APIs: `signer`
+
+**Situation.** A service calls Tencent Cloud, AWS, Azure, Alibaba Cloud or Huawei Cloud directly.
+Each wants its own signature over the method, the path, the query, some headers and the body, with
+a fresh time and nonce, and the vendor SDK is heavy and brings its own HTTP client.
+
+**What Leyyo offers.** `signer` on an `HttpClient` is called before every try with the method, the
+URL with its query, the headers and the encoded body; the headers it gives are sent.
+`@leyyo/http-signers` has signers for TC3, AWS SigV4, Azure HMAC, Alibaba Cloud, Huawei Cloud
+AK/SK and Huawei WSSE, on `node:crypto` only, each checked against the provider's own example.
+
+**Why.** Signing is the only part these APIs add; the limits, retries, errors and metrics stay
+those of every client. Credentials are read on every request, so a rotated secret needs no new
+client, and they never appear in an error.
+
+**http-u27** http-t113, http-t114, http-t229, http-t214, http-t208, http-t221, http-t222
+
+**http-e251** http-t115, http-t231, http-t213
+
+**http-d252** http-t116, http-t216, http-t219
+
 ## Each called service defined once: `@RemoteService`
 
 **Situation.** The `orders` service of Velo calls `catalog` from a contract client and from a
@@ -413,6 +488,10 @@ const catalog = new HttpClient({ service: CatalogService });
 core (the user, 2026-11-19): HTTP and gRPC call the same services, and the core stays slim. The
 token providers stay with the transport that fetches the token (`oidcClientCredentials` here).
 
+**http-u28** http-t195, http-t196, http-t197
+
+**http-d253** http-t198, http-t199
+
 ## Slow calls marked and measured
 
 **Situation.** A downstream call usually takes 50 ms. Some days it takes two seconds and the team
@@ -433,6 +512,8 @@ error. `httpClientMetrics` counts `http_client_requests_total` and
 - `remote` is the client's name, never its address, so the labels stay bounded.
 - Metrics show once `@leyyo/app-infra` is imported; `@leyyo/http` never depends on it.
 
+**http-u29** http-t175, http-t168
+
 ## Client call endpoints reported to the hub
 
 **Situation.** An architect wants a map of which service calls which route of which other service,
@@ -451,6 +532,10 @@ with the path the other service serves (`/order-service/orders/:orderId`) and th
   and calls that really happened.
 - Calls made with a bare `HttpClient` have no template and are not reported, so the map has no
   noise of raw URLs.
+
+**http-u30** http-t123, http-t124, http-t125
+
+**http-e254** http-t126
 
 ## Hooks over HTTP: `httpHookTransport`
 
@@ -477,6 +562,10 @@ sqls.hook(httpHookTransport(registry), { digestKey });
 most once per group; a failing handler is tried again `handlerRetries` times and then logged as
 lost.
 
+**http-u31** http-t127, http-t128, http-t130, http-t134, http-t135, http-t137
+
+**http-e255** http-t138, http-t139, http-t141
+
 ## Tests without the network
 
 **Situation.** A service's tests call other services. Mocking axios per test is brittle and ties
@@ -499,6 +588,10 @@ fake.replies = [FakeHttpClientProvider.reply(201, { id: 1 })];
 - Tests do not depend on the library the provider uses.
 - A handler may answer a body as chunks, so streams are tested too.
 
+**http-u32** http-t166
+
+**http-d256** http-t167
+
 ## Request hooks as middleware (planned, todo [8])
 
 **Situation.** A team wants to log, sign or rewrite every outgoing request in one place.
@@ -512,6 +605,8 @@ provider. Not available yet.
 **What it will bring.**
 
 - One middleware model for incoming and outgoing calls.
+
+**http-u33**
 
 ## Signed requests and raw answers (planned, todo [10])
 
@@ -529,6 +624,8 @@ drivers of leyyo/graphdb-mono move onto `HttpClient`. Not available yet.
 
 - The drivers get the same limits, metrics and providers as every other client.
 
+**http-u34**
+
 ## At parity with NestJS
 
 Some features work about as well in Nest, natively or with a well-known package, and need no story
@@ -540,3 +637,9 @@ of their own:
 - API keys as a client header (`headers: { 'Api-Key': key }`).
 - Closing the provider's own pool (the undici `Agent`) at shutdown (`HttpClientHost`), as Nest's
   `onModuleDestroy`.
+
+**http-u35** http-t82, http-t171, http-t117, http-t234
+
+**http-e257** http-t112, http-t119
+
+**http-d258** http-t118

@@ -7,8 +7,8 @@ import { huaweiWsseSigner } from '@leyyo/http-signers';
 // https://support.huaweicloud.com/intl/en-us/api-msgsms/sms_05_0046.html (Nonce and Created of
 // its examples) and its Java sample (https://support.huaweicloud.com/intl/en-us/devg-msgsms/sms_04_0002.html):
 // base64 of the raw SHA-256 of nonce + created + secret.
-describe('[6.1] huaweiWsseSigner', () => {
-  test('[6.1.1] gives the WSSE authorization and the X-WSSE token', async () => {
+describe('huaweiWsseSigner', () => {
+  test('[http-t227] gives the WSSE authorization and the X-WSSE token', async () => {
     const signer = huaweiWsseSigner({
       appKey: 'ARBRz4bAXoFgEH7o4Ew308eXc1RA',
       appSecret: () => 'app-secret',
@@ -30,7 +30,7 @@ describe('[6.1] huaweiWsseSigner', () => {
     });
   });
 
-  test('[6.1.2] the default nonce is new for every request, letters and digits only', async () => {
+  test('[http-t228] the default nonce is new for every request, letters and digits only', async () => {
     const signer = huaweiWsseSigner({ appKey: 'key', appSecret: 'secret' });
     const request = {
       method: 'POST' as const,

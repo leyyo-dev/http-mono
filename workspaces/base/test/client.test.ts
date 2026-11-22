@@ -37,8 +37,8 @@ afterEach(() => {
   config.$testReset();
 });
 
-describe('[1.1] client options', () => {
-  test('[1.1.1] baseUrl is an http(s) address without a query', () => {
+describe('client options', () => {
+  test('[http-t72] baseUrl is an http(s) address without a query', () => {
     assert.equal(
       testTool.codeOf(() => new HttpClient({ baseUrl: 'gateway/orders' })),
       'leyyo.http.client.invalid-base-url',
@@ -50,7 +50,7 @@ describe('[1.1] client options', () => {
     assert.equal(new HttpClient({ baseUrl: 'https://gw/orders/' }).baseUrl, 'https://gw/orders');
   });
 
-  test('[1.1.2] timeouts and thresholds are positive integers', () => {
+  test('[http-t73] timeouts and thresholds are positive integers', () => {
     assert.equal(
       testTool.codeOf(() => new HttpClient({ baseUrl: 'http://gw', timeoutMs: 0 })),
       'leyyo.http.client.invalid-options',
@@ -65,7 +65,7 @@ describe('[1.1] client options', () => {
     );
   });
 
-  test('[1.1.3] Authorization and Correlation-Id are never set by hand', () => {
+  test('[http-t74] Authorization and Correlation-Id are never set by hand', () => {
     assert.equal(
       testTool.codeOf(
         () => new HttpClient({ baseUrl: 'http://gw', headers: { authorization: 'x' } }),
@@ -74,7 +74,7 @@ describe('[1.1] client options', () => {
     );
   });
 
-  test('[1.1.4] a baseUrl with credentials is refused, without showing them', () => {
+  test('[http-t75] a baseUrl with credentials is refused, without showing them', () => {
     for (const baseUrl of [
       'http://user:s3cret@gw/orders',
       'https://s3cret@gw',
@@ -88,8 +88,8 @@ describe('[1.1] client options', () => {
   });
 });
 
-describe('[1.2] requests', () => {
-  test('[1.2.1] a request needs a provider and a timeout', async () => {
+describe('requests', () => {
+  test('[http-t76] a request needs a provider and a timeout', async () => {
     const client = new HttpClient({ baseUrl: 'http://gw' });
     await assert.rejects(client.get('/a'), DeveloperError);
     FakeHttpClientProvider.create().attach();
@@ -101,7 +101,7 @@ describe('[1.2] requests', () => {
     );
   });
 
-  test('[1.2.2] the path is below baseUrl, never an address of its own', async () => {
+  test('[http-t77] the path is below baseUrl, never an address of its own', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw/orders' });
     await client.get('lines/1');
@@ -122,7 +122,7 @@ describe('[1.2] requests', () => {
     );
   });
 
-  test('[1.2.3] the timeout of the request wins over the client and the provider', async () => {
+  test('[http-t78] the timeout of the request wins over the client and the provider', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     await new HttpClient({ baseUrl: 'http://gw' }).get('/a');
     await new HttpClient({ baseUrl: 'http://gw', timeoutMs: 50 }).get('/a');
@@ -133,7 +133,7 @@ describe('[1.2] requests', () => {
     );
   });
 
-  test('[1.2.4] anything else a provider throws is a network error', async () => {
+  test('[http-t79] anything else a provider throws is a network error', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     fake.answer = () => Promise.reject(new TypeError('socket hang up'));
     const error: unknown = await testTool.rejectionOf(
@@ -147,7 +147,7 @@ describe('[1.2] requests', () => {
     });
   });
 
-  test('[1.2.5] an unknown error status is a plain HttpError with that status', async () => {
+  test('[http-t80] an unknown error status is a plain HttpError with that status', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     fake.answer = () => Promise.resolve({ status: 418, headers: {}, body: new Uint8Array() });
     await assert.rejects(
@@ -159,7 +159,7 @@ describe('[1.2] requests', () => {
     );
   });
 
-  test('[1.2.6] the url of an error never carries the query, whatever the provider put', async () => {
+  test('[http-t81] the url of an error never carries the query, whatever the provider put', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw' });
     const query = { token: 's3cret' };
@@ -172,7 +172,7 @@ describe('[1.2] requests', () => {
     assert.equal((failed as HttpClientNetworkError).params['url'], 'http://gw/a');
   });
 
-  test('[1.2.7] a bigint of a JSON body goes as its decimal text, a date as ISO 8601', async () => {
+  test('[http-t82] a bigint of a JSON body goes as its decimal text, a date as ISO 8601', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     // Velo: a branch's ledger entry, past 2^53.
     await new HttpClient({ baseUrl: 'http://gw' }).post('/ledger', {
@@ -189,8 +189,8 @@ describe('[1.2] requests', () => {
   });
 });
 
-describe('[1.3] correlation header', () => {
-  test('[1.3.1] goes under the name of CORRELATION_HEADER, which is then reserved', async () => {
+describe('correlation header', () => {
+  test('[http-t83] goes under the name of CORRELATION_HEADER, which is then reserved', async () => {
     config.load({ sources: [testTool.source({ CORRELATION_HEADER: 'X-Request-Id' })] });
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw' });
@@ -209,7 +209,7 @@ describe('[1.3] correlation header', () => {
     );
   });
 
-  test('[1.3.2] CORRELATION=off sends none and frees the old name', async () => {
+  test('[http-t84] CORRELATION=off sends none and frees the old name', async () => {
     config.load({ sources: [testTool.source({ CORRELATION: 'off' })] });
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw', headers: { 'Correlation-Id': 'own' } });
@@ -220,7 +220,7 @@ describe('[1.3] correlation header', () => {
     assert.ok(!Object.values(fake.sent[0].headers).includes('run-2'));
   });
 
-  test('[1.3.3] the name given in code wins over the environment', async () => {
+  test('[http-t85] the name given in code wins over the environment', async () => {
     config.load({ sources: [testTool.source({ CORRELATION_HEADER: 'X-Request-Id' })] });
     correlation.configure({ header: 'Trace-Id' });
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
@@ -237,8 +237,8 @@ const tenant = defineAslRules<{ tenantId: string }>('test.http.Tenant', {
   tenantId: { type: 'leyyo.core.PlainText', propagate: true },
 });
 
-describe('[1.4] propagation', () => {
-  test("[1.4.1] the propagated fields go in the baggage header, after the request's own entries", async () => {
+describe('propagation', () => {
+  test("[http-t86] the propagated fields go in the baggage header, after the request's own entries", async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw' });
     await asl.$test({}, async () => {
@@ -250,7 +250,7 @@ describe('[1.4] propagation', () => {
     assert.equal(fake.sent[1]?.headers['baggage'], 'other=1,test.http.Tenant.tenantId=%22t-5%22');
   });
 
-  test('[1.4.2] a client without the correlation id sends no baggage either, unless asked', async () => {
+  test('[http-t87] a client without the correlation id sends no baggage either, unless asked', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     await asl.$test({}, async () => {
       tenant.set('tenantId', 't-6');
@@ -266,8 +266,8 @@ describe('[1.4] propagation', () => {
   });
 });
 
-describe('[1.5] basic authentication', () => {
-  test('[1.5.1] basicAuth sends Authorization: Basic of user:password in UTF-8', async () => {
+describe('basic authentication', () => {
+  test('[http-t88] basicAuth sends Authorization: Basic of user:password in UTF-8', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     await new HttpClient({
       baseUrl: 'http://druid',
@@ -279,7 +279,7 @@ describe('[1.5] basic authentication', () => {
     );
   });
 
-  test('[1.5.2] a function is read for every request; undefined sends none', async () => {
+  test('[http-t89] a function is read for every request; undefined sends none', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     let calls = 0;
     const client = new HttpClient({
@@ -296,7 +296,7 @@ describe('[1.5] basic authentication', () => {
     assert.equal(fake.sent[1]?.headers['Authorization'], undefined);
   });
 
-  test('[1.5.3] shouldSendToken: false leaves the credentials out', async () => {
+  test('[http-t90] shouldSendToken: false leaves the credentials out', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const credentials = { user: 'u', password: 'p' };
     await new HttpClient({ baseUrl: 'http://x', basicAuth: credentials }).get('/a', {
@@ -311,7 +311,7 @@ describe('[1.5] basic authentication', () => {
     assert.equal(fake.sent[1]?.headers['Authorization'], undefined);
   });
 
-  test('[1.5.4] tokenProvider with basicAuth, or a user with a colon, is a developer error', async () => {
+  test('[http-t91] tokenProvider with basicAuth, or a user with a colon, is a developer error', async () => {
     assert.equal(
       testTool.codeOf(
         () =>
@@ -339,7 +339,7 @@ describe('[1.5] basic authentication', () => {
     );
   });
 
-  test('[1.5.5] Authorization stays reserved with basicAuth', () => {
+  test('[http-t92] Authorization stays reserved with basicAuth', () => {
     assert.equal(
       testTool.codeOf(
         () =>
@@ -354,7 +354,7 @@ describe('[1.5] basic authentication', () => {
   });
 });
 
-describe('[1.6] retries', () => {
+describe('retries', () => {
   const status = (code: number, headers: Record<string, string> = {}): HttpClientReply => ({
     status: code,
     headers,
@@ -368,7 +368,7 @@ describe('[1.6] retries', () => {
     };
   };
 
-  test('[1.6.1] retry of the client tries GET, PUT, DELETE again on 502, 503, 504 and failures; POST goes once', async () => {
+  test('[http-t93] retry of the client tries GET, PUT, DELETE again on 502, 503, 504 and failures; POST goes once', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw', retry: { times: 3, delayMs: 1 } });
     answers(fake, [status(502), new TypeError('socket hang up'), status(504)]);
@@ -385,7 +385,7 @@ describe('[1.6] retries', () => {
     assert.equal(fake.sent.length, 11);
   });
 
-  test('[1.6.2] retry of the request wins over the client; false sends once', async () => {
+  test('[http-t94] retry of the request wins over the client; false sends once', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw' });
     answers(fake, [status(503)]);
@@ -397,7 +397,7 @@ describe('[1.6] retries', () => {
     assert.equal(fake.sent.length, 3);
   });
 
-  test('[1.6.3] a retry of POST or PATCH must name the method', async () => {
+  test('[http-t95] a retry of POST or PATCH must name the method', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw' });
     await assert.rejects(
@@ -412,7 +412,7 @@ describe('[1.6] retries', () => {
     assert.equal(fake.sent.length, 2);
   });
 
-  test('[1.6.4] Retry-After of the answer is waited instead of the delay; a longer one than maxDelayMs ends the tries', async () => {
+  test('[http-t96] Retry-After of the answer is waited instead of the delay; a longer one than maxDelayMs ends the tries', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     // A delay of a minute would outlast the test; Retry-After: 0 goes again at once.
     const client = new HttpClient({ baseUrl: 'http://gw', retry: { times: 1, delayMs: 60_000 } });
@@ -427,7 +427,7 @@ describe('[1.6] retries', () => {
     assert.equal(fake.sent.length, 5);
   });
 
-  test('[1.6.5] other errors, a body that is a stream and a canceled wait are not tried again', async () => {
+  test('[http-t97] other errors, a body that is a stream and a canceled wait are not tried again', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw', retry: { times: 2, delayMs: 1 } });
     answers(fake, [status(400)]);
@@ -453,7 +453,7 @@ describe('[1.6] retries', () => {
     assert.equal(fake.sent.length, 3);
   });
 
-  test('[1.6.6] stream tries again until the headers came', async () => {
+  test('[http-t98] stream tries again until the headers came', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'http://gw', retry: { times: 1, delayMs: 1 } });
     answers(fake, [status(503)]);
@@ -461,7 +461,7 @@ describe('[1.6] retries', () => {
     assert.equal(fake.sent.length, 2);
   });
 
-  test('[1.6.7] times are 1 to 10, delays positive integers, methods not empty', () => {
+  test('[http-t99] times are 1 to 10, delays positive integers, methods not empty', () => {
     const of = (retry: object): string | undefined =>
       testTool.codeOf(
         () => new HttpClient({ baseUrl: 'http://gw', retry: retry as { times: number } }),
@@ -473,7 +473,7 @@ describe('[1.6] retries', () => {
     assert.equal(of({ times: 1, maxDelayMs: 1.5 }), 'leyyo.http.client.invalid-options');
   });
 
-  test('[1.6.8] the waits are fully jittered by default; jitter is checked with the client', async () => {
+  test('[http-t100] the waits are fully jittered by default; jitter is checked with the client', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const random = vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
@@ -496,7 +496,7 @@ describe('[1.6] retries', () => {
     assert.equal(of({ times: 1, jitter: 'half' }), 'leyyo.util.retry.invalid-options');
   });
 
-  test('[1.6.9] a circuit fails requests at once after too many server failures; a 4xx never counts', async () => {
+  test('[http-t101] a circuit fails requests at once after too many server failures; a 4xx never counts', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({
       baseUrl: 'http://gw',
@@ -518,8 +518,8 @@ describe('[1.6] retries', () => {
   });
 });
 
-describe('[1.7] response size', () => {
-  test('[1.7.1] maxResponseBytes of the request, the client or the provider limits the body; 10 MiB by default', async () => {
+describe('response size', () => {
+  test('[http-t102] maxResponseBytes of the request, the client or the provider limits the body; 10 MiB by default', async () => {
     const fake = FakeHttpClientProvider.create()
       .client({ timeoutMs: 1000, maxResponseBytes: 8 })
       .attach();
@@ -550,7 +550,7 @@ describe('[1.7] response size', () => {
     assert.equal(DEFAULT_MAX_RESPONSE_BYTES, 10 * 1024 * 1024);
   });
 
-  test('[1.7.2] maxResponseBytes is a positive integer', () => {
+  test('[http-t103] maxResponseBytes is a positive integer', () => {
     for (const maxResponseBytes of [0, -1, 1.5]) {
       assert.equal(
         testTool.codeOf(() => new HttpClient({ baseUrl: 'http://a', maxResponseBytes })),
@@ -560,8 +560,8 @@ describe('[1.7] response size', () => {
   });
 });
 
-describe('[1.8] time limits', () => {
-  test('[1.8.1] timeoutMs ends a try whose provider never answers; each try of a retry has its own', async () => {
+describe('time limits', () => {
+  test('[http-t104] timeoutMs ends a try whose provider never answers; each try of a retry has its own', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 50 }).attach();
     // The first try hangs and ignores its signal; the second answers.
     fake.answer = () =>
@@ -583,7 +583,7 @@ describe('[1.8] time limits', () => {
     assert.ok(performance.now() - started < 1000);
   });
 
-  test("[1.8.2] the deadline a provider sees as a cancel is a timeout; the caller's cancel stays a cancel", async () => {
+  test("[http-t105] the deadline a provider sees as a cancel is a timeout; the caller's cancel stays a cancel", async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 30 }).attach();
     // A provider that rejects as canceled once its signal aborts, as the libraries do.
     fake.answer = (request) =>
@@ -600,7 +600,7 @@ describe('[1.8] time limits', () => {
     await assert.rejects(pending, HttpClientCanceledError);
   });
 
-  test('[1.8.3] streamIdleTimeoutMs of the request, the client or the provider limits the wait for a chunk; 0 waits', async () => {
+  test('[http-t106] streamIdleTimeoutMs of the request, the client or the provider limits the wait for a chunk; 0 waits', async () => {
     /** A chunk, then the next one after 100 ms, or the end when the request was ended. */
     async function* slow(request: HttpClientRequest): AsyncGenerator<Uint8Array> {
       yield new Uint8Array([97]);
@@ -633,7 +633,7 @@ describe('[1.8] time limits', () => {
     assert.equal(DEFAULT_STREAM_IDLE_TIMEOUT_MS, 60_000);
   });
 
-  test('[1.8.4] streamIdleTimeoutMs is an integer of milliseconds, 0 or more', async () => {
+  test('[http-t107] streamIdleTimeoutMs is an integer of milliseconds, 0 or more', async () => {
     for (const streamIdleTimeoutMs of [-1, 1.5]) {
       assert.equal(
         testTool.codeOf(() => new HttpClient({ baseUrl: 'http://a', streamIdleTimeoutMs })),
@@ -657,7 +657,7 @@ describe('[1.8] time limits', () => {
     assert.ok(failed instanceof DeveloperError);
   });
 
-  test('[1.8.5] HTTP_CLIENT_* are the defaults after the provider; a value in code wins, an invalid one fails the load', async () => {
+  test('[http-t108] HTTP_CLIENT_* are the defaults after the provider; a value in code wins, an invalid one fails the load', async () => {
     config.load({
       sources: [
         testTool.source({
@@ -686,7 +686,7 @@ describe('[1.8] time limits', () => {
     );
   });
 
-  test('[1.8.6] timeoutMs and streamIdleTimeoutMs above the longest timer (2^31 - 1 ms) are refused', () => {
+  test('[http-t109] timeoutMs and streamIdleTimeoutMs above the longest timer (2^31 - 1 ms) are refused', () => {
     const tooLong = 2_147_483_648;
     for (const options of [{ timeoutMs: tooLong }, { streamIdleTimeoutMs: tooLong }]) {
       assert.equal(
@@ -712,7 +712,7 @@ describe('[1.8] time limits', () => {
     );
   });
 
-  test('[1.8.7] a stream whose provider answers after timeoutMs is HttpClientTimeoutError; the late answer is closed', async () => {
+  test('[http-t110] a stream whose provider answers after timeoutMs is HttpClientTimeoutError; the late answer is closed', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
     let seen: HttpClientRequest | undefined;
     let isClosed = false;
@@ -747,8 +747,8 @@ describe('[1.8] time limits', () => {
   });
 });
 
-describe('[1.9] error answers', () => {
-  test('[1.9.1] keys that are names of every object (__proto__, constructor, prototype) in an error answer pollute nothing', async () => {
+describe('error answers', () => {
+  test('[http-t111] keys that are names of every object (__proto__, constructor, prototype) in an error answer pollute nothing', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
     const text =
       '{"name":"ServiceUnavailableError","message":"down","params":{"__proto__":{"isPolluted":true},"constructor":{"prototype":{"isPolluted":true}},"reason":"maintenance"}}';
@@ -768,8 +768,8 @@ describe('[1.9] error answers', () => {
   });
 });
 
-describe('[1.10] shutdown', () => {
-  test('[1.10.1] a provider that fails to close is a warning with its name; the shutdown hook still ends', async () => {
+describe('shutdown', () => {
+  test('[http-t112] a provider that fails to close is a warning with its name; the shutdown hook still ends', async () => {
     const fake = FakeHttpClientProvider.create('outbound').client({ timeoutMs: 1000 }).attach();
     const broken = new TypeError('agent broke');
     vi.spyOn(fake, 'close').mockRejectedValue(broken);
@@ -793,8 +793,8 @@ describe('[1.10] shutdown', () => {
   });
 });
 
-describe('[1.11] request signer', () => {
-  test('[1.11.1] signer sees the method, the URL with its query, the headers and the encoded body; its headers are sent', async () => {
+describe('request signer', () => {
+  test('[http-t113] signer sees the method, the URL with its query, the headers and the encoded body; its headers are sent', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const seen: SignableRequest[] = [];
     const client = new HttpClient({
@@ -820,7 +820,7 @@ describe('[1.11] request signer', () => {
     assert.equal(sent['X-Date'], undefined);
   });
 
-  test('[1.11.2] every try is signed again', async () => {
+  test('[http-t114] every try is signed again', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const replies = [503];
     fake.answer = () =>
@@ -837,7 +837,7 @@ describe('[1.11] request signer', () => {
     assert.equal(fake.sent[1]?.headers['Authorization'], 'Sig 2');
   });
 
-  test('[1.11.3] shouldSendToken: false leaves the signature out; a stream body is not given', async () => {
+  test('[http-t115] shouldSendToken: false leaves the signature out; a stream body is not given', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const seen: SignableRequest[] = [];
     const client = new HttpClient({
@@ -856,7 +856,7 @@ describe('[1.11] request signer', () => {
     assert.equal(seen[0].body, undefined);
   });
 
-  test('[1.11.4] signer with tokenProvider, or a signer that gives the correlation header, is a developer error', async () => {
+  test('[http-t116] signer with tokenProvider, or a signer that gives the correlation header, is a developer error', async () => {
     assert.equal(
       testTool.codeOf(
         () =>

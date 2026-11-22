@@ -7,8 +7,8 @@ afterEach(() => {
   provider.$testClear('http-client');
 });
 
-describe('[2.1] superagent provider', () => {
-  test('[2.1.1] native is the agent of the setup, a new one by default', () => {
+describe('superagent provider', () => {
+  test('[http-t232] native is the agent of the setup, a new one by default', () => {
     const agent = superagent.agent().redirects(0);
     assert.equal(SuperagentProvider.create().agent(agent).attach().native, agent);
     provider.$testClear('http-client');

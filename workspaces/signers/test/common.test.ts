@@ -17,8 +17,8 @@ afterEach(() => {
   provider.$testClear('http-client');
 });
 
-describe('[8.1] every signer', () => {
-  test('[8.1.1] a missing credential is a developer error naming the option, not a value', () => {
+describe('every signer', () => {
+  test('[http-t219] a missing credential is a developer error naming the option, not a value', () => {
     const error = testTool.errorOf(() =>
       awsSigV4Signer({
         accessKeyId: 'AKID',
@@ -32,7 +32,7 @@ describe('[8.1] every signer', () => {
     assert.deepEqual(error.params['missing'], ['secretAccessKey']);
   });
 
-  test('[8.1.2] a credential function that gives nothing is a developer error without the value', async () => {
+  test('[http-t220] a credential function that gives nothing is a developer error without the value', async () => {
     const signers: RequestSigner[] = [
       tencentCloudSigner({
         secretId: 'id',
@@ -61,7 +61,7 @@ describe('[8.1] every signer', () => {
     }
   });
 
-  test('[8.1.3] a rotated secret is read on the next request', async () => {
+  test('[http-t221] a rotated secret is read on the next request', async () => {
     let secret = 'pw==';
     const signer = azureHmacSigner({ accessKey: () => secret, now: () => 0 });
     const request = {
@@ -76,7 +76,7 @@ describe('[8.1] every signer', () => {
     assert.notEqual(first, second);
   });
 
-  test('[8.1.4] HttpClient sends the headers of a signer', async () => {
+  test('[http-t222] HttpClient sends the headers of a signer', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({
       baseUrl: 'https://cvm.tencentcloudapi.com',

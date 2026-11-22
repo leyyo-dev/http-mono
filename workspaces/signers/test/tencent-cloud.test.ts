@@ -23,8 +23,8 @@ function tc3Signature(stringToSign: string, date: string, service: string): stri
   return createHmac('sha256', key).update(stringToSign).digest('hex');
 }
 
-describe('[2.1] tencentCloudSigner', () => {
-  test('[2.1.1] signs the DescribeInstances example of the docs', async () => {
+describe('tencentCloudSigner', () => {
+  test('[http-t229] signs the DescribeInstances example of the docs', async () => {
     const signer = tencentCloudSigner({
       secretId: 'AKIDEXAMPLE',
       secretKey: SECRET_KEY,
@@ -55,7 +55,7 @@ describe('[2.1] tencentCloudSigner', () => {
     });
   });
 
-  test('[2.1.2] a GET without a content type gets the form type; the token is read per request', async () => {
+  test('[http-t230] a GET without a content type gets the form type; the token is read per request', async () => {
     let token = 'token-1';
     const signer = tencentCloudSigner({
       secretId: () => 'AKIDEXAMPLE',
@@ -99,7 +99,7 @@ describe('[2.1] tencentCloudSigner', () => {
     );
   });
 
-  test('[2.1.3] a stream body is signed as UNSIGNED-PAYLOAD', async () => {
+  test('[http-t231] a stream body is signed as UNSIGNED-PAYLOAD', async () => {
     const signer = tencentCloudSigner({
       secretId: 'AKIDEXAMPLE',
       secretKey: SECRET_KEY,

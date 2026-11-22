@@ -24,15 +24,15 @@ async function authorizationOf(
   return signer({ method: 'GET', headers: {}, isStreamBody: false, ...request });
 }
 
-describe('[7.1] awsSigV4Signer', () => {
-  test('[7.1.1] get-vanilla', async () => {
+describe('awsSigV4Signer', () => {
+  test('[http-t208] get-vanilla', async () => {
     assert.deepEqual(await authorizationOf({ url: 'https://example.amazonaws.com/' }), {
       'X-Amz-Date': '20150830T123600Z',
       Authorization: `AWS4-HMAC-SHA256 Credential=${SCOPE}, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31`,
     });
   });
 
-  test('[7.1.2] get-vanilla-query-order-key-case, get-vanilla-query-unreserved, post-vanilla-query', async () => {
+  test('[http-t209] get-vanilla-query-order-key-case, get-vanilla-query-unreserved, post-vanilla-query', async () => {
     const unreserved = '-._~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
     const cases: [Partial<SignableRequest> & { url: string }, string][] = [
       [
@@ -56,7 +56,7 @@ describe('[7.1] awsSigV4Signer', () => {
     }
   });
 
-  test('[7.1.3] get-utf8 and get-space-normalized: the path is encoded', async () => {
+  test('[http-t210] get-utf8 and get-space-normalized: the path is encoded', async () => {
     assert.match(
       (await authorizationOf({ url: 'https://example.amazonaws.com/ሴ' }))['Authorization'] ?? '',
       /Signature=8318018e0b0f223aa2bbf98705b62bb787dc9c0e678f255a891fd03141be5d85$/,
@@ -69,7 +69,7 @@ describe('[7.1] awsSigV4Signer', () => {
     );
   });
 
-  test('[7.1.4] get-vanilla-with-session-token', async () => {
+  test('[http-t211] get-vanilla-with-session-token', async () => {
     const headers = await authorizationOf(
       { url: 'https://example.amazonaws.com/' },
       { sessionToken: () => '6e86291e8372ff2a2260956d9b8aae1d763fbf315fa00fa31553b73ebf194267' },
@@ -84,7 +84,7 @@ describe('[7.1] awsSigV4Signer', () => {
     );
   });
 
-  test('[7.1.5] post-x-www-form-urlencoded, with the signed body hash', async () => {
+  test('[http-t212] post-x-www-form-urlencoded, with the signed body hash', async () => {
     const headers = await authorizationOf(
       {
         method: 'POST',
@@ -104,7 +104,7 @@ describe('[7.1] awsSigV4Signer', () => {
     );
   });
 
-  test('[7.1.6] a stream body is UNSIGNED-PAYLOAD; User-Agent is not signed', async () => {
+  test('[http-t213] a stream body is UNSIGNED-PAYLOAD; User-Agent is not signed', async () => {
     const headers = await authorizationOf(
       {
         method: 'PUT',

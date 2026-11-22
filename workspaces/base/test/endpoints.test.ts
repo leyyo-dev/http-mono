@@ -83,8 +83,8 @@ afterEach(async () => {
   config.$testReset();
 });
 
-describe('[7.1] call endpoints', () => {
-  test('[7.1.1] a remote route is declared at bootstrap with the path the service serves', async () => {
+describe('call endpoints', () => {
+  test('[http-t123] a remote route is declared at bootstrap with the path the service serves', async () => {
     const sent = central();
     FakeProvider.create().attach();
     await new HttpClientHost().attach();
@@ -101,7 +101,7 @@ describe('[7.1] call endpoints', () => {
     assert.equal(first.data['remote'], 'item-service');
   });
 
-  test('[7.1.2] the first call is observed once; a call before bootstrap declares first', async () => {
+  test('[http-t124] the first call is observed once; a call before bootstrap declares first', async () => {
     const sent = central();
     FakeProvider.create().attach();
     const remote = new ItemRemote();
@@ -113,7 +113,7 @@ describe('[7.1] call endpoints', () => {
     );
   });
 
-  test('[7.1.3] the remote option names the service; a base path without a segment names none', async () => {
+  test('[http-t125] the remote option names the service; a base path without a segment names none', async () => {
     @HttpApi('/carts')
     class CartApi {
       @Get()
@@ -136,7 +136,7 @@ describe('[7.1] call endpoints', () => {
     assert.ok(sent.some((s) => s.data['source'] === StockRemote.name));
   });
 
-  test('[7.1.4] a base path with a malformed percent sequence names the service as written', async () => {
+  test('[http-t126] a base path with a malformed percent sequence names the service as written', async () => {
     @HttpApi('/bins')
     class BinApi {
       @Get()

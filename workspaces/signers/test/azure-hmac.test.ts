@@ -18,8 +18,8 @@ async function sign(url: string): Promise<Readonly<Record<string, string>>> {
   return signer({ method: 'GET', url, headers: {}, isStreamBody: false });
 }
 
-describe('[3.1] azureHmacSigner', () => {
-  test('[3.1.1] signs a path with a query as the SDK does', async () => {
+describe('azureHmacSigner', () => {
+  test('[http-t214] signs a path with a query as the SDK does', async () => {
     const headers = await sign('https://example.com/testPath?testQuery=test');
     assert.equal(headers['x-ms-date'], 'Wed, 13 Apr 2022 18:09:12 GMT');
     assert.equal(headers['x-ms-content-sha256'], '47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=');
@@ -29,7 +29,7 @@ describe('[3.1] azureHmacSigner', () => {
     );
   });
 
-  test('[3.1.2] signs a path without a query and a host with its port', async () => {
+  test('[http-t215] signs a path without a query and a host with its port', async () => {
     assert.equal(
       (await sign('https://example.com/testPath'))['Authorization'],
       'HMAC-SHA256 SignedHeaders=x-ms-date;host;x-ms-content-sha256&Signature=+6tWkg3lNKVjQHHmxkdGQcJjUgzclsWTMebnuCz1ngU=',
@@ -40,7 +40,7 @@ describe('[3.1] azureHmacSigner', () => {
     );
   });
 
-  test('[3.1.3] a stream body is a developer error', async () => {
+  test('[http-t216] a stream body is a developer error', async () => {
     const error = await testTool.rejectionOf(
       Promise.resolve(
         signer({ method: 'POST', url: 'https://example.com/', headers: {}, isStreamBody: true }),
@@ -51,8 +51,8 @@ describe('[3.1] azureHmacSigner', () => {
   });
 });
 
-describe('[3.2] parseAzureConnectionString', () => {
-  test('[3.2.1] reads the endpoint and the access key in any case and order', () => {
+describe('parseAzureConnectionString', () => {
+  test('[http-t217] reads the endpoint and the access key in any case and order', () => {
     assert.deepEqual(
       parseAzureConnectionString(
         'accesskey=secret==;Endpoint=https://contoso.communicationservices.azure.com:443/',
@@ -61,7 +61,7 @@ describe('[3.2] parseAzureConnectionString', () => {
     );
   });
 
-  test('[3.2.2] a broken string is a developer error that does not carry the text', () => {
+  test('[http-t218] a broken string is a developer error that does not carry the text', () => {
     const error = testTool.errorOf(() => parseAzureConnectionString('accesskey=top-secret'));
     assert.ok(error instanceof DeveloperError);
     assert.equal(error.code, 'leyyo.http.signers.invalid-connection-string');

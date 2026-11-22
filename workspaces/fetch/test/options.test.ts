@@ -8,8 +8,8 @@ afterEach(() => {
   logger.$testReset();
 });
 
-describe('[2.1] fetch provider', () => {
-  test('[2.1.1] options Leyyo sets are ignored with a warning; native is fetch', () => {
+describe('fetch provider', () => {
+  test('[http-t200] options Leyyo sets are ignored with a warning; native is fetch', () => {
     const lines = logger.$testCapture();
     const created = FetchProvider.create().fetch({ method: 'PUT', redirect: 'manual' }).attach();
     assert.equal(typeof created.native, 'function');

@@ -163,8 +163,8 @@ function waits(): number[] {
   return asked;
 }
 
-describe('[2.1] calls', () => {
-  test('[2.1.1] path, query and headers go where their sources say; the answer is cast', async () => {
+describe('calls', () => {
+  test('[http-t169] path, query and headers go where their sources say; the answer is cast', async () => {
     const fake = attach();
     fake.replies = [reply(200, { id: '7', title: 'seven' })];
     const order = await new OrderRemote().one({ orderId: 7 });
@@ -180,7 +180,7 @@ describe('[2.1] calls', () => {
     assert.equal(fake.sent[1]?.url, 'http://gw/order-service/orders?limit=5&offset=0&title=a');
   });
 
-  test('[2.1.2] the body is JSON of the body fields; a header field is a header', async () => {
+  test('[http-t170] the body is JSON of the body fields; a header field is a header', async () => {
     const fake = attach();
     fake.replies = [reply(201, { id: 9, title: 'new' })];
     await new OrderRemote().create({ title: 'new', language: 'tr' });
@@ -195,7 +195,7 @@ describe('[2.1] calls', () => {
     assert.equal(fake.sent[1]?.body, undefined);
   });
 
-  test('[2.1.3] files go as a multipart form with the other body fields', async () => {
+  test('[http-t171] files go as a multipart form with the other body fields', async () => {
     const fake = attach();
     const image = new File(['png!'], 'a.png', { type: 'image/png' });
     await new OrderRemote().avatar({ orderId: 2, caption: 'me', image });
@@ -207,19 +207,19 @@ describe('[2.1] calls', () => {
     assert.ok(textOf(sent).includes('png!'));
   });
 
-  test('[2.1.4] a method the class writes itself stays; a remote is injectable', async () => {
+  test('[http-t172] a method the class writes itself stays; a remote is injectable', async () => {
     attach();
     assert.equal(await new OrderRemote().count(), 42);
     const container = new Container({ classes: [OrderRemote] });
     assert.ok(container.get(OrderRemote) instanceof OrderRemote);
   });
 
-  test('[2.1.6] a remote is a remote; the contract it extends stays a contract', () => {
+  test('[http-t173] a remote is a remote; the contract it extends stays a contract', () => {
     assert.equal(stereotypes.of(OrderRemote)?.kind, 'remote');
     assert.equal(stereotypes.of(OrderApi)?.kind, 'contract');
   });
 
-  test('[2.1.5] cookie fields go as one Cookie header; with a Cookie header field they are refused', async () => {
+  test('[http-t174] cookie fields go as one Cookie header; with a Cookie header field they are refused', async () => {
     class CartDto {
       @Cookie('Session') @Field('leyyo.core.PlainText') session!: string;
       @Cookie() @Field('leyyo.core.PlainText | undefined') theme?: string;
@@ -258,8 +258,8 @@ describe('[2.1] calls', () => {
   });
 });
 
-describe('[2.2] route options and errors', () => {
-  test('[2.2.1] @Timeout and @Duration of the route win over the client', async () => {
+describe('route options and errors', () => {
+  test('[http-t175] @Timeout and @Duration of the route win over the client', async () => {
     const fake = attach();
     fake.replies = [reply(200, { id: 1, title: 'a' })];
     await new OrderRemote().one({ orderId: 1 });
@@ -269,7 +269,7 @@ describe('[2.2] route options and errors', () => {
     assert.equal(fake.sent[1]?.timeoutMs, 1000);
   });
 
-  test('[2.2.2] @Retry tries a route again on 502, 503, 504 and failures', async () => {
+  test('[http-t176] @Retry tries a route again on 502, 503, 504 and failures', async () => {
     const fake = attach();
     fake.replies = [reply(503), reply(503), reply(200, { id: 1, title: 'a' })];
     testMatch.like(await new OrderRemote().one({ orderId: 1 }), { id: 1 });
@@ -283,13 +283,13 @@ describe('[2.2] route options and errors', () => {
     await assert.rejects(new OrderRemote().one({ orderId: 1 }), OrderLockedError);
   });
 
-  test('[2.2.3] an answer that does not match @Output is HttpClientBodyError', async () => {
+  test('[http-t177] an answer that does not match @Output is HttpClientBodyError', async () => {
     const fake = attach();
     fake.replies = [reply(200, { id: 'x' })];
     await assert.rejects(new OrderRemote().one({ orderId: 1 }), HttpClientBodyError);
   });
 
-  test('[2.2.4] a missing path value, retry on a POST and a class without routes are refused', async () => {
+  test('[http-t178] a missing path value, retry on a POST and a class without routes are refused', async () => {
     attach();
     await assert.rejects(
       new OrderRemote().one({} as OrderIdDto),
@@ -317,7 +317,7 @@ describe('[2.2] route options and errors', () => {
     assert.throws(() => Retry({ times: 0 }), DeveloperError);
   });
 
-  test('[2.2.5] PUT and PATCH send their body too', async () => {
+  test('[http-t179] PUT and PATCH send their body too', async () => {
     @HttpApi('/notes')
     class NoteApi {
       @Put('/:noteId')
@@ -346,7 +346,7 @@ describe('[2.2] route options and errors', () => {
     );
   });
 
-  test('[2.2.6] retry of @Remote tries its idempotent routes; @Retry with methods may retry a POST', async () => {
+  test('[http-t180] retry of @Remote tries its idempotent routes; @Retry with methods may retry a POST', async () => {
     @Remote({ baseUrl: 'http://gw', timeoutMs: 1000, retry: { times: 1, delayMs: 1 } })
     class RetriedRemote extends OrderApi {
       @Retry({ times: 1, delayMs: 1, methods: ['POST'] })
@@ -373,7 +373,7 @@ describe('[2.2] route options and errors', () => {
     assert.equal(fake.sent.length, 5);
   });
 
-  test('[2.2.7] @Retry takes the jitter of @leyyo/util-retry and refuses a bad one', () => {
+  test('[http-t181] @Retry takes the jitter of @leyyo/util-retry and refuses a bad one', () => {
     assert.doesNotThrow(() => Retry({ times: 1, jitter: 'none' }));
     assert.doesNotThrow(() => Retry({ times: 1, jitter: 0.2 }));
     assert.throws(
@@ -382,7 +382,7 @@ describe('[2.2] route options and errors', () => {
     );
   });
 
-  test('[2.2.8] a path value . or .. is a bad request, never sent; other dots stay', async () => {
+  test('[http-t182] a path value . or .. is a bad request, never sent; other dots stay', async () => {
     const fake = attach();
     for (const orderId of ['..', '.']) {
       const failed = await testTool.rejectionOf(() =>
@@ -473,8 +473,8 @@ async function all<T>(items: AsyncIterable<T>): Promise<T[]> {
   return got;
 }
 
-describe('[2.3] event streams', () => {
-  test('[2.3.1] reads the events as they come, cast to @Output; comments and other fields are skipped', async () => {
+describe('event streams', () => {
+  test('[http-t183] reads the events as they come, cast to @Output; comments and other fields are skipped', async () => {
     const sent = feed([
       [
         'retry: 5\n\n: keep-alive\n\nid: 1\ndata: {"id":1,',
@@ -492,7 +492,7 @@ describe('[2.3] event streams', () => {
     testMatch.like(sent[0].headers, { Accept: 'text/event-stream', 'Last-Event-ID': '0' });
   });
 
-  test('[2.3.2] a broken connection connects again with the last id, after the retry of the server', async () => {
+  test('[http-t184] a broken connection connects again with the last id, after the retry of the server', async () => {
     const asked = waits();
     const sent = feed([
       ['retry: 5\n\nid: 1\ndata: {"id":1,"title":"a"}\n\n', null],
@@ -512,7 +512,7 @@ describe('[2.3] event streams', () => {
     testMatch.same(asked, [1000, 2000]);
   });
 
-  test('[2.3.3] an error event is thrown as its error; too many breaks in a row give up', async () => {
+  test('[http-t185] an error event is thrown as its error; too many breaks in a row give up', async () => {
     const locked = JSON.stringify(new OrderLockedError({ orderId: 7 }).toPublicJSON());
     feed([['id: 1\ndata: {"id":1,"title":"a"}\n\n', `event: error\ndata: ${locked}\n\n`]]);
     const got: unknown[] = [];
@@ -529,7 +529,7 @@ describe('[2.3] event streams', () => {
     await assert.rejects(all(new FeedRemote().orders({})), HttpClientNetworkError);
   });
 
-  test('[2.3.4] the retry of the server is taken between 1 and 60 seconds, and the wait grows also when events come', async () => {
+  test('[http-t186] the retry of the server is taken between 1 and 60 seconds, and the wait grows also when events come', async () => {
     const asked = waits();
     const event = (id: number): string =>
       `id: ${String(id)}\ndata: {"id":${String(id)},"title":"a"}\n\n`;
@@ -548,7 +548,7 @@ describe('[2.3] event streams', () => {
     testMatch.same(asked, [1000, 2000, 4000, 60_000]);
   });
 
-  test('[2.3.5] a line or an event too large is HttpClientResponseTooLargeError, without connecting again', async () => {
+  test('[http-t187] a line or an event too large is HttpClientResponseTooLargeError, without connecting again', async () => {
     waits();
     const line = 'x'.repeat(64 * 1024);
     const sent = feed([['data: ', ...Array.from({ length: 17 }, () => line)]]);
@@ -560,7 +560,7 @@ describe('[2.3] event streams', () => {
     await assert.rejects(all(new FeedRemote().orders({})), HttpClientResponseTooLargeError);
   });
 
-  test('[2.3.6] a long line that comes in many chunks is scanned once', async () => {
+  test('[http-t188] a long line that comes in many chunks is scanned once', async () => {
     const piece = 'y'.repeat(20);
     const parts = Array.from({ length: 45_000 }, () => piece);
     feed([['data: {"id":1,"title":"', ...parts, '"}\n\n']]);
@@ -570,7 +570,7 @@ describe('[2.3] event streams', () => {
     assert.ok(performance.now() - started < 1000);
   });
 
-  test('[2.3.7] a \\r\\n split between two chunks ends one line, and \\r alone ends a line', async () => {
+  test('[http-t189] a \\r\\n split between two chunks ends one line, and \\r alone ends a line', async () => {
     feed([
       [
         'id: 1\r',
@@ -587,7 +587,7 @@ describe('[2.3] event streams', () => {
     );
   });
 
-  test('[2.3.8] a stream silent for streamIdleTimeoutMs connects again with the last id', async () => {
+  test('[http-t190] a stream silent for streamIdleTimeoutMs connects again with the last id', async () => {
     const asked = waits();
     const sent: HttpClientRequest[] = [];
     /** One event; then, on the first connection, nothing until the request is ended. */
@@ -623,7 +623,7 @@ describe('[2.3] event streams', () => {
     assert.equal(sent[0]?.signal?.aborted, true);
   });
 
-  test('[2.3.9] data that is not JSON, or an error event that is not a public error, is HttpClientBodyError, without connecting again', async () => {
+  test('[http-t191] data that is not JSON, or an error event that is not a public error, is HttpClientBodyError, without connecting again', async () => {
     const asked = waits();
     const bodies = [
       'data: {"id":1,\n\n',
@@ -641,7 +641,7 @@ describe('[2.3] event streams', () => {
     assert.equal(asked.length, 0);
   });
 
-  test('[2.3.10] the params of an error event lose the keys every object has (__proto__, constructor, prototype), at any depth', async () => {
+  test('[http-t192] the params of an error event lose the keys every object has (__proto__, constructor, prototype), at any depth', async () => {
     const data =
       '{"name":"OrderLockedError","message":"locked","params":{"orderId":7,"__proto__":{"isPolluted":true},"constructor":{"prototype":{"isPolluted":true}},"detail":{"prototype":1,"reason":"busy","list":[{"__proto__":{"isPolluted":true},"at":1}]}}}';
     feed([[`event: error\ndata: ${data}\n\n`]]);
@@ -692,8 +692,8 @@ class VersionedApi {
 @Remote({ baseUrl: 'http://gw/versioned-service', timeoutMs: 100 })
 class VersionedRemote extends VersionedApi {}
 
-describe('[2.4] versions', () => {
-  test('[2.4.1] a route of version 2 names it in Accept and in the Content-Type of its JSON body; version 1 names none', async () => {
+describe('versions', () => {
+  test('[http-t193] a route of version 2 names it in Accept and in the Content-Type of its JSON body; version 1 names none', async () => {
     const fake = attach();
     fake.replies = [
       reply(201, { id: 1, title: 'a' }),
@@ -717,7 +717,7 @@ describe('[2.4] versions', () => {
     assert.equal(fake.sent[2].headers['Content-Type'], undefined);
   });
 
-  test('[2.4.2] an event stream of version 3 asks for text/event-stream of version 3', async () => {
+  test('[http-t194] an event stream of version 3 asks for text/event-stream of version 3', async () => {
     const sent = feed([['id: 1\ndata: {"id":1,"title":"a"}\n\n']]);
     await all(new VersionedRemote().feed());
     assert.equal(sent[0]?.headers['Accept'], 'text/event-stream; version=3');
@@ -736,8 +736,8 @@ class OrderService {}
 @Remote(OrderService)
 class OrderServiceRemote extends OrderApi {}
 
-describe('[2.5] remote services', () => {
-  test('[2.5.1] @Remote(Service) sends to the address of the service with its token', async () => {
+describe('remote services', () => {
+  test('[http-t195] @Remote(Service) sends to the address of the service with its token', async () => {
     const fake = attach();
     fake.replies = [reply(200, { id: 1, title: 'a' })];
     await new OrderServiceRemote().one({ orderId: 1 });
@@ -746,7 +746,7 @@ describe('[2.5] remote services', () => {
     assert.equal(fake.sent[0].timeoutMs, 2000);
   });
 
-  test('[2.5.2] a client of the service shares its circuit, named after its FQN', async () => {
+  test('[http-t196] a client of the service shares its circuit, named after its FQN', async () => {
     const fake = attach();
     fake.answer = () => reply(503);
     const client = new HttpClient({ service: OrderService });
@@ -757,7 +757,7 @@ describe('[2.5] remote services', () => {
     circuits.$testReset();
   });
 
-  test('[2.5.3] the options of the client win over the service, and its own auth drops the service token', async () => {
+  test('[http-t197] the options of the client win over the service, and its own auth drops the service token', async () => {
     const fake = attach();
     const client = new HttpClient({
       service: OrderService,
@@ -771,7 +771,7 @@ describe('[2.5] remote services', () => {
     assert.ok(fake.sent[0].headers['Authorization']?.startsWith('Basic '));
   });
 
-  test('[2.5.4] a client without baseUrl or a service, or a service without an address, is a developer error', () => {
+  test('[http-t198] a client without baseUrl or a service, or a service without an address, is a developer error', () => {
     @RemoteService({ timeoutMs: 1000 })
     class NowhereService {}
     for (const make of [
@@ -789,7 +789,7 @@ describe('[2.5] remote services', () => {
     }
   });
 
-  test('[2.5.5] a class without @RemoteService is refused', () => {
+  test('[http-t199] a class without @RemoteService is refused', () => {
     class NoService {
       readonly isPlain = true;
     }

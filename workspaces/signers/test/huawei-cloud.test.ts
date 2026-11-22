@@ -5,8 +5,8 @@ import { huaweiCloudSigner } from '@leyyo/http-signers';
 
 // The worked example of the AK/SK signing (a VPC query):
 // https://support.huaweicloud.com/intl/en-us/devg-apisign/api-sign-algorithm-002.html . The page
-// gives the canonical request and its hash (b25362e6...) but masks the keys, so [5.1.1] checks
-// the signature against the page's own string to sign with a test secret. [5.1.2] and [5.1.4] use
+// gives the canonical request and its hash (b25362e6...) but masks the keys, so http-t223 checks
+// the signature against the page's own string to sign with a test secret. http-t224 and http-t226 use
 // signatures made by Huawei's own SDK (`AKSKSigner.sign` of @huaweicloud/huaweicloud-sdk-core
 // 3.1.223) for the same requests, keys and time, so they are independent of this code.
 const SDK_ACCESS_KEY = 'HWAKEXAMPLE0000000001';
@@ -24,8 +24,8 @@ const DOC_REQUEST = {
 };
 const NOW = (): number => Date.parse('2019-11-15T03:36:55Z');
 
-describe('[5.1] huaweiCloudSigner', () => {
-  test('[5.1.1] builds the canonical request of the docs (trailing slash, sorted query)', async () => {
+describe('huaweiCloudSigner', () => {
+  test('[http-t223] builds the canonical request of the docs (trailing slash, sorted query)', async () => {
     const signer = huaweiCloudSigner({ accessKey: 'AK', secretKey: 'test-sk', now: NOW });
     const headers = await signer(DOC_REQUEST);
     const signature = createHmac('sha256', 'test-sk').update(DOC_STRING_TO_SIGN).digest('hex');
@@ -35,7 +35,7 @@ describe('[5.1] huaweiCloudSigner', () => {
     });
   });
 
-  test('[5.1.2] gives the signature of Huawei SDK for the example of the docs', async () => {
+  test('[http-t224] gives the signature of Huawei SDK for the example of the docs', async () => {
     const signer = huaweiCloudSigner({
       accessKey: SDK_ACCESS_KEY,
       secretKey: SDK_SECRET_KEY,
@@ -47,7 +47,7 @@ describe('[5.1] huaweiCloudSigner', () => {
     );
   });
 
-  test('[5.1.3] a stream body is UNSIGNED-PAYLOAD; the security token is signed', async () => {
+  test('[http-t225] a stream body is UNSIGNED-PAYLOAD; the security token is signed', async () => {
     const signer = huaweiCloudSigner({
       accessKey: 'AK',
       secretKey: 'SK',
@@ -63,7 +63,7 @@ describe('[5.1] huaweiCloudSigner', () => {
     );
   });
 
-  test('[5.1.4] gives the signature of Huawei SDK for a JSON body and an encoded path', async () => {
+  test('[http-t226] gives the signature of Huawei SDK for a JSON body and an encoded path', async () => {
     const signer = huaweiCloudSigner({
       accessKey: SDK_ACCESS_KEY,
       secretKey: SDK_SECRET_KEY,

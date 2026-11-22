@@ -54,8 +54,8 @@ function later(ms: number): void {
   vi.spyOn(Date, 'now').mockReturnValue(now + ms);
 }
 
-describe('[4.1] httpHookTransport', () => {
-  test('[4.1.1] send posts the data to {path}/{channel}', async () => {
+describe('httpHookTransport', () => {
+  test('[http-t127] send posts the data to {path}/{channel}', async () => {
     const fake = server();
     const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }));
     await transport.send('sql.opened', { name: 'main' });
@@ -68,7 +68,7 @@ describe('[4.1] httpHookTransport', () => {
     assert.equal(fake.sent[1]?.url, 'http://registry/api/own/hooks/scheduler.run-finished');
   });
 
-  test('[4.1.2] request posts to {path}/{channel}/request and gives back the answer body', async () => {
+  test('[http-t128] request posts to {path}/{channel}/request and gives back the answer body', async () => {
     const fake = server();
     fake.answer = (r) => json(200, { echo: JSON.parse(textOf(r)) as unknown });
     const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }));
@@ -78,7 +78,7 @@ describe('[4.1] httpHookTransport', () => {
     testMatch.same(answer, { echo: { job: 'a' } });
   });
 
-  test("[4.1.3] failures are the client's own errors", async () => {
+  test("[http-t129] failures are the client's own errors", async () => {
     const fake = server();
     fake.answer = () => json(401, { error: 'no' });
     const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }));
@@ -86,7 +86,7 @@ describe('[4.1] httpHookTransport', () => {
     await assert.rejects(transport.request('sql.state'), UnauthorizedError);
   });
 
-  test('[4.1.4] consume polls with the cursor, calls the handler per item in order, and stops', async () => {
+  test('[http-t130] consume polls with the cursor, calls the handler per item in order, and stops', async () => {
     const fake = server();
     const pages: HookPollResponse[] = [
       { items: [{ n: 1 }, { n: 2 }], cursor: 'c2' },
@@ -122,7 +122,7 @@ describe('[4.1] httpHookTransport', () => {
     assert.equal(fake.sent[3]?.url, `${base}&instance=pod-1&after=c3`);
   });
 
-  test('[4.1.5] a failed poll or handler is logged and polling goes on', async () => {
+  test('[http-t131] a failed poll or handler is logged and polling goes on', async () => {
     const fake = server();
     let calls = 0;
     fake.answer = () => {
@@ -158,7 +158,7 @@ describe('[4.1] httpHookTransport', () => {
     assert.equal(fake.sent[2]?.url, `${base}&instance=pod-1&after=x`);
   });
 
-  test('[4.1.6] channels and options are checked', async () => {
+  test('[http-t132] channels and options are checked', async () => {
     const client = new HttpClient({ baseUrl: 'http://registry' });
     assert.equal(
       testTool.codeOf(() => httpHookTransport(client, { path: 'leyyo/hooks?x' })),
@@ -183,7 +183,7 @@ describe('[4.1] httpHookTransport', () => {
     );
   });
 
-  test('[4.1.7] a client without the correlation id sends nothing of the context', async () => {
+  test('[http-t133] a client without the correlation id sends nothing of the context', async () => {
     const fake = server();
     const transport = httpHookTransport(
       new HttpClient({ baseUrl: 'http://registry', shouldSendCorrelationId: false }),
@@ -195,7 +195,7 @@ describe('[4.1] httpHookTransport', () => {
     assert.equal(fake.sent[0]?.headers['baggage'], undefined);
   });
 
-  test('[4.1.8] a shared poll sends mode, group and instance, and never a cursor', async () => {
+  test('[http-t134] a shared poll sends mode, group and instance, and never a cursor', async () => {
     const fake = server();
     let calls = 0;
     fake.answer = () => {
@@ -225,7 +225,7 @@ describe('[4.1] httpHookTransport', () => {
     }
   });
 
-  test('[4.1.9] a broadcast poll keeps its own cursor; the instance is the host name by default', async () => {
+  test('[http-t135] a broadcast poll keeps its own cursor; the instance is the host name by default', async () => {
     const fake = server();
     fake.answer = () => json(200, { items: [], cursor: 'c9' });
     const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
@@ -245,7 +245,7 @@ describe('[4.1] httpHookTransport', () => {
     assert.equal(fake.sent[1]?.url, `${base}&after=c9`);
   });
 
-  test('[4.1.10] group, instance and mode are checked', async () => {
+  test('[http-t136] group, instance and mode are checked', async () => {
     const client = new HttpClient({ baseUrl: 'http://registry' });
     assert.equal(
       testTool.codeOf(() => httpHookTransport(client, { group: 'Billing' })),
@@ -264,7 +264,7 @@ describe('[4.1] httpHookTransport', () => {
     );
   });
 
-  test('[4.1.11] a refusal of the other side rejects the request with the revived class', async () => {
+  test('[http-t137] a refusal of the other side rejects the request with the revived class', async () => {
     const fake = server();
     fake.answer = () =>
       json(409, {
@@ -281,7 +281,7 @@ describe('[4.1] httpHookTransport', () => {
     testMatch.like(failed.params, { job: 'nightly' });
   });
 
-  test('[4.1.12] stop waits for a hung handler at most stopTimeoutMs, and says so once', async () => {
+  test('[http-t138] stop waits for a hung handler at most stopTimeoutMs, and says so once', async () => {
     const fake = server();
     fake.answer = () => json(200, { items: ['stuck'] });
     const lines: unknown[][] = [];
@@ -321,7 +321,7 @@ describe('[4.1] httpHookTransport', () => {
     }
   });
 
-  test('[4.1.13] a failing shared handler is tried again handlerRetries times, then the item is logged at error as lost', async () => {
+  test('[http-t139] a failing shared handler is tried again handlerRetries times, then the item is logged at error as lost', async () => {
     const fake = server();
     let polls = 0;
     fake.answer = () => {
@@ -369,7 +369,7 @@ describe('[4.1] httpHookTransport', () => {
     }
   });
 
-  test('[4.1.14] a stop in the middle of a shared batch lets its items run; a broadcast one skips them', async () => {
+  test('[http-t140] a stop in the middle of a shared batch lets its items run; a broadcast one skips them', async () => {
     for (const mode of ['shared', 'broadcast'] as const) {
       provider.$testClear('http-client');
       const fake = server();
@@ -404,7 +404,7 @@ describe('[4.1] httpHookTransport', () => {
     }
   });
 
-  test('[4.1.15] a poll answered with null or a string is logged and polling goes on, never an unhandled rejection', async () => {
+  test('[http-t141] a poll answered with null or a string is logged and polling goes on, never an unhandled rejection', async () => {
     const fake = server();
     const answers = [json(200, null), json(200, 'items'), json(200, { items: ['a'] })];
     fake.answer = () => answers.shift() ?? json(200, { items: [] });
@@ -431,7 +431,7 @@ describe('[4.1] httpHookTransport', () => {
     assert.equal(said.length, 2);
   });
 
-  test('[4.1.16] a handler that stops its own consume returns at once; no later poll reaches it', async () => {
+  test('[http-t142] a handler that stops its own consume returns at once; no later poll reaches it', async () => {
     for (const mode of ['shared', 'broadcast'] as const) {
       provider.$testClear('http-client');
       const fake = server();
@@ -468,7 +468,7 @@ describe('[4.1] httpHookTransport', () => {
     }
   });
 
-  test('[4.1.17] pollMs and stopTimeoutMs above the longest timer are refused', () => {
+  test('[http-t143] pollMs and stopTimeoutMs above the longest timer are refused', () => {
     for (const option of ['pollMs', 'stopTimeoutMs'] as const) {
       assert.equal(
         testTool.codeOf(() =>
@@ -482,7 +482,7 @@ describe('[4.1] httpHookTransport', () => {
     }
   });
 
-  test('[4.1.18] a shared poll asks for acknowledgement; the items whose handler ran are acknowledged after the batch, a failed one is left to the server', async () => {
+  test('[http-t144] a shared poll asks for acknowledgement; the items whose handler ran are acknowledged after the batch, a failed one is left to the server', async () => {
     const fake = server();
     let polls = 0;
     fake.answer = (request) => {
@@ -528,7 +528,7 @@ describe('[4.1] httpHookTransport', () => {
     );
   });
 
-  test('[4.1.19] a broadcast poll asks for no acknowledgement; an answer without ids acknowledges nothing', async () => {
+  test('[http-t145] a broadcast poll asks for no acknowledgement; an answer without ids acknowledges nothing', async () => {
     const fake = server();
     fake.answer = () => json(200, { items: ['a'], ids: ['1'] });
     const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
@@ -555,7 +555,7 @@ describe('[4.1] httpHookTransport', () => {
   });
 });
 
-describe('[4.2] oidcClientCredentials', () => {
+describe('oidcClientCredentials', () => {
   const ISSUER = 'https://idp.example/realms/leyyo';
   const TOKEN_URL = 'https://idp.example/realms/leyyo/protocol/openid-connect/token';
 
@@ -583,7 +583,7 @@ describe('[4.2] oidcClientCredentials', () => {
   const tokenCalls = (fake: FakeHttpClientProvider): HttpClientRequest[] =>
     fake.sent.filter((r) => r.url === TOKEN_URL);
 
-  test('[4.2.1] discovers the token endpoint once and posts the grant with Basic auth', async () => {
+  test('[http-t146] discovers the token endpoint once and posts the grant with Basic auth', async () => {
     const fake = idp();
     const token = oidcClientCredentials({
       issuer: `${ISSUER}/`,
@@ -607,7 +607,7 @@ describe('[4.2] oidcClientCredentials', () => {
     );
   });
 
-  test('[4.2.2] the token is cached, and renewed earlyRefreshMs before it expires', async () => {
+  test('[http-t147] the token is cached, and renewed earlyRefreshMs before it expires', async () => {
     const fake = idp(60);
     const token = oidcClientCredentials({
       tokenUrl: TOKEN_URL,
@@ -629,7 +629,7 @@ describe('[4.2] oidcClientCredentials', () => {
     );
   });
 
-  test('[4.2.3] concurrent callers share one request', async () => {
+  test('[http-t148] concurrent callers share one request', async () => {
     const fake = idp();
     const token = oidcClientCredentials({ issuer: ISSUER, clientId: 'svc', clientSecret: 'x' });
     const tokens = await Promise.all([token(), token(), token()]);
@@ -638,7 +638,7 @@ describe('[4.2] oidcClientCredentials', () => {
     assert.equal(fake.sent.filter((r) => r.url.includes('.well-known')).length, 1);
   });
 
-  test('[4.2.4] a refusal is OidcTokenRefusedError, and the next call tries again', async () => {
+  test('[http-t149] a refusal is OidcTokenRefusedError, and the next call tries again', async () => {
     const fake = server();
     let calls = 0;
     fake.answer = () => {
@@ -662,7 +662,7 @@ describe('[4.2] oidcClientCredentials', () => {
     assert.equal(await token(), 'ok');
   });
 
-  test('[4.2.5] an answer without token_endpoint or access_token is OidcAnswerError', async () => {
+  test('[http-t150] an answer without token_endpoint or access_token is OidcAnswerError', async () => {
     const fake = server();
     fake.answer = (r) => (r.method === 'GET' ? json(200, { issuer: ISSUER }) : json(200, {}));
     await assert.rejects(
@@ -679,7 +679,7 @@ describe('[4.2] oidcClientCredentials', () => {
     );
   });
 
-  test('[4.2.6] options are checked', () => {
+  test('[http-t151] options are checked', () => {
     assert.equal(
       testTool.codeOf(() => oidcClientCredentials({ clientId: 'a', clientSecret: 'b' })),
       'leyyo.http.oidc.invalid-options',
@@ -703,7 +703,7 @@ describe('[4.2] oidcClientCredentials', () => {
     );
   });
 
-  test('[4.2.7] it plugs into tokenProvider; the token requests carry nothing of the context', async () => {
+  test('[http-t152] it plugs into tokenProvider; the token requests carry nothing of the context', async () => {
     const fake = idp();
     fake.answer = ((inner) => (r: HttpClientRequest) =>
       r.url.startsWith('http://registry') ? json(204, undefined) : inner(r))(fake.answer);
@@ -722,7 +722,7 @@ describe('[4.2] oidcClientCredentials', () => {
     }
   });
 
-  test('[4.2.8] a token endpoint that cannot be reached or does not answer is no refusal', async () => {
+  test('[http-t153] a token endpoint that cannot be reached or does not answer is no refusal', async () => {
     const fake = server();
     const token = oidcClientCredentials({
       tokenUrl: TOKEN_URL,
@@ -743,7 +743,7 @@ describe('[4.2] oidcClientCredentials', () => {
     assert.ok(!(late instanceof OidcTokenRefusedError));
   });
 
-  test('[4.2.9] a refusal or an answer without a token is not tried again by retry', async () => {
+  test('[http-t154] a refusal or an answer without a token is not tried again by retry', async () => {
     const fake = server();
     let answer: HttpClientReply = json(401, { error: 'invalid_client' });
     fake.answer = (r) => (r.url.startsWith('http://registry') ? json(204, undefined) : answer);
@@ -767,7 +767,7 @@ describe('[4.2] oidcClientCredentials', () => {
     );
   });
 
-  test('[4.2.10] a 5xx of the token endpoint keeps its class and is tried again; a 4xx is not', async () => {
+  test('[http-t155] a 5xx of the token endpoint keeps its class and is tried again; a 4xx is not', async () => {
     const fake = server();
     const answers = [json(503, undefined), json(502, undefined)];
     fake.answer = (r) => {
@@ -800,7 +800,7 @@ describe('[4.2] oidcClientCredentials', () => {
     }
   });
 
-  test('[4.2.11] a discovery document is trusted only with its issuer and a token endpoint on its origin', async () => {
+  test('[http-t156] a discovery document is trusted only with its issuer and a token endpoint on its origin', async () => {
     const fake = server();
     let document: Record<string, unknown> = {};
     fake.answer = (r) =>
@@ -847,7 +847,7 @@ describe('[4.2] oidcClientCredentials', () => {
     );
   });
 
-  test('[4.2.12] an http issuer or token URL is refused outside a local run; loopback is taken', async () => {
+  test('[http-t157] an http issuer or token URL is refused outside a local run; loopback is taken', async () => {
     const fake = server();
     fake.answer = () => json(200, { access_token: 'ok', expires_in: 60 });
     const insecure = oidcClientCredentials({
@@ -874,7 +874,7 @@ describe('[4.2] oidcClientCredentials', () => {
     assert.equal(await local(), 'ok');
   });
 
-  test('[4.2.13] expires_in is taken between 30 seconds and 24 hours; early refresh at most half of it', async () => {
+  test('[http-t158] expires_in is taken between 30 seconds and 24 hours; early refresh at most half of it', async () => {
     const fake = server();
     let expiresIn: unknown = -5;
     fake.answer = () =>
@@ -899,8 +899,8 @@ describe('[4.2] oidcClientCredentials', () => {
   });
 });
 
-describe('[4.3] texts', () => {
-  test('[4.3.1] every exported error class has its en text', () => {
+describe('texts', () => {
+  test('[http-t159] every exported error class has its en text', () => {
     const texts = JSON.parse(
       readFileSync(new URL('../src/assets/i18n/en.json', import.meta.url), 'utf8'),
     ) as Record<string, Record<string, string>>;
@@ -913,7 +913,7 @@ describe('[4.3] texts', () => {
     }
   });
 
-  test('[4.3.2] every value of every literal is registered under its FQN and has its en text', () => {
+  test('[http-t160] every value of every literal is registered under its FQN and has its en text', () => {
     const texts = JSON.parse(
       readFileSync(new URL('../src/assets/i18n/en.json', import.meta.url), 'utf8'),
     ) as Record<string, Record<string, string>>;
@@ -928,7 +928,7 @@ describe('[4.3] texts', () => {
   });
 });
 
-describe('[4.4] oidcTokenExchange', () => {
+describe('oidcTokenExchange', () => {
   const TOKEN_URL = 'https://idp.velo.example/realms/velo/protocol/openid-connect/token';
 
   /** An identity provider that exchanges `<subject>` for `<subject>@<audience>#<n>`. */
@@ -963,7 +963,7 @@ describe('[4.4] oidcTokenExchange', () => {
     audience: 'velo.stock',
   };
 
-  test('[4.4.1] exchanges the token of the active call for one of the target audience', async () => {
+  test('[http-t161] exchanges the token of the active call for one of the target audience', async () => {
     const fake = idp();
     const token = oidcTokenExchange({ ...options, actorToken: () => 'orders-machine' });
     assert.equal(await asCaller('user-a', token), 'user-a@velo.stock#1');
@@ -979,7 +979,7 @@ describe('[4.4] oidcTokenExchange', () => {
     assert.ok(fake.sent[0]?.headers['Authorization']?.startsWith('Basic '));
   });
 
-  test('[4.4.2] tokens are kept per caller, never shared between callers, and concurrent calls share one request', async () => {
+  test('[http-t162] tokens are kept per caller, never shared between callers, and concurrent calls share one request', async () => {
     const fake = idp();
     const token = oidcTokenExchange(options);
     const [a1, a2] = await Promise.all([asCaller('user-a', token), asCaller('user-a', token)]);
@@ -992,13 +992,13 @@ describe('[4.4] oidcTokenExchange', () => {
     assert.equal(await asCaller('user-a', token), 'user-a@velo.stock#3');
   });
 
-  test('[4.4.3] a refused exchange fails with OidcTokenRefusedError, never with a token of the service', async () => {
+  test('[http-t163] a refused exchange fails with OidcTokenRefusedError, never with a token of the service', async () => {
     idp(403);
     const token = oidcTokenExchange(options);
     await assert.rejects(async () => asCaller('user-a', token), OidcTokenRefusedError);
   });
 
-  test('[4.4.4] without a caller token it is a developer error; a missing audience fails at once', () => {
+  test('[http-t164] without a caller token it is a developer error; a missing audience fails at once', () => {
     idp();
     const error = testTool.errorOf(() => oidcTokenExchange(options)());
     assert.ok(error instanceof DeveloperError);
@@ -1007,7 +1007,7 @@ describe('[4.4] oidcTokenExchange', () => {
     assert.equal((audience as DeveloperError).code, 'leyyo.http.oidc.invalid-options');
   });
 
-  test("[4.4.5] a given subjectToken is used instead of the call's", async () => {
+  test("[http-t165] a given subjectToken is used instead of the call's", async () => {
     idp();
     const token = oidcTokenExchange({ ...options, subjectToken: () => 'user-c' });
     assert.equal(await token(), 'user-c@velo.stock#1');

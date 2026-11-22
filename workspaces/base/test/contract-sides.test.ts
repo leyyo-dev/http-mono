@@ -73,8 +73,8 @@ afterEach(async () => {
   await testResets.$testRun();
 });
 
-describe('[9.1] a typed client', () => {
-  test('[9.1.1] a remote extends the contract: its address from config, the answer cast to @Output, a wrong one refused (site card typed-client)', async () => {
+describe('a typed client', () => {
+  test('[http-t120] a remote extends the contract: its address from config, the answer cast to @Output, a wrong one refused (site card typed-client)', async () => {
     config.load({
       sources: [
         testTool.source({
@@ -104,8 +104,8 @@ describe('[9.1] a typed client', () => {
   });
 });
 
-describe('[9.2] errors across services', () => {
-  test('[9.2.1] the caller gets the class the service threw and catches it by class (site card errors-across-services)', async () => {
+describe('errors across services', () => {
+  test('[http-t121] the caller gets the class the service threw and catches it by class (site card errors-across-services)', async () => {
     @Remote({ baseUrl: 'http://gw/orders-api', timeoutMs: 1000 })
     class OrdersRemote extends OrdersApi {}
 
@@ -124,7 +124,7 @@ describe('[9.2] errors across services', () => {
       params: { orderId: 'order-1042' },
     });
   });
-  test('[9.2.2] an input the service refuses comes back as a ValidationError with the paths of its items', async () => {
+  test('[http-t122] an input the service refuses comes back as a ValidationError with the paths of its items', async () => {
     @Remote({ baseUrl: 'http://gw/orders-api', timeoutMs: 1000 })
     class OrdersRemote extends OrdersApi {}
 

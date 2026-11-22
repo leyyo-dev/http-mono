@@ -8,8 +8,8 @@ afterEach(() => {
   logger.$testReset();
 });
 
-describe('[2.1] axios provider', () => {
-  test('[2.1.1] options Leyyo sets are ignored with a warning; the rest reach axios', () => {
+describe('axios provider', () => {
+  test('[http-t38] options Leyyo sets are ignored with a warning; the rest reach axios', () => {
     const lines = logger.$testCapture();
     const created = AxiosProvider.create()
       .axios({ timeout: 5, maxRedirects: 5, maxContentLength: 1000 })
@@ -23,7 +23,7 @@ describe('[2.1] axios provider', () => {
     );
   });
 
-  test('[2.1.2] re-exports axios', () => {
+  test('[http-t39] re-exports axios', () => {
     assert.equal(typeof axios.create, 'function');
   });
 });

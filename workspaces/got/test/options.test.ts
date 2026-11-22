@@ -8,8 +8,8 @@ afterEach(() => {
   logger.$testReset();
 });
 
-describe('[2.1] got provider', () => {
-  test('[2.1.1] options Leyyo sets are ignored with a warning; the rest reach got', () => {
+describe('got provider', () => {
+  test('[http-t201] options Leyyo sets are ignored with a warning; the rest reach got', () => {
     const lines = logger.$testCapture();
     const created = GotProvider.create()
       .got({ retry: { limit: 5 }, followRedirect: true, http2: true })
@@ -22,7 +22,7 @@ describe('[2.1] got provider', () => {
     );
   });
 
-  test('[2.1.2] re-exports got', () => {
+  test('[http-t202] re-exports got', () => {
     assert.equal(typeof got.extend, 'function');
   });
 });
