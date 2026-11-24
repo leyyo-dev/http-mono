@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/http-superagent",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "description": "The superagent provider of the Leyyo http-client area; the only package that installs superagent",
   "keywords": [
     "leyyo",
@@ -11,13 +11,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/http-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/http-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/http-mono/issues"
+    "url": "https://github.com/leyyo-dev/http-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/http-mono.git",
+    "url": "git+https://github.com/leyyo-dev/http-mono.git",
     "directory": "workspaces/superagent"
   },
   "license": "ISC",
