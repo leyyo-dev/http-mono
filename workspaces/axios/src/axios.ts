@@ -27,8 +27,7 @@ export class AxiosSetup extends HttpClientSetup<AxiosProvider, AxiosSetupOptions
 
 /**
  * Options of axios that every request of `HttpClient` sets itself (`maxRedirects: 0`: redirects
- * are never followed); given to `.axios(...)`, they
- * are ignored and the start warns about them.
+ * are never followed); given to `.axios(...)`, they are ignored and the start warns about them.
  */
 export const LEYYO_AXIOS_OPTIONS: readonly string[] = Object.freeze([
   'baseURL',
