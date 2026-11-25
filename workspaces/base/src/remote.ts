@@ -11,7 +11,7 @@ import {
   type DecoratorDef,
   type UniversalDecorator,
 } from '@leyyo/core';
-import { mediaVersion, routesOf, sourcesOf, type HttpRoute } from '@leyyo/common-http';
+import { inputShapes, mediaVersion, routesOf, type HttpRoute } from '@leyyo/common-http';
 import { retryTool } from '@leyyo/util-retry';
 import { remoteServices } from '@leyyo/util-remote';
 import {
@@ -401,7 +401,10 @@ function requestOf(
     string,
     unknown
   >;
-  if (route.inputClass === undefined) {
+  // The same shape as the server's: a class's sources, or the fields of an interface input read
+  // from its record in `types.json` (a path field by its name, the rest by the method).
+  const shape = inputShapes.of(route);
+  if (shape.kind !== 'fields') {
     const hasBody = input !== undefined && !['GET', 'DELETE'].includes(route.method);
     return { path: pathOf(route, {}), ...(hasBody ? { body: input } : {}) };
   }
@@ -411,7 +414,7 @@ function requestOf(
   const cookies: string[] = [];
   const body: Record<string, unknown> = {};
   const files: [string, unknown][] = [];
-  for (const source of sourcesOf(route, route.inputClass)) {
+  for (const source of shape.sources) {
     const value = values[source.field];
     if (value === undefined) {
       continue;
