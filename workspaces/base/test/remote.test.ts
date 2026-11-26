@@ -13,6 +13,7 @@ import {
   provider,
   ServiceUnavailableError,
   stereotypes,
+  defineNamespace,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { retryTool } from '@leyyo/util-retry';
@@ -53,13 +54,16 @@ import {
 import { MemoryHttpClientProvider } from '@leyyo/http/testing';
 import { FakeHttpClientProvider } from '@leyyo/http/testing';
 
+/** The FQN prefix of the errors of this test file. */
+const FQN = defineNamespace('test.remote');
+
 const ENCODER = new TextEncoder();
 const reply = (status: number, body?: unknown): HttpClientReply =>
   FakeHttpClientProvider.reply(status, body);
 const textOf = (request: HttpClientRequest | undefined): string =>
   FakeHttpClientProvider.textOf(request);
 
-@ErrorDef({ message: 'Order {{orderId}} is locked', fqn: 'test.remote.OrderLockedError' })
+@ErrorDef(FQN, { message: 'Order {{orderId}} is locked' })
 class OrderLockedError extends ConflictError {}
 
 class OrderDto {

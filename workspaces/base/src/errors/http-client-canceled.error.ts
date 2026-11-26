@@ -1,8 +1,8 @@
 import { BaseError, ErrorDef } from '@leyyo/core';
+import { FQN } from '../namespace.ts';
 
 /** The caller canceled the request through its signal; not a failure. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: '{{method}} {{url}} was canceled',
-  fqn: 'leyyo.http.HttpClientCanceledError',
 })
 export class HttpClientCanceledError extends BaseError {}
