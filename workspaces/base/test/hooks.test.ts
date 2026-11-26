@@ -237,7 +237,7 @@ describe('httpHookTransport', () => {
     });
     await testTool.settle(30);
     await stop();
-    const instance = systemInfo.hostname.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+    const instance = systemInfo.instance.toLowerCase().replace(/[^a-z0-9-]/g, '-');
     const base =
       'http://registry/leyyo/hooks/scheduler.cancel-run?mode=broadcast&group=billing-service' +
       `&instance=${encodeURIComponent(instance)}`;

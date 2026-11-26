@@ -164,7 +164,7 @@ export function httpHookTransport(
     );
   }
   const group = options.group ?? systemInfo.serviceName;
-  const instance = options.instance ?? instanceOf(systemInfo.hostname);
+  const instance = options.instance ?? instanceOf(systemInfo.instance);
   for (const [option, value] of [
     ['group', options.group],
     ['instance', options.instance],
