@@ -35,7 +35,7 @@ const res = await orders.get<Order>(`/orders/${orderId}`, { query: { expand: 'li
 - Changing the library is one line at startup; no call site changes.
 - URL building, query encoding, headers, body encoding, errors and durations are done once in
   `HttpClient`, so they are the same whatever sends the request.
-- Every provider runs the same shared test suite (`httpClientSuite` of `@leyyo/http/testing`)
+- Every provider runs the same shared test suite (`httpClientSuite` of `@leyyo/http/testing/suite`)
   against a local server, so "the same" is checked, not promised.
 - Library options that `HttpClient` sets itself are dropped with a warning that names them
   (`ownOptions`), instead of silently fighting the client.
@@ -309,7 +309,8 @@ hand; nothing ties the events to the server's types.
 **What Leyyo offers.** An `@EventStream` route of a `@Remote` class returns an async iterable of its
 `@Output` type. It connects again with `Last-Event-ID` after the server's `retry:` (taken between 1
 and 60 seconds), up to the `@Retry` times in a row, doubling the wait for connections that break
-within a minute.
+within a minute. A `POST` or `PATCH` stream is never sent again unless its `@Retry` names the
+method, since a reconnect would repeat what the request does.
 
 ```ts
 for await (const order of orders.feed({})) {

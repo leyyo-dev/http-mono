@@ -1,8 +1,6 @@
-// The shared tests of HTTP client providers and a fake provider; only for test files (the suite
-// needs Vitest).
-export { httpClientSuite, type HttpClientSuiteOptions } from './client-suite.ts';
+// A fake provider and the memory provider for tests; the shared tests of HTTP client providers
+// (they need Vitest) are in `@leyyo/http/testing/suite`.
 export { FakeHttpClientProvider } from './fake-provider.ts';
-export { guardSuite } from './guard-suite.ts';
 // The memory provider (y:prv.6.11): answers from a handler, for tests and development.
 export {
   MemoryHttpClientProvider,

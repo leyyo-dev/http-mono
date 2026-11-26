@@ -659,6 +659,79 @@ describe('event streams', () => {
   });
 });
 
+@HttpApi('/searches')
+class SearchFeedApi {
+  @Post('/orders')
+  @EventStream({ id: 'id' })
+  @Input(FeedQuery)
+  @Output(OrderDto)
+  orders(input: FeedQuery): AsyncIterable<OrderDto> {
+    return contract(input);
+  }
+
+  @Post('/safe-orders')
+  @EventStream({ id: 'id' })
+  @Retry({ times: 2, delayMs: 1, methods: ['POST'] })
+  @Input(FeedQuery)
+  @Output(OrderDto)
+  safeOrders(input: FeedQuery): AsyncIterable<OrderDto> {
+    return contract(input);
+  }
+}
+
+@Remote({ baseUrl: 'http://gw/feed-service', timeoutMs: 100 })
+class SearchFeedRemote extends SearchFeedApi {}
+
+describe('event streams that change something', () => {
+  test('[http-t271] a POST event stream whose connection breaks is not sent again; a GET one connects again', async () => {
+    waits();
+    const posted = feed([['id: 1\ndata: {"id":1,"title":"a"}\n\n', null], [null]]);
+    const got: unknown[] = [];
+    await assert.rejects(async () => {
+      for await (const order of new SearchFeedRemote().orders({})) {
+        got.push(order);
+      }
+    }, HttpClientNetworkError);
+    assert.equal(got.length, 1);
+    testMatch.same(
+      posted.map((r) => r.method),
+      ['POST'],
+    );
+    provider.$testClear('http-client');
+    const sent = feed([
+      ['id: 1\ndata: {"id":1,"title":"a"}\n\n', null],
+      ['id: 2\ndata: {"id":2,"title":"b"}\n\n'],
+    ]);
+    testMatch.same(
+      (await all(new FeedRemote().orders({}))).map((o) => o.id),
+      [1, 2],
+    );
+    testMatch.same(
+      sent.map((r) => r.method),
+      ['GET', 'GET'],
+    );
+  });
+
+  test('[http-t272] a POST event stream whose @Retry names POST connects again with the last id', async () => {
+    waits();
+    const sent = feed([
+      ['id: 1\ndata: {"id":1,"title":"a"}\n\n', null],
+      ['id: 2\ndata: {"id":2,"title":"b"}\n\n'],
+    ]);
+    testMatch.same(
+      (await all(new SearchFeedRemote().safeOrders({}))).map((o) => o.id),
+      [1, 2],
+    );
+    testMatch.same(
+      sent.map((r) => [r.method, r.headers['Last-Event-ID']]),
+      [
+        ['POST', undefined],
+        ['POST', '1'],
+      ],
+    );
+  });
+});
+
 @HttpApi('/versioned')
 class VersionedApi {
   @Post()

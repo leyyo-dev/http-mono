@@ -289,7 +289,9 @@ async function send(client: HttpClient, call: RemoteCall, input: unknown): Promi
  * The events of an `@EventStream` route, each cast to its `@Output` type, as they come. When the
  * connection breaks (or the server cannot be reached for a while) it connects again with the last
  * id in `Last-Event-ID`, after the server's `retry:` (1 second until it sends one, or the delay of
- * `@Retry`), up to 5 times in a row (`@Retry` times); an event resets the count. A server's
+ * `@Retry`), up to 5 times in a row (`@Retry` times); an event resets the count. Only a route whose
+ * method is idempotent (GET, ...) connects again, or one whose `@Retry` names its method; a POST
+ * or PATCH stream is sent once, since a reconnect would send it again. A server's
  * `retry:` is taken between 1 and 60 seconds, and the wait doubles with every connection that
  * broke within a minute (up to 60 seconds), events or not: a server that sends `retry: 0` and one
  * event per connection cannot make the client connect again and again at once. The server
@@ -310,7 +312,13 @@ async function* events(client: HttpClient, call: RemoteCall, input: unknown): As
   );
   let lastId = given?.[1];
   let retryMs = call.retry?.delayMs ?? EVENT_STREAM_RETRY_MS;
-  const times = call.retry?.times ?? EVENT_STREAM_RETRIES;
+  // A stream that may change something on the server (a POST, a PATCH) is sent once: a reconnect
+  // would send it again. It connects again only when its `@Retry` names the method, as for a call.
+  const mayReconnect =
+    call.retry === undefined
+      ? httpRetry.idempotentMethods.includes(route.method)
+      : httpRetry.allows(call.retry, route.method);
+  const times = mayReconnect ? (call.retry?.times ?? EVENT_STREAM_RETRIES) : 0;
   const params = { method: route.method, url: `${client.baseUrl}${path}` };
   // Connections in a row that broke before they lasted the longest wait; the wait doubles with each.
   let breaks = 0;

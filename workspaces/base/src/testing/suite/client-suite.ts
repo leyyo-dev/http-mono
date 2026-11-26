@@ -27,8 +27,8 @@ import {
   type HttpClientOptions,
   type HttpClientProvider,
 } from '@leyyo/http';
-import { droppedStreams } from '../dropped-streams.ts';
-import { FQN } from '../namespace.ts';
+import { droppedStreams } from '../../dropped-streams.ts';
+import { FQN } from '../../namespace.ts';
 
 /**
  * The behaviour every HTTP client provider must have, against a local server:

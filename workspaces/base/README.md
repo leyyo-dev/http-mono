@@ -269,7 +269,7 @@ request for it. `httpClientSuite` takes `{ guardsAddresses: false }` for such a 
 Run the shared tests in the provider's own tests:
 
 ```ts
-import { guardSuite, httpClientSuite } from '@leyyo/http/testing';
+import { guardSuite, httpClientSuite } from '@leyyo/http/testing/suite';
 
 httpClientSuite(1, (client) => MyProvider.create().client(client).attach());
 guardSuite(3, '@velo/http-my', () => import('@velo/http-my'));
@@ -338,7 +338,10 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   `@Output` (`for await (const order of orders.feed({}))`). When the connection breaks, or the
   server cannot be reached for a while, it connects again with the last event id in
   `Last-Event-ID`, after the server's `retry:` (1 second until it sends one, or the `delayMs` of
-  `@Retry`), up to 5 times in a row (`@Retry` times); an event resets the count. The server's
+  `@Retry`), up to 5 times in a row (`@Retry` times); an event resets the count. Only a `GET` (or
+  another idempotent method) connects again by default: a `POST` or `PATCH` stream is sent once,
+  since a reconnect would send it again, unless its `@Retry` names the method
+  (`@Retry({ times: 5, methods: ['POST'] })`, the rule of `leyyo.http.remote.unsafe-retry`). The server's
   `retry:` is taken between 1 and 60 seconds, and the wait doubles with every connection that
   broke within a minute (up to 60 seconds), events or not, so a server cannot make the client
   connect again at once. A line or an event of more than 1 MiB is
