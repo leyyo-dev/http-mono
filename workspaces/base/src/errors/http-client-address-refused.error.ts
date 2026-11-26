@@ -7,6 +7,6 @@ import { FQN } from '../namespace.ts';
  * an IP or resolved from the host name. Nothing was sent; trying again does not help.
  */
 @ErrorDef(FQN, {
-  message: '{{host}} resolves to {{address}}, which is not a public address',
+  message: '{{host}} is not a public address ({{address}})',
 })
 export class HttpClientAddressRefusedError extends ForbiddenError {}

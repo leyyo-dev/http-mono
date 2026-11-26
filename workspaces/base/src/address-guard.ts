@@ -143,10 +143,19 @@ class AddressGuardImpl implements AddressGuard {
     return this._mapped.check(address, 'ipv6');
   }
 
-  /** Whether the host is one of `allowHosts`. */
+  /**
+   * Whether the host is one of `allowHosts`, compared without case and without the brackets of an
+   * IPv6 literal (`::1` and `[::1]` are the same host).
+   */
   private _isAllowed(host: string, options: AddressGuardOptions): boolean {
-    const name = host.toLowerCase();
-    return (options.allowHosts ?? []).some((h) => h.toLowerCase() === name);
+    const name = this._bare(host);
+    return (options.allowHosts ?? []).some((h) => this._bare(h) === name);
+  }
+
+  /** A host in lower case, without the brackets an IPv6 literal has in a URL. */
+  private _bare(host: string): string {
+    const lower = host.toLowerCase();
+    return lower.startsWith('[') && lower.endsWith(']') ? lower.slice(1, -1) : lower;
   }
 
   /** The IPv4 mapped range alone. */

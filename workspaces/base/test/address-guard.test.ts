@@ -105,6 +105,19 @@ describe('addressGuard', () => {
     assert.ok(missing.error !== null && !(missing.error instanceof HttpClientAddressRefusedError));
   });
 
+  test('[http-t273] allowHosts names an IPv6 literal with or without its brackets', async () => {
+    for (const allowHosts of [['::1'], ['[::1]'], ['[::1]'.toUpperCase()]]) {
+      addressGuard.checkUrl('http://[::1]:8080/hook', { allowHosts });
+    }
+    const error = testTool.errorOf(() => {
+      addressGuard.checkUrl('http://[::1]:8080/hook', { allowHosts: ['127.0.0.1'] });
+    });
+    assert.ok(error instanceof HttpClientAddressRefusedError);
+    assert.equal(error.message, '[::1] is not a public address (::1)');
+    const allowed = await resolve('LocalHost', ['localhost']);
+    assert.equal(allowed.error, null);
+  });
+
   test('[http-t265] a client with addressGuard hands it to the provider, refuses a private IP and never tries it again', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
     await new HttpClient({ baseUrl: 'https://8.8.8.8/hooks', addressGuard: true }).get('/a');

@@ -168,14 +168,20 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
     return data === undefined ? {} : { data };
   }
 
-  /** The `lookup` of axios for a request with `addressGuard`; nothing for one without. */
+  /**
+   * What axios needs for a request with `addressGuard`: the guard's `lookup`, and no proxy. axios
+   * follows `HTTP(S)_PROXY` and its `proxy` option otherwise, and then resolves the proxy's host,
+   * never the target's, so the guard would check the wrong address. Nothing for a request
+   * without the guard.
+   */
   private _lookupOf(request: HttpClientRequest): {
     lookup?: NonNullable<AxiosRequestConfig['lookup']>;
+    proxy?: false;
   } {
     const lookup = this.guardOf(request);
     // Node's lookup function is what axios's http adapter hands to net.connect.
     return lookup === undefined
       ? {}
-      : { lookup: lookup as NonNullable<AxiosRequestConfig['lookup']> };
+      : { lookup: lookup as NonNullable<AxiosRequestConfig['lookup']>, proxy: false };
   }
 }

@@ -222,7 +222,11 @@ const internal = new HttpClient({ baseUrl, addressGuard: { allowHosts: ['hooks.i
 - A refused request fails with `HttpClientAddressRefusedError` (403, `host` and `address` in its
   params) before anything is sent, and is never tried again. Redirects are never followed by any
   provider, so a 3xx cannot lead the request elsewhere.
-- `allowHosts` lets chosen host names through without the check.
+- `allowHosts` lets chosen host names through without the check; an IPv6 literal may be written
+  with or without its brackets (`::1`, `[::1]`).
+- A guarded request never goes through a proxy: the axios provider turns off `HTTP(S)_PROXY` and its
+  `proxy` option for it, since through a proxy the guard would check the proxy's address, not the
+  target's. The other providers use no proxy of the environment.
 - The provider must support it: undici, axios, got and superagent do (`supportsAddressGuard`); fetch
   and ky give no lookup, so a guarded request through them is the developer error
   `leyyo.http.client.address-guard-unsupported`. undici refuses a connector function in
