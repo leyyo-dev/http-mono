@@ -217,8 +217,10 @@ const internal = new HttpClient({ baseUrl, addressGuard: { allowHosts: ['hooks.i
   and the socket connects to the address that was checked, so a second answer of the DNS
   (rebinding) cannot swap it. A host with any address that is not public is refused.
 - Not public: loopback, private (RFC 1918, `fc00::/7`), link-local (`169.254.0.0/16`, `fe80::/10`),
-  shared (`100.64.0.0/10`), multicast, unspecified, documentation and benchmark ranges, and IPv4
-  mapped in IPv6, NAT64 and 6to4 as a whole (RFC 6890). `addressGuard.isPublic(ip)` answers it.
+  site-local (`fec0::/10`, deprecated), shared (`100.64.0.0/10`), multicast, unspecified,
+  documentation and benchmark ranges (RFC 6890), and every form that carries an IPv4 in IPv6 as a
+  whole: `::/8` (IPv4-compatible, mapped and translated, the rest reserved), NAT64 and 6to4.
+  `addressGuard.isPublic(ip)` answers it.
 - A refused request fails with `HttpClientAddressRefusedError` (403, `host` and `address` in its
   params) before anything is sent, and is never tried again. Redirects are never followed by any
   provider, so a 3xx cannot lead the request elsewhere.

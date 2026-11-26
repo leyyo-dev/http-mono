@@ -64,6 +64,25 @@ describe('addressGuard', () => {
     }
   });
 
+  test('[http-t275] the IPv6 forms that carry an IPv4, the rest of ::/8 and site-local are refused; IPv4 stays public', () => {
+    for (const address of [
+      '::127.0.0.1',
+      '::a00:1',
+      '::8.8.8.8',
+      '::ffff:0:a00:1',
+      '::ffff:0:808:808',
+      '::2',
+      '0:0:0:0:0:ffff:7f00:1',
+      'fec0::1',
+      'fefe::1',
+    ]) {
+      assert.equal(addressGuard.isPublic(address), false, address);
+    }
+    for (const address of ['8.8.8.8', '1.1.1.1', '2606:4700:4700::1111', '2a00:1450:4001::1']) {
+      assert.equal(addressGuard.isPublic(address), true, address);
+    }
+  });
+
   test('[http-t263] checkUrl refuses an IP of a URL that is not public, leaves host names to the lookup and lets allowHosts through', () => {
     for (const [url, host, address] of [
       ['http://127.0.0.1:8080/hook', '127.0.0.1', '127.0.0.1'],

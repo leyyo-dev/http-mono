@@ -12,11 +12,13 @@ export interface AddressGuardOptions {
   readonly allowHosts?: readonly string[];
 }
 
-// The ranges that are not public: RFC 6890 and the IANA special-purpose registries. IPv4 mapped
-// in IPv6 (::ffff:0:0/96), NAT64 (64:ff9b::/96) and 6to4 (2002::/16) are refused as a whole:
-// they would carry a private IPv4, and a public receiver never needs them. The mapped range is
-// checked by hand: a BlockList matches IPv4 rules and IPv6 rules of mapped addresses alike, so
-// ::ffff:0:0/96 in the list would block every IPv4 address.
+// The ranges that are not public: RFC 6890 and the IANA special-purpose registries. The forms that
+// carry an IPv4 in IPv6 are refused as a whole, since they could carry a private one and a public
+// receiver never needs them: all of ::/8 (unspecified, loopback, IPv4-compatible ::/96, IPv4
+// mapped ::ffff:0:0/96, IPv4-translated ::ffff:0:0:0/96 and the rest the IETF reserved), NAT64
+// (64:ff9b::/96) and 6to4 (2002::/16). Each family has a list of its own: a BlockList matches IPv4
+// rules and IPv6 rules of the mapped form alike, so ::/8 in a shared list would block every IPv4
+// address.
 const IPV4_RANGES: readonly (readonly [string, number])[] = [
   ['0.0.0.0', 8], // this network
   ['10.0.0.0', 8], // private
@@ -35,8 +37,7 @@ const IPV4_RANGES: readonly (readonly [string, number])[] = [
   ['240.0.0.0', 4], // reserved, broadcast
 ];
 const IPV6_RANGES: readonly (readonly [string, number])[] = [
-  ['::', 128], // unspecified
-  ['::1', 128], // loopback
+  ['::', 8], // reserved: unspecified, loopback, IPv4-compatible, mapped and translated
   ['64:ff9b::', 96], // NAT64
   ['64:ff9b:1::', 48], // local NAT64
   ['100::', 64], // discard
@@ -45,6 +46,7 @@ const IPV6_RANGES: readonly (readonly [string, number])[] = [
   ['2002::', 16], // 6to4
   ['fc00::', 7], // unique local
   ['fe80::', 10], // link-local
+  ['fec0::', 10], // site-local, deprecated
   ['ff00::', 8], // multicast
 ];
 
@@ -71,9 +73,10 @@ export interface AddressGuard {
 }
 
 class AddressGuardImpl implements AddressGuard {
-  private readonly _blocked = this._blockList();
-  /** IPv4 mapped in IPv6, checked only for IPv6 addresses (see the ranges above). */
-  private readonly _mapped = this._mappedList();
+  /** The IPv4 ranges, checked only for IPv4 addresses (see the ranges above). */
+  private readonly _ipv4 = this._listOf(IPV4_RANGES, 'ipv4');
+  /** The IPv6 ranges, checked only for IPv6 addresses. */
+  private readonly _ipv6 = this._listOf(IPV6_RANGES, 'ipv6');
   private readonly _lookups = new Map<string, LookupFunction>();
 
   isPublic(address: string): boolean {
@@ -81,10 +84,7 @@ class AddressGuardImpl implements AddressGuard {
     if (family === 0) {
       return false;
     }
-    if (family === 6 && this._isMapped(address)) {
-      return false;
-    }
-    return !this._blocked.check(address, family === 4 ? 'ipv4' : 'ipv6');
+    return family === 4 ? !this._ipv4.check(address, 'ipv4') : !this._ipv6.check(address, 'ipv6');
   }
 
   checkUrl(url: string, options: AddressGuardOptions): void {
@@ -138,11 +138,6 @@ class AddressGuardImpl implements AddressGuard {
     };
   }
 
-  /** Whether an IPv6 address is an IPv4 mapped one (::ffff:0:0/96), in any of its spellings. */
-  private _isMapped(address: string): boolean {
-    return this._mapped.check(address, 'ipv6');
-  }
-
   /**
    * Whether the host is one of `allowHosts`, compared without case and without the brackets of an
    * IPv6 literal (`::1` and `[::1]` are the same host).
@@ -158,21 +153,14 @@ class AddressGuardImpl implements AddressGuard {
     return lower.startsWith('[') && lower.endsWith(']') ? lower.slice(1, -1) : lower;
   }
 
-  /** The IPv4 mapped range alone. */
-  private _mappedList(): BlockList {
+  /** A list of the ranges of one family. */
+  private _listOf(
+    ranges: readonly (readonly [string, number])[],
+    family: 'ipv4' | 'ipv6',
+  ): BlockList {
     const list = new BlockList();
-    list.addSubnet('::ffff:0:0', 96, 'ipv6');
-    return list;
-  }
-
-  /** The ranges that are not public. */
-  private _blockList(): BlockList {
-    const list = new BlockList();
-    for (const [network, prefix] of IPV4_RANGES) {
-      list.addSubnet(network, prefix, 'ipv4');
-    }
-    for (const [network, prefix] of IPV6_RANGES) {
-      list.addSubnet(network, prefix, 'ipv6');
+    for (const [network, prefix] of ranges) {
+      list.addSubnet(network, prefix, family);
     }
     return list;
   }
