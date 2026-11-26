@@ -83,7 +83,7 @@ export function huaweiCloudSigner(options: HuaweiCloudSignerOptions): RequestSig
       added['X-Sdk-Date'],
       signTool.sha256Hex(canonicalRequest),
     ].join('\n');
-    const signature = signTool.hmac(secretKey, stringToSign).toString('hex');
+    const signature = signTool.toHex(signTool.hmac(secretKey, stringToSign));
     return {
       ...added,
       Authorization: `${ALGORITHM} Access=${accessKey}, SignedHeaders=${headers.names}, Signature=${signature}`,

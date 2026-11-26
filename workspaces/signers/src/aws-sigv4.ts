@@ -94,7 +94,7 @@ export function awsSigV4Signer(options: AwsSigV4SignerOptions): RequestSigner {
     const kRegion = signTool.hmac(kDate, options.region);
     const kService = signTool.hmac(kRegion, options.service);
     const kSigning = signTool.hmac(kService, 'aws4_request');
-    const signature = signTool.hmac(kSigning, stringToSign).toString('hex');
+    const signature = signTool.toHex(signTool.hmac(kSigning, stringToSign));
     return {
       ...added,
       Authorization: `${ALGORITHM} Credential=${accessKeyId}/${scope}, SignedHeaders=${headers.names}, Signature=${signature}`,

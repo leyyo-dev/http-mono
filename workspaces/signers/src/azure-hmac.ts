@@ -44,9 +44,9 @@ export function azureHmacSigner(options: AzureHmacSignerOptions): RequestSigner 
     const contentHash = signTool.sha256Base64(request.body ?? '');
     const pathAndQuery = rawQuery === '' ? rawPath : `${rawPath}?${rawQuery}`;
     const stringToSign = `${request.method}\n${pathAndQuery}\n${date};${host};${contentHash}`;
-    const signature = signTool
-      .hmac(Buffer.from(accessKey, 'base64'), stringToSign)
-      .toString('base64');
+    const signature = signTool.toBase64(
+      signTool.hmac(Buffer.from(accessKey, 'base64'), stringToSign),
+    );
     return {
       'x-ms-date': date,
       'x-ms-content-sha256': contentHash,

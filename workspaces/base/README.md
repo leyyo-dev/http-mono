@@ -138,6 +138,9 @@ Only the application attaches; a second client with a taken name is
 - Answers are read by their content type: JSON parsed, text as a string, bytes otherwise; an empty
   body is `undefined`. Headers are lowercase, with `DURATION_HEADER_KEY` and
   `DURATION_KIND_HEADER_KEY` (a `DurationKind`: `expected`, `warn`, `error` against `durationThreshold`) added.
+  `durationThreshold` writes no log: it sets these two headers and the `durationMs` and
+  `durationKind` params of an error, and nothing more; log a slow answer from the header where
+  needed.
 - `HttpClientDefaultConfig` (`HTTP_CLIENT_*`) gives these defaults from the environment, as the
   last level after the request, the client and the provider; a value in code always wins, and an
   invalid one fails the config load:
@@ -236,15 +239,20 @@ const internal = new HttpClient({ baseUrl, addressGuard: { allowHosts: ['hooks.i
 
 ## Errors
 
-| Case                                             | Error                                                      |
-| ------------------------------------------------ | ---------------------------------------------------------- |
-| error status, the service answered a known error | that error, revived (`EmailTakenError`)                    |
-| error status otherwise                           | the class of the status of `@leyyo/core` (`NotFoundError`) |
-| no answer within the timeout                     | `HttpClientTimeoutError` (504)                             |
-| the server cannot be reached                     | `HttpClientNetworkError` (502)                             |
-| the signal canceled the request                  | `HttpClientCanceledError` (no status, not a failure)       |
-| the body does not match its content type         | `HttpClientBodyError` (502)                                |
-| `addressGuard` refused the address               | `HttpClientAddressRefusedError` (403, never tried again)   |
+| Case                                                            | Error                                                      |
+| --------------------------------------------------------------- | ---------------------------------------------------------- |
+| error status, the service answered a known error of that status | that error, revived (`EmailTakenError`)                    |
+| error status otherwise                                          | the class of the status of `@leyyo/core` (`NotFoundError`) |
+| no answer within the timeout                                    | `HttpClientTimeoutError` (504)                             |
+| the server cannot be reached                                    | `HttpClientNetworkError` (502)                             |
+| the signal canceled the request                                 | `HttpClientCanceledError` (no status, not a failure)       |
+| the body does not match its content type                        | `HttpClientBodyError` (502)                                |
+| `addressGuard` refused the address                              | `HttpClientAddressRefusedError` (403, never tried again)   |
+
+A known error is revived only when its class has the status of the answer: an HTTP class of that
+status, or an own class whose status is that one (`ValidationError` with its items on 422). A
+known class answered with another status (a `NotFoundError` body on a 409), or a name not
+registered here, gives the class of the status (`ConflictError`) instead.
 
 Params carry `method`, `url` (without the query), `status`, `durationMs` and `durationKind`; the
 body of an error answer goes to `sensitive`.
@@ -465,7 +473,7 @@ ids?: string[] }`.
 - Failures of `send` and `request` are the client's own errors; the hooks log and drop them. When the other side refuses a request, it answers an error status with the body every
   Leyyo error has (`{ name, message, params }`), and `request` rejects with that class revived
   (a `ConflictError` body on 409 is a `ConflictError`; a service's own subclass when it is
-  registered here), as the client revives any known error. Other failures are the `HttpError`
+  registered here), as the client revives a known error of the answer's status (see Errors). Other failures are the `HttpError`
   class of the status, `HttpClientNetworkError`, ...
 - The client is the application's: set `shouldSendCorrelationId: false` on it (`shouldPropagate`
   follows), so the correlation id and the baggage of the work that caused an event are never sent

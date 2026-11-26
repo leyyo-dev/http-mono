@@ -4,11 +4,13 @@ import { Readable } from 'node:stream';
 import {
   asl,
   BadRequestError,
+  ConflictError,
   config,
   correlation,
   defineAslRules,
   DeveloperError,
   Logger,
+  logger,
   NotFoundError,
   provider,
   ServiceUnavailableError,
@@ -17,6 +19,8 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+  DURATION_HEADER_KEY,
+  DURATION_KIND_HEADER_KEY,
   HttpClient,
   HttpClientCanceledError,
   HttpClientHost,
@@ -765,6 +769,56 @@ describe('error answers', () => {
     assert.equal(Object.getPrototypeOf(failed.params), Object.prototype);
     assert.equal(Object.hasOwn(failed.params, '__proto__'), false);
     assert.equal(Object.hasOwn(failed.params, 'constructor'), false);
+  });
+
+  test('[http-t278] a known error is revived only with its own status; at another status it is the class of the status', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+    const text = '{"name":"NotFoundError","message":"no such order","params":{"orderId":7}}';
+    let code = 404;
+    fake.answer = () => ({
+      status: code,
+      headers: { 'content-type': 'application/json' },
+      body: new TextEncoder().encode(text),
+    });
+    const client = new HttpClient({ baseUrl: 'http://a' });
+    const found = await testTool.rejectionOf(() => client.get('/x'));
+    assert.ok(found instanceof NotFoundError);
+    assert.equal(found.message, 'no such order');
+    assert.equal(found.params['orderId'], 7);
+    code = 409;
+    const other = await testTool.rejectionOf(() => client.get('/x'));
+    assert.ok(other instanceof ConflictError);
+    assert.equal(other instanceof NotFoundError, false);
+    assert.equal(other.params['status'], 409);
+    testMatch.like(other.sensitive['body'], { name: 'NotFoundError', params: { orderId: 7 } });
+  });
+
+  test('[http-t279] durationThreshold writes no log; the duration and its kind go to the headers and the error params', async () => {
+    const lines = logger.$testCapture();
+    try {
+      const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+      let code = 200;
+      fake.answer = () =>
+        new Promise<HttpClientReply>((resolve) => {
+          setTimeout(() => {
+            resolve({ status: code, headers: {}, body: new Uint8Array() });
+          }, 20);
+        });
+      const client = new HttpClient({
+        baseUrl: 'http://a',
+        durationThreshold: { warnMs: 1, errorMs: 2 },
+      });
+      const res = await client.get('/x');
+      assert.equal(res.headers[DURATION_KIND_HEADER_KEY], 'error');
+      assert.ok(Number(res.headers[DURATION_HEADER_KEY]) >= 2);
+      code = 404;
+      const failed = await testTool.rejectionOf(() => client.get('/x'));
+      assert.ok(failed instanceof NotFoundError);
+      assert.equal(failed.params['durationKind'], 'error');
+      assert.equal(lines.length, 0);
+    } finally {
+      logger.$testReset();
+    }
   });
 });
 

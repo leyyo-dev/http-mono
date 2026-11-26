@@ -75,7 +75,7 @@ export function tencentCloudSigner(options: TencentCloudSignerOptions): RequestS
     const kDate = signTool.hmac(`TC3${secretKey}`, date);
     const kService = signTool.hmac(kDate, options.service);
     const kSigning = signTool.hmac(kService, 'tc3_request');
-    const signature = signTool.hmac(kSigning, stringToSign).toString('hex');
+    const signature = signTool.toHex(signTool.hmac(kSigning, stringToSign));
     signed['Authorization'] =
       `${ALGORITHM} Credential=${secretId}/${scope}, SignedHeaders=content-type;host, Signature=${signature}`;
     signed['X-TC-Action'] = options.action;

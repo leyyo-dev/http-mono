@@ -86,7 +86,7 @@ export function alibabaCloudSigner(options: AlibabaCloudSignerOptions): RequestS
       added['x-acs-content-sha256'],
     ].join('\n');
     const stringToSign = `${ALGORITHM}\n${signTool.sha256Hex(canonicalRequest)}`;
-    const signature = signTool.hmac(secret, stringToSign).toString('hex');
+    const signature = signTool.toHex(signTool.hmac(secret, stringToSign));
     return {
       ...added,
       Authorization: `${ALGORITHM} Credential=${accessKeyId},SignedHeaders=${headers.names},Signature=${signature}`,

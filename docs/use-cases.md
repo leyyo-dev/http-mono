@@ -244,6 +244,8 @@ try {
 **What it brings.**
 
 - `instanceof` works across services; no mapping table per client.
+- A known class answered with another status (a `NotFoundError` body on a 409) is not trusted: the
+  error is the class of the status (`ConflictError`), and the body stays in `sensitive`.
 - The body of an error answer goes to `sensitive`, so it is not logged by default.
 - Params from another service are cleaned of prototype keys (`__proto__`, `constructor`,
   `prototype`) at any depth before they reach an object.
@@ -251,7 +253,7 @@ try {
 
 **http-u22** http-t80, http-t121, http-t122
 
-**http-e243** http-t111
+**http-e243** http-t111, http-t278
 
 ## Calling a service through its contract: `@Remote`
 
@@ -504,8 +506,10 @@ hand.
 **What Leyyo offers.** `durationThreshold: { warnMs, errorMs }` on a client (or `@Duration` on a
 route) classifies every answer as `expected`, `warn` or `error`; the duration and its kind are in
 the answer's headers (`DURATION_HEADER_KEY`, `DURATION_KIND_HEADER_KEY`) and in the params of every
-error. `httpClientMetrics` counts `http_client_requests_total` and
-`http_client_request_duration_seconds` by `remote`, `method` and `status`.
+error. The kind writes no log: a caller that wants a slow call logged reads the header, and an
+error carries the kind to wherever it is logged. `httpClientMetrics` counts
+`http_client_requests_total` and `http_client_request_duration_seconds` by `remote`, `method` and
+`status`.
 
 **What it brings.**
 
@@ -514,6 +518,8 @@ error. `httpClientMetrics` counts `http_client_requests_total` and
 - Metrics show once `@leyyo/app-infra` is imported; `@leyyo/http` never depends on it.
 
 **http-u29** http-t175, http-t168
+
+**http-d280** http-t279
 
 ## Client call endpoints reported to the hub
 

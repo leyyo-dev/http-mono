@@ -66,7 +66,11 @@ interface SignTool {
   /** The SHA-256 of `data`, in base64. */
   sha256Base64(data: string | Uint8Array): string;
   /** The HMAC-SHA256 of `data` with `key`. */
-  hmac(key: string | Uint8Array, data: string): Buffer;
+  hmac(key: string | Uint8Array, data: string): Uint8Array;
+  /** `bytes` in lowercase hex. */
+  toHex(bytes: Uint8Array): string;
+  /** `bytes` in base64 (RFC 4648, with padding). */
+  toBase64(bytes: Uint8Array): string;
   /** The host, raw path and raw query of `url`. */
   urlParts(url: string): UrlParts;
   /**
@@ -160,8 +164,16 @@ class SignToolImpl implements SignTool {
     return createHash('sha256').update(data).digest('base64');
   }
 
-  hmac(key: string | Uint8Array, data: string): Buffer {
+  hmac(key: string | Uint8Array, data: string): Uint8Array {
     return createHmac('sha256', key).update(data, 'utf8').digest();
+  }
+
+  toHex(bytes: Uint8Array): string {
+    return this._buffer(bytes).toString('hex');
+  }
+
+  toBase64(bytes: Uint8Array): string {
+    return this._buffer(bytes).toString('base64');
   }
 
   urlParts(url: string): UrlParts {
@@ -230,6 +242,11 @@ class SignToolImpl implements SignTool {
 
   isoTime(ms: number): string {
     return new Date(ms).toISOString().replace(/\.\d{3}/, '');
+  }
+
+  /** A view of `bytes` as a `Buffer`, without a copy. */
+  private _buffer(bytes: Uint8Array): Buffer {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   }
 
   /** Compares by UTF-16 code units, as the schemes sort (never by locale). */
