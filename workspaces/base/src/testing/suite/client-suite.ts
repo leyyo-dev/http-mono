@@ -218,7 +218,7 @@ async function answer(request: IncomingMessage, response: ServerResponse): Promi
       response.end();
       return;
     default:
-      json(500, { name: 'InternalError', message: 'Internal error', params: {} });
+      json(500, { name: 'leyyo.core.InternalError', message: 'Internal error', params: {} });
   }
 }
 

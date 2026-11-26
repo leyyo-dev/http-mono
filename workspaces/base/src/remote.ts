@@ -11,7 +11,13 @@ import {
   type DecoratorDef,
   type UniversalDecorator,
 } from '@leyyo/core';
-import { inputShapes, mediaVersion, routesOf, type HttpRoute } from '@leyyo/common-http';
+import {
+  inputShapes,
+  mediaVersion,
+  routesOf,
+  type HttpRoute,
+  type HttpSource,
+} from '@leyyo/common-http';
 import { retryTool } from '@leyyo/util-retry';
 import { remoteServices } from '@leyyo/util-remote';
 import {
@@ -412,9 +418,9 @@ function requestOf(
   // The same shape as the server's: a class's sources, or the fields of an interface input read
   // from its record in `types.json` (a path field by its name, the rest by the method).
   const shape = inputShapes.of(route);
+  const defaultSource = inputShapes.defaultSourceOf(route.method);
   if (shape.kind !== 'fields') {
-    const hasBody = input !== undefined && !['GET', 'DELETE'].includes(route.method);
-    return { path: pathOf(route, {}), ...(hasBody ? { body: input } : {}) };
+    return valueRequestOf(route, input, defaultSource);
   }
   const params: Record<string, unknown> = {};
   const query: Record<string, QueryValue> = {};
@@ -469,6 +475,36 @@ function requestOf(
     headers,
     ...(hasBody ? { body: files.length === 0 ? body : formOf(body, files) } : {}),
   };
+}
+
+/**
+ * The parts of the request of an input without recorded fields (a type without a record in
+ * `types.json`, or none): the path parameters taken from an object input by name, as the server
+ * adds them to it; the rest of it the query for `GET` and `DELETE`, the body for the others. A
+ * value that is not an object goes to the body as it is, never to the query.
+ * @throws {DeveloperError} `leyyo.http.remote.missing-path-param`.
+ */
+function valueRequestOf(
+  route: HttpRoute,
+  input: unknown,
+  defaultSource: HttpSource,
+): Pick<HttpRequestOptions, 'query' | 'body'> & { readonly path: string } {
+  const isObject = typeof input === 'object' && input !== null && !Array.isArray(input);
+  if (!isObject) {
+    const hasBody = input !== undefined && defaultSource === 'body';
+    return { path: pathOf(route, {}), ...(hasBody ? { body: input } : {}) };
+  }
+  const values = input as Record<string, unknown>;
+  const path = pathOf(route, values);
+  const rest = Object.fromEntries(
+    Object.entries(values).filter(([key]) => !route.params.includes(key)),
+  );
+  if (defaultSource === 'query') {
+    return { path, query: rest as Record<string, QueryValue> };
+  }
+  // A body of plain bytes, a stream or a form is sent as it is; only a record loses its path fields.
+  const isRecord = Object.getPrototypeOf(input) === Object.prototype;
+  return { path, body: isRecord ? rest : input };
 }
 
 /**

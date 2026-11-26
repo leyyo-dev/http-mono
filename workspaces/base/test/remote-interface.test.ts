@@ -40,6 +40,16 @@ class RentalApi {
   create(input: NewRental): Promise<void> {
     return contract(input);
   }
+
+  @Get('/:id/history')
+  history(input: Record<string, string>): Promise<void> {
+    return contract(input);
+  }
+
+  @Post('/:id/notes')
+  note(input: Record<string, string>): Promise<void> {
+    return contract(input);
+  }
 }
 
 @Remote({ baseUrl: 'http://gw/rental-service', timeoutMs: 100 })
@@ -70,6 +80,8 @@ function recordTypes(): void {
         'velo.rental.RentalApi.one': { input: 'velo.rental.RentalId', output: 'undefined' },
         'velo.rental.RentalApi.extend': { input: 'velo.rental.Extension', output: 'undefined' },
         'velo.rental.RentalApi.create': { input: 'velo.rental.NewRental', output: 'undefined' },
+        'velo.rental.RentalApi.history': { input: 'unknown', output: 'undefined' },
+        'velo.rental.RentalApi.note': { input: 'unknown', output: 'undefined' },
       },
     }),
   );
@@ -99,6 +111,32 @@ describe('inputs typed by an interface', () => {
     assert.equal(
       FakeHttpClientProvider.textOf(fake.sent[2]),
       JSON.stringify({ bikeId: 'b-1', days: 3 }),
+    );
+  });
+
+  test('[http-t276] an input without recorded fields fills the path by name and sends the rest in the query for GET', async () => {
+    recordTypes();
+    const fake = FakeHttpClientProvider.create().attach();
+    fake.answer = () => FakeHttpClientProvider.reply(204);
+    await new RentalRemote().history({ id: 'r-7', from: '2026-01-01' });
+    testMatch.like(fake.sent[0], {
+      method: 'GET',
+      url: 'http://gw/rental-service/rentals/r-7/history?from=2026-01-01',
+    });
+  });
+
+  test('[http-t277] an input without recorded fields fills the path by name and sends the rest in the body for POST', async () => {
+    recordTypes();
+    const fake = FakeHttpClientProvider.create().attach();
+    fake.answer = () => FakeHttpClientProvider.reply(204);
+    await new RentalRemote().note({ id: 'r-7', text: 'flat tyre' });
+    testMatch.like(fake.sent[0], {
+      method: 'POST',
+      url: 'http://gw/rental-service/rentals/r-7/notes',
+    });
+    assert.equal(
+      FakeHttpClientProvider.textOf(fake.sent[0]),
+      JSON.stringify({ text: 'flat tyre' }),
     );
   });
 });
