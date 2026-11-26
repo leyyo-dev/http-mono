@@ -18,6 +18,7 @@ import {
   DURATION_HEADER_KEY,
   DURATION_KIND_HEADER_KEY,
   HttpClient,
+  HttpClientAddressRefusedError,
   HttpClientBodyError,
   HttpClientCanceledError,
   HttpClientNetworkError,
@@ -242,6 +243,11 @@ function close(server: Server): Promise<void> {
 export interface HttpClientSuiteOptions {
   /** Whether a body stream goes out as it comes; `false` for a library that reads it whole first. */
   readonly streamsUploads?: boolean;
+  /**
+   * Whether the provider enforces `addressGuard` (`supportsAddressGuard`); `false` for a library
+   * that gives no lookup, whose guarded requests must be refused.
+   */
+  readonly guardsAddresses?: boolean;
 }
 
 /** Runs the shared tests (`_file`, the number of the test file, is kept for the callers). */
@@ -598,6 +604,52 @@ export function httpClientSuite(
       });
       assert.equal(redirects.hits, 0);
     });
+  });
+
+  describe(`address guard`, () => {
+    const guarded = (baseUrl: string, allowHosts?: readonly string[]): HttpClient =>
+      new HttpClient({
+        baseUrl,
+        addressGuard: allowHosts === undefined ? true : { allowHosts },
+        retry: { times: 2 },
+      });
+    const otherOf = (host: string): string => redirects.target.replace('127.0.0.1', host);
+
+    if (options.guardsAddresses ?? true) {
+      test(`[http-t267] a guarded request to a loopback IP or a host resolving to one is refused before anything is sent`, async () => {
+        redirects.hits = 0;
+        for (const url of [otherOf('127.0.0.1'), otherOf('localhost')]) {
+          const host = new URL(url).hostname;
+          const client = guarded(url);
+          for (const work of [() => client.get(''), () => client.stream('GET', '')]) {
+            const error = await testTool.rejectionOf(work);
+            assert.ok(error instanceof HttpClientAddressRefusedError, `${url}: ${String(error)}`);
+            assert.equal(error.params['host'], host);
+            assert.match(String(error.params['address']), /^(127\.0\.0\.1|::1)$/);
+          }
+        }
+        assert.equal(redirects.hits, 0);
+      });
+
+      test(`[http-t268] allowHosts lets a host through, and a client without the guard is not checked`, async () => {
+        redirects.hits = 0;
+        const allowed = await guarded(redirects.target, ['127.0.0.1']).get('');
+        assert.equal(allowed.status, 200);
+        const open = await new HttpClient({ baseUrl: redirects.target }).get('');
+        assert.equal(open.status, 200);
+        assert.equal(redirects.hits, 2);
+      });
+    } else {
+      test(`[http-t269] a provider that cannot guard addresses refuses a guarded request with a developer error`, async () => {
+        redirects.hits = 0;
+        const client = guarded(redirects.target);
+        for (const work of [() => client.get(''), () => client.stream('GET', '')]) {
+          const code = await testTool.rejectionCodeOf(work);
+          assert.equal(code, 'leyyo.http.client.address-guard-unsupported');
+        }
+        assert.equal(redirects.hits, 0);
+      });
+    }
   });
 
   describe(`failures nobody waits for`, () => {

@@ -45,6 +45,8 @@ export class MemoryHttpClientSetup extends HttpClientSetup<
  */
 export class MemoryHttpClientProvider extends HttpClientProvider<undefined> {
   readonly native = undefined;
+  /** It opens no socket: of `addressGuard` only the check of an IP in the URL applies. */
+  override readonly supportsAddressGuard = true;
   private readonly _handle: MemoryHttpClientHandler;
 
   /** The setup of an in-memory HTTP client: `.handle(...)`, `.attach()`. */
@@ -77,6 +79,7 @@ export class MemoryHttpClientProvider extends HttpClientProvider<undefined> {
 
   /** Gives the request to the handler; a body of chunks is read whole. */
   async send(request: HttpClientRequest): Promise<HttpClientReply> {
+    this.guardOf(request);
     const reply = await this._handle(request);
     if (reply.body instanceof Uint8Array) {
       return { ...reply, body: reply.body };
@@ -86,6 +89,7 @@ export class MemoryHttpClientProvider extends HttpClientProvider<undefined> {
 
   /** Gives the request to the handler; a body of chunks comes as the handler gives them. */
   override async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
+    this.guardOf(request);
     const reply = await this._handle(request);
     const body = reply.body;
     return {

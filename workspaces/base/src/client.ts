@@ -11,7 +11,9 @@ import {
   propagation,
   provider,
 } from '@leyyo/core';
+import type { AddressGuardOptions } from './address-guard.ts';
 import { HttpClientDefaultConfig } from './config/http-client-default.config.ts';
+import { HttpClientAddressRefusedError } from './errors/http-client-address-refused.error.ts';
 import { HttpClientBodyError } from './errors/http-client-body.error.ts';
 import { publicErrorGuard } from './public-error-guard.ts';
 import { HttpClientCanceledError } from './errors/http-client-canceled.error.ts';
@@ -183,6 +185,15 @@ export interface HttpClientConfig {
    * client unless `name` is given; clients of one name share it.
    */
   readonly circuit?: CircuitOptions & { readonly name?: string };
+  /**
+   * Connects only to public addresses, for a client whose URLs a user gave (a webhook, an import
+   * from a link): an IP in the URL, or one a host name resolves to, that is loopback, private,
+   * link-local (the metadata service of a cloud), shared, multicast or reserved fails with
+   * `HttpClientAddressRefusedError` before anything is sent, and the socket connects to the
+   * address that was checked. `true`, or `{ allowHosts }` for host names let through. Needs a
+   * provider that supports it (`supportsAddressGuard`); off by default.
+   */
+  readonly addressGuard?: boolean | AddressGuardOptions;
 }
 
 /** Options of one request. */
@@ -777,6 +788,7 @@ export class HttpClient {
           DEFAULT_MAX_RESPONSE_BYTES,
         ...(body === undefined ? {} : { body }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
+        ...this._guardOf(),
       },
       measure: (status) => {
         const elapsedMs = performance.now() - startedAt;
@@ -785,6 +797,15 @@ export class HttpClient {
         return { durationMs, durationKind: kindOf(durationMs, threshold) };
       },
     };
+  }
+
+  /** The address guard of the request, when the client has one. */
+  private _guardOf(): { addressGuard?: AddressGuardOptions } {
+    const guard = this._config.addressGuard;
+    if (guard === undefined || guard === false) {
+      return {};
+    }
+    return { addressGuard: guard === true ? {} : guard };
   }
 
   /** The defaults from the environment (`HTTP_CLIENT_*`); none before the config is loaded. */
@@ -1042,7 +1063,12 @@ function decodeBody(method: HttpMethod, reply: HttpClientReply, params: ErrorPar
 
 /** A failure of the provider, with the duration; anything else it threw is a network error. */
 function failure(e: unknown, params: ErrorParams): BaseError {
+  // A mistake of the setup (a provider that cannot guard addresses) stays as it is.
+  if (e instanceof DeveloperError) {
+    return e;
+  }
   const known =
+    e instanceof HttpClientAddressRefusedError ||
     e instanceof HttpClientTimeoutError ||
     e instanceof HttpClientNetworkError ||
     e instanceof HttpClientCanceledError ||

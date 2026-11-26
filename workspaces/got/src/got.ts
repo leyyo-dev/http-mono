@@ -1,3 +1,4 @@
+import type { LookupFunction } from 'node:net';
 import type { Readable } from 'node:stream';
 import type { ProviderFactory } from '@leyyo/core';
 import {
@@ -49,6 +50,7 @@ export const LEYYO_GOT_OPTIONS: readonly string[] = Object.freeze([
  */
 export class GotProvider extends HttpClientProvider<Got> {
   readonly native: Got;
+  override readonly supportsAddressGuard = true;
 
   /** The setup of the got provider. */
   static create(name?: string): GotSetup {
@@ -63,6 +65,7 @@ export class GotProvider extends HttpClientProvider<Got> {
 
   /** Sends the request with got; every status is an answer. */
   async send(request: HttpClientRequest): Promise<HttpClientReply> {
+    const guard = this._lookupOf(request);
     const limit = request.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
     // Ends the request once its body passes the limit; got reads the body whole.
     const over = new AbortController();
@@ -74,6 +77,7 @@ export class GotProvider extends HttpClientProvider<Got> {
         throwHttpErrors: false,
         retry: { limit: 0 },
         followRedirect: false,
+        ...guard,
         timeout: { request: request.timeoutMs },
         ...this._bodyOf(request),
         signal:
@@ -111,6 +115,7 @@ export class GotProvider extends HttpClientProvider<Got> {
    * headers.
    */
   override async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
+    const guard = this._lookupOf(request);
     const limit = this.streamLimit(request);
     const fallback = (e: unknown): Error => this._failure(e, request);
     try {
@@ -120,6 +125,7 @@ export class GotProvider extends HttpClientProvider<Got> {
         throwHttpErrors: false,
         retry: { limit: 0 },
         followRedirect: false,
+        ...guard,
         signal: limit.signal,
         ...this._bodyOf(request),
       });
@@ -153,5 +159,11 @@ export class GotProvider extends HttpClientProvider<Got> {
   private _bodyOf(request: HttpClientRequest): { body?: Buffer | Readable } {
     const body = this.nodeBodyOf(request);
     return body === undefined ? {} : { body };
+  }
+
+  /** The `dnsLookup` of got for a request with `addressGuard`; nothing for one without. */
+  private _lookupOf(request: HttpClientRequest): { dnsLookup?: LookupFunction } {
+    const lookup = this.guardOf(request);
+    return lookup === undefined ? {} : { dnsLookup: lookup };
   }
 }

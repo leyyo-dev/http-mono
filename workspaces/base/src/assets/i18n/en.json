@@ -14,6 +14,7 @@
     "error": "Too slow"
   },
   "leyyo.http.error": {
+    "HttpClientAddressRefusedError": "{{host}} resolves to {{address}}, which is not a public address",
     "HttpClientBodyError": "{{method}} {{url}} answered a body that cannot be read",
     "HttpClientCanceledError": "{{method}} {{url}} was canceled",
     "HttpClientNetworkError": "{{method}} {{url}} could not reach the server",

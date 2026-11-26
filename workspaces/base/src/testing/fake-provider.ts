@@ -16,6 +16,8 @@ import {
  */
 export class FakeHttpClientProvider extends HttpClientProvider<undefined> {
   readonly native = undefined;
+  /** It opens no socket: of `addressGuard` only the check of an IP in the URL applies. */
+  override readonly supportsAddressGuard = true;
   /** The requests, in the order they came. */
   readonly sent: HttpClientRequest[] = [];
   /** Answers given one by one before `answer` is asked. */
@@ -53,6 +55,7 @@ export class FakeHttpClientProvider extends HttpClientProvider<undefined> {
   /** Keeps the request and answers it. */
   async send(request: HttpClientRequest): Promise<HttpClientReply> {
     this.sent.push(request);
+    this.guardOf(request);
     if (request.signal?.aborted === true) {
       throw new HttpClientCanceledError({ method: request.method, url: request.url });
     }

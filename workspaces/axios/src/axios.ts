@@ -1,5 +1,10 @@
 import type { Readable } from 'node:stream';
-import axios, { AxiosError, type AxiosInstance, type CreateAxiosDefaults } from 'axios';
+import axios, {
+  AxiosError,
+  type AxiosInstance,
+  type AxiosRequestConfig,
+  type CreateAxiosDefaults,
+} from 'axios';
 import type { ProviderFactory } from '@leyyo/core';
 import {
   DEFAULT_MAX_RESPONSE_BYTES,
@@ -52,6 +57,7 @@ const TIMEOUT_CODES = ['ECONNABORTED', 'ETIMEDOUT'];
  */
 export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
   readonly native: AxiosInstance;
+  override readonly supportsAddressGuard = true;
 
   /** The setup of the axios provider. */
   static create(name?: string): AxiosSetup {
@@ -67,6 +73,7 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
 
   /** Sends the request with axios; every status is an answer. */
   async send(request: HttpClientRequest): Promise<HttpClientReply> {
+    const guard = this._lookupOf(request);
     try {
       const res = await this.native.request<Uint8Array>({
         method: request.method,
@@ -81,6 +88,7 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
         transformRequest: [(data: unknown) => data],
         transformResponse: [(data: unknown) => data],
         ...this._dataOf(request),
+        ...guard,
         ...(request.signal === undefined ? {} : { signal: request.signal }),
       });
       return {
@@ -97,6 +105,7 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
    * headers.
    */
   override async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
+    const guard = this._lookupOf(request);
     const limit = this.streamLimit(request);
     const fallback = (e: unknown): Error => this._failure(e, request);
     try {
@@ -113,6 +122,7 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
         transformResponse: [(data: unknown) => data],
         signal: limit.signal,
         ...this._dataOf(request),
+        ...guard,
       });
       limit.headersCame();
       return {
@@ -156,5 +166,16 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
   private _dataOf(request: HttpClientRequest): { data?: Buffer | Readable } {
     const data = this.nodeBodyOf(request);
     return data === undefined ? {} : { data };
+  }
+
+  /** The `lookup` of axios for a request with `addressGuard`; nothing for one without. */
+  private _lookupOf(request: HttpClientRequest): {
+    lookup?: NonNullable<AxiosRequestConfig['lookup']>;
+  } {
+    const lookup = this.guardOf(request);
+    // Node's lookup function is what axios's http adapter hands to net.connect.
+    return lookup === undefined
+      ? {}
+      : { lookup: lookup as NonNullable<AxiosRequestConfig['lookup']> };
   }
 }

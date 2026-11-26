@@ -63,6 +63,8 @@ export class KyProvider extends HttpClientProvider<KyInstance> {
 
   /** Sends the request with ky; every status is an answer. */
   async send(request: HttpClientRequest): Promise<HttpClientReply> {
+    // fetch gives no lookup: a request with addressGuard is refused (a developer error).
+    this.guardOf(request);
     try {
       const res = await this.native(request.url, {
         method: request.method,
@@ -96,6 +98,7 @@ export class KyProvider extends HttpClientProvider<KyInstance> {
    * headers.
    */
   override async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
+    this.guardOf(request);
     const limit = this.streamLimit(request);
     const fallback = (e: unknown): Error => this._failure(e, request);
     try {

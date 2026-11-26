@@ -1,3 +1,6 @@
+import { Agent as HttpAgent, type IncomingMessage } from 'node:http';
+import { Agent as HttpsAgent } from 'node:https';
+import type { LookupFunction } from 'node:net';
 import type { ProviderFactory } from '@leyyo/core';
 import {
   DEFAULT_MAX_RESPONSE_BYTES,
@@ -10,7 +13,6 @@ import {
   type HttpClientSetupOptions,
   type HttpClientStreamReply,
 } from '@leyyo/http';
-import type { IncomingMessage } from 'node:http';
 import { PassThrough } from 'node:stream';
 import superagent, { type Response, type SuperAgentRequest } from 'superagent';
 
@@ -45,6 +47,9 @@ const TIMEOUT_CODES = ['ECONNABORTED', 'ETIMEDOUT'];
  */
 export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
   readonly native: SuperagentAgent;
+  override readonly supportsAddressGuard = true;
+  /** The Node.js agents of guarded requests, by their guard's lookup. */
+  private readonly _guarded = new Map<LookupFunction, { http: HttpAgent; https: HttpsAgent }>();
 
   /** The setup of the superagent provider. */
   static create(name?: string): SuperagentSetup {
@@ -60,8 +65,12 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
 
   /** Sends the request; superagent sends no stream, so a stream body is read whole first. */
   async send(given: HttpClientRequest): Promise<HttpClientReply> {
+    const agent = this._agentOf(given);
     const request = await this.wholeBody(given);
     const req = this._request(request);
+    if (agent !== undefined) {
+      req.agent(agent);
+    }
     const onAbort = (): void => {
       req.abort();
     };
@@ -87,12 +96,16 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
    * headers.
    */
   override async stream(given: HttpClientRequest): Promise<HttpClientStreamReply> {
+    const agent = this._agentOf(given);
     const request = await this.wholeBody(given);
     const limit = this.streamLimit(request);
     const fallback = (e: unknown): Error => this._failure(e, request);
     let req = this.native[this._methodOf(request)](request.url)
       .set({ ...request.headers })
       .redirects(0);
+    if (agent !== undefined) {
+      req = req.agent(agent);
+    }
     if (request.body !== undefined) {
       const asIs = (data: unknown): string => data as string;
       req = req.serialize(asIs).send(Buffer.from(request.body));
@@ -190,6 +203,33 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
     // The body is encoded already; without this superagent writes a JSON of the buffer.
     const asIs = (data: unknown): string => data as string;
     return req.serialize(asIs).send(Buffer.from(request.body));
+  }
+
+  /**
+   * The Node.js agent of a request with `addressGuard`: one for http and one for https per lookup,
+   * kept; `undefined` for a request without it.
+   */
+  private _agentOf(request: HttpClientRequest): HttpAgent | undefined {
+    const lookup = this.guardOf(request);
+    if (lookup === undefined) {
+      return undefined;
+    }
+    let agents = this._guarded.get(lookup);
+    if (agents === undefined) {
+      agents = { http: new HttpAgent({ lookup }), https: new HttpsAgent({ lookup }) };
+      this._guarded.set(lookup, agents);
+    }
+    return request.url.startsWith('https:') ? agents.https : agents.http;
+  }
+
+  /** Closes the agents of guarded requests the provider made; the application's agent stays. */
+  override close(): Promise<void> {
+    for (const agents of this._guarded.values()) {
+      agents.http.destroy();
+      agents.https.destroy();
+    }
+    this._guarded.clear();
+    return Promise.resolve();
   }
 
   /** The method of the agent that sends `request.method`. */

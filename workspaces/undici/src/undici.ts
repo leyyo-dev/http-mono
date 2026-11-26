@@ -1,4 +1,4 @@
-import type { ProviderFactory } from '@leyyo/core';
+import { DeveloperError, type ProviderFactory } from '@leyyo/core';
 import {
   HttpClientProvider,
   HttpClientSetup,
@@ -7,6 +7,7 @@ import {
   type HttpClientSetupOptions,
   type HttpClientStreamReply,
 } from '@leyyo/http';
+import type { LookupFunction } from 'node:net';
 import type { Readable } from 'node:stream';
 import { Agent, request as undiciRequest } from 'undici';
 
@@ -33,6 +34,10 @@ const CLOSE_TIMEOUT_MS = 5_000;
  */
 export class UndiciProvider extends HttpClientProvider<Agent> {
   readonly native: Agent;
+  override readonly supportsAddressGuard = true;
+  private readonly _options: Agent.Options | undefined;
+  /** The agents of guarded requests, by their guard's lookup: the same options, that lookup. */
+  private readonly _guarded = new Map<LookupFunction, Agent>();
 
   /** The setup of the undici provider. */
   static create(name?: string): UndiciSetup {
@@ -43,6 +48,7 @@ export class UndiciProvider extends HttpClientProvider<Agent> {
 
   protected constructor(name: string | undefined, options: Readonly<UndiciSetupOptions>) {
     super('undici', name, options.client);
+    this._options = options.undici;
     this.native = new Agent(options.undici);
   }
 
@@ -51,6 +57,13 @@ export class UndiciProvider extends HttpClientProvider<Agent> {
    * requests still running when they end, cut after `CLOSE_TIMEOUT_MS`.
    */
   override async close(): Promise<void> {
+    const guarded = [...this._guarded.values()];
+    this._guarded.clear();
+    await Promise.all([this.native, ...guarded].map((a) => this._closeAgent(a)));
+  }
+
+  /** Closes one agent: its idle connections at once, the running requests cut after a while. */
+  private async _closeAgent(agent: Agent): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<'late'>((resolve) => {
       timer = setTimeout(() => {
@@ -59,8 +72,8 @@ export class UndiciProvider extends HttpClientProvider<Agent> {
       timer.unref();
     });
     try {
-      if ((await Promise.race([this.native.close(), late])) === 'late') {
-        await this.native.destroy();
+      if ((await Promise.race([agent.close(), late])) === 'late') {
+        await agent.destroy();
       }
     } finally {
       clearTimeout(timer);
@@ -69,12 +82,13 @@ export class UndiciProvider extends HttpClientProvider<Agent> {
 
   /** Sends the request with undici; every status is an answer. */
   async send(request: HttpClientRequest): Promise<HttpClientReply> {
+    const dispatcher = this._dispatcherOf(request);
     const timeout = AbortSignal.timeout(request.timeoutMs);
     const signal =
       request.signal === undefined ? timeout : AbortSignal.any([request.signal, timeout]);
     try {
       const res = await undiciRequest(request.url, {
-        dispatcher: this.native,
+        dispatcher,
         method: request.method,
         headers: { ...request.headers },
         signal,
@@ -97,11 +111,12 @@ export class UndiciProvider extends HttpClientProvider<Agent> {
    * headers.
    */
   override async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
+    const dispatcher = this._dispatcherOf(request);
     const limit = this.streamLimit(request);
     const fallback = (e: unknown): Error => this._failure(e, request, limit.signal);
     try {
       const res = await undiciRequest(request.url, {
-        dispatcher: this.native,
+        dispatcher,
         method: request.method,
         headers: { ...request.headers },
         signal: limit.signal,
@@ -118,6 +133,31 @@ export class UndiciProvider extends HttpClientProvider<Agent> {
     } catch (e) {
       throw limit.failure(e, fallback);
     }
+  }
+
+  /** The agent of a request: the guarded one of its lookup when it has `addressGuard`. */
+  private _dispatcherOf(request: HttpClientRequest): Agent {
+    const lookup = this.guardOf(request);
+    if (lookup === undefined) {
+      return this.native;
+    }
+    let agent = this._guarded.get(lookup);
+    if (agent === undefined) {
+      const connect = this._options?.connect;
+      if (typeof connect === 'function') {
+        throw new DeveloperError(
+          'leyyo.http.undici.address-guard-connector',
+          'A connector function of undici cannot be guarded',
+          {
+            hint: 'addressGuard connects through its own lookup, which undici takes only in the connect options; a connector function of .undici({ connect }) opens sockets Leyyo cannot see.',
+            fix: 'Give .undici({ connect: { ...options } }) as options instead of a function, or use another provider for the clients with addressGuard.',
+          },
+        );
+      }
+      agent = new Agent({ ...this._options, connect: { ...connect, lookup } });
+      this._guarded.set(lookup, agent);
+    }
+    return agent;
   }
 
   /** The error class of a failed request: canceled by the caller, timed out, or the network. */

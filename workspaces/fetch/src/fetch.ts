@@ -57,6 +57,8 @@ export class FetchProvider extends HttpClientProvider<typeof fetch> {
 
   /** Sends the request with `fetch`; every status is an answer. */
   async send(request: HttpClientRequest): Promise<HttpClientReply> {
+    // fetch gives no lookup: a request with addressGuard is refused (a developer error).
+    this.guardOf(request);
     const timeout = AbortSignal.timeout(request.timeoutMs);
     const signal =
       request.signal === undefined ? timeout : AbortSignal.any([request.signal, timeout]);
@@ -91,6 +93,7 @@ export class FetchProvider extends HttpClientProvider<typeof fetch> {
    * headers.
    */
   override async stream(request: HttpClientRequest): Promise<HttpClientStreamReply> {
+    this.guardOf(request);
     const limit = this.streamLimit(request);
     const fallback = (e: unknown): Error => this._failure(e, request, limit.signal);
     try {

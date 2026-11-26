@@ -1,6 +1,9 @@
+import type { LookupFunction } from 'node:net';
 import { Readable } from 'node:stream';
 import { DeveloperError, logger, provider, Provider, ProviderSetup } from '@leyyo/core';
+import { addressGuard, type AddressGuardOptions } from './address-guard.ts';
 import { chunkReader } from './chunk-reader.ts';
+import { HttpClientAddressRefusedError } from './errors/http-client-address-refused.error.ts';
 import { HttpClientCanceledError } from './errors/http-client-canceled.error.ts';
 import { HttpClientNetworkError } from './errors/http-client-network.error.ts';
 import { HttpClientResponseTooLargeError } from './errors/http-client-response-too-large.error.ts';
@@ -84,6 +87,11 @@ export interface HttpClientRequest {
    * `DEFAULT_MAX_RESPONSE_BYTES` when not given.
    */
   readonly maxResponseBytes?: number;
+  /**
+   * Connects only to public addresses (`addressGuard`): for URLs a user gave. A provider that
+   * cannot enforce it (`supportsAddressGuard` is `false`) refuses the request.
+   */
+  readonly addressGuard?: AddressGuardOptions;
 }
 
 /** What the provider got back, whatever the status. */
@@ -146,6 +154,12 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
   readonly durationThreshold: DurationThreshold | undefined;
   readonly maxResponseBytes: number | undefined;
   readonly streamIdleTimeoutMs: number | undefined;
+  /**
+   * Whether the provider enforces `addressGuard` of a request: it checks the IP of the URL and
+   * connects through the guard's `lookup`. A provider without it refuses a guarded request with a
+   * developer error, never sends it unguarded.
+   */
+  readonly supportsAddressGuard: boolean = false;
 
   /**
    * Takes the library, the name and the options every HTTP client provider shares.
@@ -220,6 +234,33 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
         return fallback(e);
       },
     };
+  }
+
+  /**
+   * The `lookup` a guarded request connects through, after the IP of its URL was checked;
+   * `undefined` for a request without `addressGuard`. Call it before the request is sent, outside
+   * the `try` whose errors go to `failure`.
+   * @throws {HttpClientAddressRefusedError} When the URL's IP is not public.
+   * @throws {DeveloperError} `leyyo.http.client.address-guard-unsupported`.
+   */
+  protected guardOf(request: HttpClientRequest): LookupFunction | undefined {
+    const options = request.addressGuard;
+    if (options === undefined) {
+      return undefined;
+    }
+    if (!this.supportsAddressGuard) {
+      throw new DeveloperError(
+        'leyyo.http.client.address-guard-unsupported',
+        `The ${this.tech} provider cannot guard the addresses of a request`,
+        {
+          tech: this.tech,
+          hint: 'A client with addressGuard must connect only to public addresses; this library gives Leyyo no way to check the address a host name resolves to, so the request is not sent.',
+          fix: 'Use a provider that guards addresses (undici, axios, got, superagent) for the clients with addressGuard.',
+        },
+      );
+    }
+    addressGuard.checkUrl(request.url, options);
+    return addressGuard.lookupOf(options);
   }
 
   /**
@@ -340,6 +381,10 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
     ) {
       return e;
     }
+    const refused = this._refusalIn(e);
+    if (refused !== undefined) {
+      return refused;
+    }
     const params = { method: request.method, url: request.url.split('?')[0] };
     if (kind.isCanceled === true || request.signal?.aborted === true) {
       return HttpClientCanceledError.from(e, params);
@@ -366,6 +411,18 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
       headers[name.toLowerCase()] = values.map((v) => this._headerText(v)).join(', ');
     }
     return headers;
+  }
+
+  /** The address guard's refusal in an error or its causes, as the libraries wrap it. */
+  private _refusalIn(e: unknown): HttpClientAddressRefusedError | undefined {
+    let current = e;
+    for (let depth = 0; depth < 5 && current instanceof Error; depth++) {
+      if (current instanceof HttpClientAddressRefusedError) {
+        return current;
+      }
+      current = current.cause;
+    }
+    return undefined;
   }
 
   /** A header value as text: strings as they are, numbers and booleans written out. */

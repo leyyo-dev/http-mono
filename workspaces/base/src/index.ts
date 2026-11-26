@@ -23,6 +23,7 @@ export { HttpMethodItems, type HttpMethod } from './http-method.ts';
 export { httpClients, type HttpClients } from './clients.ts';
 export { Duration, Remote, Retry, Timeout, type RemoteOptions } from './remote.ts';
 export type { RetryOptions } from './retry.ts';
+export { HttpClientAddressRefusedError } from './errors/http-client-address-refused.error.ts';
 export { HttpClientBodyError } from './errors/http-client-body.error.ts';
 export { HttpClientCanceledError } from './errors/http-client-canceled.error.ts';
 export { HttpClientNetworkError } from './errors/http-client-network.error.ts';
@@ -42,6 +43,7 @@ export {
   type OidcClientCredentialsOptions,
 } from './oidc-client-credentials.ts';
 export { oidcTokenExchange, type OidcTokenExchangeOptions } from './oidc-token-exchange.ts';
+export { addressGuard, type AddressGuard, type AddressGuardOptions } from './address-guard.ts';
 export { HttpClientHost } from './host.ts';
 export { httpClientMetrics, type HttpClientMetrics } from './metrics.ts';
 export {
