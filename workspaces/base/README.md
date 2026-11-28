@@ -309,6 +309,11 @@ next of `replies`, else what `answer` gives (200 without a body by default):
 `const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
 fake.replies = [FakeHttpClientProvider.reply(201, { id: 1 })];`.
 
+`droppedStreams` of `@leyyo/http/testing` is the watcher that ends the request of a streamed body
+dropped before its end, once the body is collected. Its `$testCollect(body)` does what the
+collection does, at once, and returns whether the body was still watched (`false` once it settled);
+the shared tests of `@leyyo/http-testing` check the providers' streams with it.
+
 ## Remote services
 
 A service that has a contract (`@HttpApi` of `@leyyo/common-http`) is called through it, the

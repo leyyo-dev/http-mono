@@ -38,15 +38,19 @@ Stability: stable — follows semantic versioning from 1.0.
 
 # @leyyo/http-testing
 
-The shared tests of the http packages, on Vitest: every package built on `@leyyo/http` runs
-them from its own test file against its own connection, so all of them keep the same behaviour.
+The shared tests of the http packages, on Vitest: every provider runs `httpClientSuite` from its
+own test file, and every package of the repository runs `guardSuite` on its package guard, so all
+of them keep the same behaviour.
 
 ```bash
 npm install --save-dev vitest @leyyo/http-testing
 ```
 
 ```ts
-import { httpClientSuite } from '@leyyo/http-testing';
+import { httpClientSuite, guardSuite } from '@leyyo/http-testing';
+
+httpClientSuite(1, (client) => AxiosProvider.create().client(client).attach());
+guardSuite(3, '@leyyo/http-axios', () => import('@leyyo/http-axios'));
 ```
 
 It is a test package: a dev dependency of tests only, never a dependency of production code, so
@@ -55,5 +59,9 @@ need no Vitest (memory drivers and helpers) stay in `@leyyo/http/testing`.
 
 ## Exports
 
-- `httpClientSuite`
-- `guardSuite`
+- `httpClientSuite`: the shared tests of an `HttpClient` provider.
+- `guardSuite`: the guard tests of a package: it is registered once, and loading a second copy fails with `leyyo.core.package.duplicate`.
+
+Types:
+
+- `HttpClientSuiteOptions`: what a provider can do that the suite checks.

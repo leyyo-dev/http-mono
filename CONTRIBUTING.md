@@ -2,7 +2,8 @@
 
 Leyyo monorepo of outgoing HTTP (the leyyo `prv`, `mon` and `htp` rules). The base package of the
 `http-client` area, `@leyyo/http` (the area, `HttpClient`, `@Remote` on the contract of
-`@leyyo/common-http`, its errors and the shared provider tests under `@leyyo/http/testing`), lives in `workspaces/base`; every provider lives in
+`@leyyo/common-http`, its errors and the test providers under `@leyyo/http/testing`; the shared provider tests are in
+`@leyyo/http-testing`), lives in `workspaces/base`; every provider lives in
 `workspaces/{role}` and is published as `@leyyo/http-{role}` (`workspaces/axios` is
 `@leyyo/http-axios`). The root `workspaces` field lists them in build order. The developer tools (bump, commit,
 publish, banner) come from the global leyyo CLI (`npm i -g @leyyo/cli-runner`); nothing a CI

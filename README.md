@@ -34,16 +34,17 @@ errors (`@leyyo/http`), and the providers that send the requests through an HTTP
 (`@leyyo/core`) lives in leyyo/common-mono and is installed from the registry. Each workspace
 versions on its own.
 
-| Workspace  | Folder                  | Package                  | What it is                                                                |
-| ---------- | ----------------------- | ------------------------ | ------------------------------------------------------------------------- |
-| base       | `workspaces/base`       | `@leyyo/http`            | the `http-client` area, `HttpClient`, its errors (`x-be-component`)       |
-| signers    | `workspaces/signers`    | `@leyyo/http-signers`    | request signers of cloud providers (Tencent, Azure, Alibaba, Huawei, AWS) |
-| axios      | `workspaces/axios`      | `@leyyo/http-axios`      | sends through axios; the only package that installs it                    |
-| undici     | `workspaces/undici`     | `@leyyo/http-undici`     | sends through undici; the only package that installs it                   |
-| got        | `workspaces/got`        | `@leyyo/http-got`        | sends through got; the only package that installs it                      |
-| ky         | `workspaces/ky`         | `@leyyo/http-ky`         | sends through ky; the only package that installs it                       |
-| superagent | `workspaces/superagent` | `@leyyo/http-superagent` | sends through superagent; the only package that installs it               |
-| fetch      | `workspaces/fetch`      | `@leyyo/http-fetch`      | sends through the `fetch` of Node.js, without a library                   |
+| Workspace  | Folder                  | Package                  | What it is                                                                     |
+| ---------- | ----------------------- | ------------------------ | ------------------------------------------------------------------------------ |
+| base       | `workspaces/base`       | `@leyyo/http`            | the `http-client` area, `HttpClient`, its errors (`x-be-component`)            |
+| testing    | `workspaces/testing`    | `@leyyo/http-testing`    | the shared provider and guard tests, on Vitest; a dev dependency of tests only |
+| signers    | `workspaces/signers`    | `@leyyo/http-signers`    | request signers of cloud providers (Tencent, Azure, Alibaba, Huawei, AWS)      |
+| axios      | `workspaces/axios`      | `@leyyo/http-axios`      | sends through axios; the only package that installs it                         |
+| undici     | `workspaces/undici`     | `@leyyo/http-undici`     | sends through undici; the only package that installs it                        |
+| got        | `workspaces/got`        | `@leyyo/http-got`        | sends through got; the only package that installs it                           |
+| ky         | `workspaces/ky`         | `@leyyo/http-ky`         | sends through ky; the only package that installs it                            |
+| superagent | `workspaces/superagent` | `@leyyo/http-superagent` | sends through superagent; the only package that installs it                    |
+| fetch      | `workspaces/fetch`      | `@leyyo/http-fetch`      | sends through the `fetch` of Node.js, without a library                        |
 
 ## Commands
 
