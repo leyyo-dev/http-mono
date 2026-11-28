@@ -1,9 +1,11 @@
 import {
+  backgroundWork,
   DeveloperError,
   logger,
   systemInfo,
   type HookConsumeOptions,
   type HookTransport,
+  type StopWork,
 } from '@leyyo/core';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { retryTool } from '@leyyo/util-retry';
@@ -313,7 +315,8 @@ function poll(
   const isBroadcast = query.mode === 'broadcast';
   let cursor: string | undefined;
   let isStopped = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Cancels the next poll planned on `backgroundWork`. */
+  let cancelNext: StopWork | undefined;
   let running: Promise<void> | undefined;
   let controller: AbortController | undefined;
   /** Aborted by the stop: ends the waits between the tries of a failed `shared` handler. */
@@ -423,8 +426,14 @@ function poll(
       .finally(() => {
         running = undefined;
         if (!isStopped) {
-          timer = setTimeout(next, times.pollMs);
-          timer.unref();
+          // Planned on `backgroundWork`: unref'd on Node.js, due at the next tick on an isolate.
+          // Not deferred work: a poll waiting on the server is idle, and the stop of the consume
+          // already waits for a running one (`stopTimeoutMs`).
+          cancelNext = backgroundWork.retryLater(
+            'leyyo.http.HttpHookTransport.poll',
+            times.pollMs,
+            next,
+          );
         }
       });
   };
@@ -435,9 +444,7 @@ function poll(
   const halt = (): void => {
     isStopped = true;
     stopped.abort();
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
+    cancelNext?.();
     controller?.abort();
   };
   const stop = async (): Promise<void> => {
