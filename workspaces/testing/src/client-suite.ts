@@ -27,15 +27,15 @@ import {
   type HttpClientOptions,
   type HttpClientProvider,
 } from '@leyyo/http';
-import { droppedStreams } from '../../dropped-streams.ts';
-import { FQN } from '../../namespace.ts';
+import { droppedStreams } from '@leyyo/http/testing';
+import { FQN } from './namespace.ts';
 
 /**
  * The behaviour every HTTP client provider must have, against a local server:
  * `httpClientSuite(1, (client) => AxiosProvider.create().client(client).attach())`.
  */
 
-@ErrorDef(FQN.sub('testing'), { message: 'Order {{orderId}} is locked' })
+@ErrorDef(FQN, { message: 'Order {{orderId}} is locked' })
 class SuiteLockedError extends ConflictError {}
 
 interface Echo {

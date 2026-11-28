@@ -289,7 +289,7 @@ request for it. `httpClientSuite` takes `{ guardsAddresses: false }` for such a 
 Run the shared tests in the provider's own tests:
 
 ```ts
-import { guardSuite, httpClientSuite } from '@leyyo/http/testing/suite';
+import { guardSuite, httpClientSuite } from '@leyyo/http-testing';
 
 httpClientSuite(1, (client) => MyProvider.create().client(client).attach());
 guardSuite(3, '@velo/http-my', () => import('@velo/http-my'));
