@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/http-fetch",
-  "version": "2.0.20",
+  "version": "2.0.21",
   "description": "The fetch provider of the Leyyo http-client area: the fetch of Node.js, without a library",
   "keywords": [
     "leyyo",
     "http",
     "http-client",
     "fetch",
+    "stable",
     "typescript",
     "x-be-component",
     "x-mr-child"

@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/http-ky",
-  "version": "2.0.20",
+  "version": "2.0.21",
   "description": "The ky provider of the Leyyo http-client area; the only package that installs ky",
   "keywords": [
     "leyyo",
     "http",
     "http-client",
     "ky",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

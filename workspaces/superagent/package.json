@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/http-superagent",
-  "version": "2.0.20",
+  "version": "2.0.21",
   "description": "The superagent provider of the Leyyo http-client area; the only package that installs superagent",
   "keywords": [
     "leyyo",
     "http",
     "http-client",
     "superagent",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"
