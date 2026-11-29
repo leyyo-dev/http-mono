@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "package": {
+    "name": "@leyyo/http"
+  },
+  "packages": {},
+  "versions": {},
+  "types": {
+    "leyyo.http.HookAckRequest": {
+      "fields": {
+        "group": {
+          "type": "string"
+        },
+        "instance": {
+          "type": "string"
+        },
+        "ids": {
+          "type": "string[]"
+        }
+      }
+    },
+    "leyyo.http.HookPollResponse": {
+      "fields": {
+        "items": {
+          "type": "unknown[]"
+        },
+        "cursor": {
+          "type": "string | undefined"
+        },
+        "ids": {
+          "type": "string[] | undefined"
+        }
+      }
+    }
+  },
+  "handlers": {}
+}
