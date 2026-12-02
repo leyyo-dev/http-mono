@@ -1,8 +1,10 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
+  asl,
   BadRequestError,
   ConflictError,
+  correlation,
   Container,
   Fqn,
   DeveloperError,
@@ -13,6 +15,7 @@ import {
   provider,
   ServiceUnavailableError,
   stereotypes,
+  UnauthorizedError,
   defineNamespace,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -45,6 +48,7 @@ import {
   HttpClientBodyError,
   HttpClientNetworkError,
   HttpClientResponseTooLargeError,
+  HttpClientUpstreamError,
   Remote,
   Retry,
   Timeout,
@@ -872,5 +876,84 @@ describe('remote services', () => {
     }
     const error = testTool.errorOf(() => new HttpClient({ service: NoService }));
     assert.equal((error as DeveloperError).code, 'leyyo.util.remote.not-a-service');
+  });
+});
+
+@Remote({ baseUrl: 'http://vendor/feed-service', timeoutMs: 100, audience: 'external' })
+class VendorFeedRemote extends FeedApi {}
+
+@Remote({ baseUrl: 'http://gw/feed-service', timeoutMs: 100, shouldPassAuthErrors: false })
+class GuardedFeedRemote extends FeedApi {}
+
+describe('remote safety', () => {
+  test('[http-t298] a path value is encoded: one with ? or # stays one segment, one with ../ is a bad request; nothing leaves the route', async () => {
+    const fake = attach();
+    for (const orderId of ['../../iam-service/admin', '..\\..\\iam-service']) {
+      await assert.rejects(
+        new OrderRemote().remove({ orderId } as unknown as OrderIdDto),
+        BadRequestError,
+      );
+    }
+    assert.equal(fake.sent.length, 0);
+    for (const orderId of ['42?role=admin', 'a#b', '..%2f..%2fiam-service']) {
+      await new OrderRemote().remove({ orderId } as unknown as OrderIdDto);
+    }
+    testMatch.same(
+      fake.sent.map((r) => r.url),
+      [
+        'http://gw/order-service/orders/42%3Frole%3Dadmin',
+        'http://gw/order-service/orders/a%23b',
+        'http://gw/order-service/orders/..%252f..%252fiam-service',
+      ],
+    );
+  });
+
+  test('[http-t300] a @Header field whose value cannot be sent is a bad request, never sent', async () => {
+    const fake = attach();
+    for (const language of ['tr\r\nX-Injected: 1', 'Zoë 😀']) {
+      await assert.rejects(new OrderRemote().create({ title: 'a', language }), BadRequestError);
+    }
+    assert.equal(fake.sent.length, 0);
+  });
+
+  test('[http-t306] a @Remote is internal by default: it sends the correlation id and revives the errors of its service', async () => {
+    const fake = attach();
+    fake.answer = () => reply(409, new OrderLockedError({ orderId: 7 }).toPublicJSON());
+    const name = correlation.header ?? 'Correlation-Id';
+    const failed = await asl.$test({ correlationId: 'run-r' }, () =>
+      testTool.rejectionOf(() => new OrderRemote().remove({ orderId: 7 })),
+    );
+    assert.ok(failed instanceof OrderLockedError);
+    assert.equal(fake.sent[0]?.headers[name], 'run-r');
+  });
+
+  test('[http-t299] an error event is revived only for an internal client and a known class with an error status; a 401 or 403 only when passed on', async () => {
+    const event = (body: unknown): string => `event: error\ndata: ${JSON.stringify(body)}\n\n`;
+    const locked = new OrderLockedError({ orderId: 7 }).toPublicJSON();
+    const unauthorized = new UnauthorizedError().toPublicJSON();
+    feed([[event(locked)]]);
+    await assert.rejects(all(new FeedRemote().orders({})), OrderLockedError);
+    provider.$testClear('http-client');
+    feed([[event(unauthorized)]]);
+    await assert.rejects(all(new FeedRemote().orders({})), UnauthorizedError);
+    provider.$testClear('http-client');
+    feed([[event(unauthorized)]]);
+    const hidden = await testTool.rejectionOf(() => all(new GuardedFeedRemote().orders({})));
+    assert.ok(hidden instanceof HttpClientUpstreamError);
+    assert.equal(hidden.params['status'], 401);
+    // A class unknown here, or one without an error status, is not trusted.
+    for (const body of [
+      { name: 'StrangerError', message: 'a stranger', params: {} },
+      new DeveloperError('test.remote.fake', 'a developer error of the remote').toPublicJSON(),
+    ]) {
+      provider.$testClear('http-client');
+      feed([[event(body)]]);
+      await assert.rejects(all(new FeedRemote().orders({})), HttpClientUpstreamError);
+    }
+    provider.$testClear('http-client');
+    feed([[event(locked)]]);
+    const external = await testTool.rejectionOf(() => all(new VendorFeedRemote().orders({})));
+    assert.ok(external instanceof HttpClientUpstreamError);
+    testMatch.like(external.sensitive['body'], { name: locked.name });
   });
 });

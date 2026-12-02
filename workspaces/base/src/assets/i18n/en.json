@@ -13,13 +13,19 @@
     "warn": "Slow",
     "error": "Too slow"
   },
+  "leyyo.http.HttpAudience": {
+    "internal": "Internal",
+    "external": "External"
+  },
   "leyyo.http.error": {
     "HttpClientAddressRefusedError": "{{host}} is not a public address ({{address}})",
     "HttpClientBodyError": "{{method}} {{url}} answered a body that cannot be read",
     "HttpClientCanceledError": "{{method}} {{url}} was canceled",
     "HttpClientNetworkError": "{{method}} {{url}} could not reach the server",
+    "HttpClientRequestInvalidError": "{{method}} {{url}} was refused by the HTTP library before it was sent",
     "HttpClientResponseTooLargeError": "{{method}} {{url}} answered more than {{limitBytes}} bytes",
     "HttpClientTimeoutError": "{{method}} {{url}} did not answer within {{timeoutMs}} ms",
+    "HttpClientUpstreamError": "{{method}} {{url}} answered an error that is not passed on",
     "OidcAnswerError": "{{url}} answered without {{field}}",
     "OidcTokenRefusedError": "the token endpoint {{tokenUrl}} refused the client {{clientId}} with {{status}}",
     "OidcUntrustedDiscoveryError": "{{url}} answered a {{field}} that does not belong to the issuer {{issuer}}"

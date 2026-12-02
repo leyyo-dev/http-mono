@@ -99,14 +99,17 @@ const handlerScope = new AsyncLocalStorage<symbol>();
  * `send` is `POST {path}/{channel}`, `request` is `POST {path}/{channel}/request` with the answer
  * as its body, `consume` polls `GET {path}/{channel}` every `pollMs` with `mode`, `group` and
  * `instance` in the query (and `after=<cursor>` for `broadcast`), the server answering a
- * `HookPollResponse`. Failures of `send` and `request` are the client's own errors: a refusal of
- * the other side (an error status with a Leyyo error body) rejects with the revived class
- * (`ConflictError`, or the service's own subclass when it is registered here), other failures
- * with the `HttpError` class of the status, `HttpClientNetworkError`, ...
+ * `HookPollResponse`. Failures of `send` and `request` are the client's own errors: for an
+ * `internal` client a refusal of the other side (an error status with a Leyyo error body) rejects
+ * with the revived class (`ConflictError`, or the service's own subclass when it is registered
+ * here), other failures with the `HttpError` class of the status, `HttpClientNetworkError`, ...;
+ * an `external` client never revives, and a 401 or 403 it does not pass on is
+ * `HttpClientUpstreamError`.
  *
- * The client is the application's and goes to a server of its own or of a third party; give it
- * `shouldSendCorrelationId: false` (`shouldPropagate` follows it), so the correlation id and the
- * baggage of the context that caused an event never leave with it.
+ * The client is the application's and goes to a server of its own or of a third party. A client
+ * without `service` or `tokenProvider` is `external` and sends nothing of the context, so the
+ * correlation id and the baggage of the context that caused an event never leave with it; give
+ * `audience: 'internal'` for a server of the same system.
  * @throws {DeveloperError} `leyyo.http.hook.invalid-options`.
  */
 export function httpHookTransport(

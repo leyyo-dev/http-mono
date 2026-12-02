@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
   asl,
+  BadRequestError,
   ConflictError,
   correlation,
   ErrorDef,
@@ -12,6 +13,7 @@ import {
   InternalServerError,
   NotFoundError,
   provider,
+  UnauthorizedError,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
@@ -24,6 +26,7 @@ import {
   HttpClientNetworkError,
   HttpClientResponseTooLargeError,
   HttpClientTimeoutError,
+  HttpClientUpstreamError,
   type HttpClientOptions,
   type HttpClientProvider,
 } from '@leyyo/http';
@@ -61,6 +64,9 @@ const redirects = { target: '', hits: 0 };
 
 /** Whether the endless large answer of the suite was closed after the client stopped reading it. */
 const larges = { isClosed: false };
+
+/** How many requests reached the server of the suite. */
+const arrivals = { count: 0 };
 
 /** Whether the silent stream of the suite was closed after the client gave up on it. */
 const silents = { isClosed: false };
@@ -206,6 +212,9 @@ async function answer(request: IncomingMessage, response: ServerResponse): Promi
         silents.isClosed = true;
       });
       return;
+    case '/api/unauthorized':
+      json(401, { name: 'UnauthorizedError', message: 'token expired', params: {} });
+      return;
     case '/api/unavailable':
       json(503, { name: 'ServiceUnavailableError', message: 'Unavailable', params: {} });
       return;
@@ -257,6 +266,7 @@ export function httpClientSuite(
   options: HttpClientSuiteOptions = {},
 ): void {
   const server = createServer((request, response) => {
+    arrivals.count++;
     // A request the client gave up on (an upload it broke off) fails its read here; its answer
     // is cut, never an unhandled rejection.
     answer(request, response).catch(() => {
@@ -276,7 +286,8 @@ export function httpClientSuite(
     origin = await listen(server);
     redirects.target = `${await listen(other)}/steal`;
     attach({ timeoutMs: 1000 });
-    client = new HttpClient({ baseUrl: `${origin}/api` });
+    // A service of the same system: its errors are revived, the context goes with every request.
+    client = new HttpClient({ baseUrl: `${origin}/api`, audience: 'internal' });
   });
 
   afterAll(async () => {
@@ -743,6 +754,80 @@ export function httpClientSuite(
         assert.ok(chunk.length > 0);
       }
       assert.equal(droppedStreams.$testCollect(read.body), false);
+    });
+  });
+
+  describe(`requests a caller can shape`, () => {
+    test(`[http-t301] a header value with CR, LF or past Latin-1, or a name that is not a token, is BadRequestError with every provider; nothing reaches the server`, async () => {
+      const before = arrivals.count;
+      for (const headers of [
+        { 'X-Name': 'a\r\nInjected: 1' },
+        { 'X-Name': 'Zoë 😀' },
+        { 'X Name': '1' },
+      ]) {
+        await assert.rejects(client.get('/echo', { headers }), BadRequestError);
+        await assert.rejects(client.stream('GET', '/echo', { headers }), BadRequestError);
+      }
+      assert.equal(arrivals.count, before);
+      const latin = await client.get<Echo>('/echo', { headers: { 'X-Name': 'café' } });
+      // Node.js reads header bytes as Latin-1.
+      assert.equal(latin.body.headers['x-name'], 'café');
+    });
+
+    test(`[http-t302] a bad header value sent three times leaves the circuit closed and nothing reaches the server`, async () => {
+      const guarded = new HttpClient({
+        baseUrl: `${origin}/api`,
+        name: 'suite-bad-header',
+        retry: { times: 2, delayMs: 1 },
+        circuit: { windowSize: 3, minimumCalls: 3, failureRate: 0.5, openMs: 30_000 },
+      });
+      const before = arrivals.count;
+      for (let i = 0; i < 3; i++) {
+        await assert.rejects(
+          guarded.get('/echo', { headers: { 'X-User': 'a\r\nb: 1' } }),
+          BadRequestError,
+        );
+      }
+      assert.equal(arrivals.count, before);
+      assert.equal((await guarded.get('/echo')).status, 200);
+    });
+
+    test(`[http-t303] a path that would leave baseUrl is BadRequestError with every provider; nothing reaches the server`, async () => {
+      const before = arrivals.count;
+      for (const path of ['/echo/../../steal', '/echo/%2e%2e/%2e%2e/steal', '/echo?role=admin']) {
+        await assert.rejects(client.get(path), BadRequestError, path);
+      }
+      assert.equal(arrivals.count, before);
+      // An encoded value is one segment below baseUrl: it reaches the server (no route there).
+      const reached = await testTool.rejectionOf(() =>
+        client.get(`/echo/${encodeURIComponent('x?role=admin')}`),
+      );
+      assert.equal(reached instanceof BadRequestError, false);
+      assert.equal(arrivals.count, before + 1);
+    });
+
+    test(`[http-t304] an external client sends none of the context; an internal one sends it`, async () => {
+      const correlationName = correlation.header?.toLowerCase() ?? 'correlation-id';
+      const vendor = new HttpClient({ baseUrl: `${origin}/api` });
+      await asl.run('test', async () => {
+        const external = await vendor.get<Echo>('/echo');
+        const internal = await client.get<Echo>('/echo');
+        for (const name of [correlationName, 'request-timeout', 'via']) {
+          assert.equal(external.body.headers[name], undefined, name);
+          assert.notEqual(internal.body.headers[name], undefined, name);
+        }
+      });
+    });
+
+    test(`[http-t305] an external client revives no error of the remote, and a 401 is HttpClientUpstreamError`, async () => {
+      const vendor = new HttpClient({ baseUrl: `${origin}/api` });
+      const locked = await testTool.rejectionOf(() => vendor.get('/locked'));
+      assert.ok(locked instanceof ConflictError);
+      assert.equal(locked instanceof SuiteLockedError, false);
+      const refused = await testTool.rejectionOf(() => vendor.get('/unauthorized'));
+      assert.ok(refused instanceof HttpClientUpstreamError, String(refused));
+      assert.equal(refused.params['status'], 401);
+      await assert.rejects(client.get('/unauthorized'), UnauthorizedError);
     });
   });
 }

@@ -27,8 +27,16 @@ import { UndiciProvider } from '@leyyo/http-undici';
 UndiciProvider.create().undici({ connections: 50 }).client({ timeoutMs: 5000 }).attach();
 
 const orders = new HttpClient({ name: 'orders', baseUrl: config.get(OrdersConfig).baseUrl });
-const res = await orders.get<Order>(`/orders/${orderId}`, { query: { expand: 'lines' } });
+const res = await orders.get<Order>(`/orders/${encodeURIComponent(orderId)}`, {
+  query: { expand: 'lines' },
+});
 ```
+
+A value from a caller goes into the path encoded (`encodeURIComponent`), and a query only through
+`query`: a path whose segments are `.` or `..` (also as `%2e`, also after a `\`), or that holds a
+raw `?` or `#`, is refused as `BadRequestError` before anything is sent, so `orderId =
+"../../iam-service/admin"` never reaches another service behind the gateway with the client's
+token.
 
 **What it brings.**
 
@@ -39,6 +47,15 @@ const res = await orders.get<Order>(`/orders/${orderId}`, { query: { expand: 'li
   against a local server, so "the same" is checked, not promised.
 - Library options that `HttpClient` sets itself are dropped with a warning that names them
   (`ownOptions`), instead of silently fighting the client.
+- A header a library cannot send (CR or LF in a value, a character past Latin-1, a name that is not
+  a token) is `BadRequestError` (400) with every provider, checked after every header is in (the
+  client's, the request's, the context's, the signer's) and before the circuit and the retry: axios
+  no longer cleans it silently, the others no longer fail with a retryable network error, and a
+  caller cannot open the circuit for every user by sending three of them. A library that still
+  refuses a request before sending it gives `HttpClientRequestInvalidError` (500), never retried,
+  never counted by the circuit.
+- A path never leaves `baseUrl`: a `.` or `..` segment (percent-decoded), a raw `?` or `#`, or a
+  resolved path outside the base path is `BadRequestError` (400), with nothing sent.
 
 **Why it is shaped this way.** A provider only sends and maps its library's failures; everything
 else is in the base, so a seventh library is a small class (`HttpClientProvider` and
@@ -47,6 +64,10 @@ else is in the base, so a seventh library is a small class (`HttpClientProvider`
 **http-u16** http-t38, http-t233, http-t201, http-t203, http-t232, http-t200, http-t79
 
 **http-e235** http-t39, http-t202, http-t204
+
+**http-e307** http-t289, http-t290, http-t291, http-t292, http-t300, http-t301, http-t302
+
+**http-e308** http-t293, http-t298, http-t303, http-t182
 
 ## The same time and size limits with every library
 
@@ -227,9 +248,13 @@ const stock = new HttpClient({
 **In NestJS.** An `AxiosError` with a status and a body; the team writes a mapper from status and
 message back to its own exceptions in every client.
 
-**What Leyyo offers.** An error answer whose body is a Leyyo error (`{ name, message, params }`) is
-revived as its registered class when that class has the answer's status; otherwise it is the error
-class of the status (`NotFoundError`). Failures without an answer have their own classes:
+**What Leyyo offers.** For an `internal` client (one with `service` or `tokenProvider`, a
+`@Remote`, or `audience: 'internal'`), an error answer whose body is a Leyyo error
+(`{ name, message, params }`) is revived as its registered class when that class has the answer's
+status; otherwise, and always for an `external` client, it is the error class of the status
+(`NotFoundError`). A 401 or 403 of the remote is `HttpClientUpstreamError` (502) unless the client
+passes them on (`shouldPassAuthErrors`, on by default for an internal client): the remote refused
+this service, not its caller. Failures without an answer have their own classes:
 `HttpClientTimeoutError`, `HttpClientNetworkError`, `HttpClientCanceledError`,
 `HttpClientBodyError`.
 
@@ -250,10 +275,22 @@ try {
 - Params from another service are cleaned of prototype keys (`__proto__`, `constructor`,
   `prototype`) at any depth before they reach an object.
 - Every error carries `method`, `url`, `status`, `durationMs` and `durationKind`.
+- A third party (a vendor API, a webhook) never chooses the class, the message or the status this
+  service's caller sees: its errors are not revived, and its 401 cannot sign the caller out (it is
+  a 502 to the caller). The `error` event of an event stream follows the same rules: revived only
+  for an internal client, as a known class with a 4xx or 5xx status.
+- An external client sends nothing of the call's context (the correlation id, `baggage`,
+  `Request-Timeout`, `Via`), so a vendor never learns the system's topology or the propagated
+  fields; `shouldSendCorrelationId` and `shouldPropagate` turn them on where a third party wants
+  them.
 
 **http-u22** http-t80, http-t121, http-t122
 
 **http-e243** http-t111, http-t278
+
+**http-e309** http-t296, http-t297, http-t299, http-t305, http-t306
+
+**http-e310** http-t294, http-t295, http-t304
 
 ## Calling a service through its contract: `@Remote`
 

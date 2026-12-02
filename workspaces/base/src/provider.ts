@@ -6,6 +6,7 @@ import { chunkReader } from './chunk-reader.ts';
 import { HttpClientAddressRefusedError } from './errors/http-client-address-refused.error.ts';
 import { HttpClientCanceledError } from './errors/http-client-canceled.error.ts';
 import { HttpClientNetworkError } from './errors/http-client-network.error.ts';
+import { HttpClientRequestInvalidError } from './errors/http-client-request-invalid.error.ts';
 import { HttpClientResponseTooLargeError } from './errors/http-client-response-too-large.error.ts';
 import { HttpClientTimeoutError } from './errors/http-client-timeout.error.ts';
 import type { HttpMethod } from './http-method.ts';
@@ -369,14 +370,16 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
   /**
    * The error of a failed request, with `{ method, url }` (without the query) in params:
    * `HttpClientCanceledError` when the request's signal aborted (or the library says so),
-   * `HttpClientTimeoutError` when the library timed out, else `HttpClientNetworkError`. An error
-   * of these three, or `HttpClientResponseTooLargeError`, stays as it is.
+   * `HttpClientTimeoutError` when the library timed out, `HttpClientRequestInvalidError` when it
+   * refused to build the request (`isLocalFailure`), else `HttpClientNetworkError`. An error of
+   * these, or `HttpClientResponseTooLargeError`, stays as it is.
    */
   protected failure(e: unknown, request: HttpClientRequest, kind: FailureKind): Error {
     if (
       e instanceof HttpClientCanceledError ||
       e instanceof HttpClientTimeoutError ||
       e instanceof HttpClientNetworkError ||
+      e instanceof HttpClientRequestInvalidError ||
       e instanceof HttpClientResponseTooLargeError
     ) {
       return e;
@@ -391,6 +394,9 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
     }
     if (kind.isTimeout) {
       return HttpClientTimeoutError.from(e, { ...params, timeoutMs: request.timeoutMs });
+    }
+    if (isLocalFailure(e)) {
+      return HttpClientRequestInvalidError.from(e, params);
     }
     return HttpClientNetworkError.from(e, params);
   }
@@ -536,3 +542,31 @@ export function checkStreamIdleTimeout(value: number | undefined): void {
 }
 
 provider.defineArea<HttpClientProvider>({ area: 'http-client', base: HttpClientProvider });
+
+/** The message of fetch's `TypeError` for a header it cannot take. */
+const FETCH_HEADER = /header|ByteString/i;
+
+/** The codes of a library that refused to build a request: Node.js's `ERR_INVALID_*`, undici's. */
+const LOCAL_CODE = /^(ERR_INVALID_|UND_ERR_INVALID_ARG$)/;
+
+/**
+ * Whether a library refused a request before sending it, a mistake on this side that no retry
+ * mends: an error (or its cause, as got wraps it) with a code of Node.js's `ERR_INVALID_*`
+ * (`ERR_INVALID_CHAR`, `ERR_INVALID_HTTP_TOKEN`, `ERR_INVALID_URL`, ...) or undici's
+ * `UND_ERR_INVALID_ARG`, or fetch's `TypeError` of a header it cannot take (`Headers.append:
+ * ... is an invalid header value`, `Cannot convert argument to a ByteString`), which has no code
+ * and no cause; its own network failure, `fetch failed`, carries the socket's error as its cause.
+ * Any other error (a body source that fails, a broken socket) is not one.
+ * @internal
+ */
+export function isLocalFailure(e: unknown): boolean {
+  let current: unknown = e;
+  for (let depth = 0; depth < 3 && typeof current === 'object' && current !== null; depth++) {
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === 'string' && LOCAL_CODE.test(code)) {
+      return true;
+    }
+    current = (current as { cause?: unknown }).cause;
+  }
+  return e instanceof TypeError && e.cause === undefined && FETCH_HEADER.test(e.message);
+}

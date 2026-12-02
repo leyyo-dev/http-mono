@@ -56,7 +56,10 @@ export class OrdersClient {
   });
 }
 
-const res = await orders.http.get<Order>(`/orders/${orderId}`, { query: { expand: 'lines' } });
+// A value from a caller is encoded; a query goes through `query`, never into the path.
+const res = await orders.http.get<Order>(`/orders/${encodeURIComponent(orderId)}`, {
+  query: { expand: 'lines' },
+});
 res.status; // 200
 res.body; // the parsed JSON
 ```
@@ -81,6 +84,29 @@ Only the application attaches; a second client with a taken name is
 
 - `get`, `head`, `delete` take a path and options; `post`, `put`, `patch` a path, a body and
   options; `request(method, path, options)` is behind all of them. The path is below `baseUrl`.
+- The path never leaves `baseUrl`. A path with a segment `.` or `..` (also percent-encoded,
+  `%2e%2e`, `..%2f`, or after a `\`), with a raw `?` or `#` (a query goes through `query`), or
+  that resolves outside the base path is `BadRequestError` (400) before anything is sent, never
+  tried again and never counted by the circuit; the path is in `sensitive`, not in the params.
+  Encode a value from a caller: ``client.get(`/orders/${encodeURIComponent(orderId)}`)``
+  (http-t293, http-t303). `@Remote` encodes its path values itself (http-t298).
+- A header is checked once every header is in (the client's, the request's, the context's, the
+  authorization and the signer's), before the circuit and the retry: a name must be a token of
+  RFC 9110 and a value may hold tabs, visible ASCII, spaces and Latin-1 only. A name or value
+  that cannot be sent (CR or LF, NUL, a character past Latin-1 such as an emoji) is
+  `BadRequestError` (400) with every provider, and nothing is sent. **Behaviour change:** axios
+  used to clean such a value silently and send it; undici, fetch, got, ky and superagent used to
+  fail with a retryable `HttpClientNetworkError`, so three of them opened the circuit for every
+  user. The value itself never goes into the error (http-t289, http-t290, http-t291, http-t300,
+  http-t301, http-t302).
+- `audience` says who the client calls: `internal` (a service of the same system) or `external`
+  (a third party). It is `internal` when the client has `service` or `tokenProvider`, `external`
+  otherwise (also with `basicAuth`, `signer` or `addressGuard` and no token); a `@Remote` is
+  `internal` unless its options say otherwise. An external client sends none of the call's
+  context (no correlation id, `baggage`, `Request-Timeout` or `Via`) and revives none of the
+  remote's errors (http-t294, http-t295, http-t304). **Behaviour change:** a client without
+  `service` or `tokenProvider` used to send the context and revive errors; give it
+  `audience: 'internal'` when it calls a service of the same system.
 - `baseUrl` is `http(s)://host[:port][/base-path]`, without a query and without credentials:
   `user:password@host` is a developer error (`leyyo.http.client.credentials-in-base-url`), since
   the address goes into errors, logs and metrics; pass them through `basicAuth`, `tokenProvider`
@@ -105,7 +131,8 @@ Only the application attaches; a second client with a taken name is
   of its error status: at most 64 KiB of it are read, within the request's `timeoutMs`.
 - The client adds the correlation header of `@leyyo/core` (`correlation.toHeaders`: the active
   context's id under `Correlation-Id`, renamed with `CORRELATION_HEADER`, none with
-  `CORRELATION=off`; `shouldSendCorrelationId: false` for a third party) and
+  `CORRELATION=off`; by default for an `internal` client only, `shouldSendCorrelationId` turns it
+  on or off) and
   `Authorization: Bearer` from `tokenProvider` (`shouldSendToken: false` for a third party).
   Setting these headers by hand is a developer error; with the correlation header off, its old
   name is an ordinary header.
@@ -139,7 +166,8 @@ Only the application attaches; a second client with a taken name is
   ```
 - The context fields marked `propagate` go in the W3C `baggage` header (`propagation` of
   `@leyyo/core`), after the request's own entries; `shouldPropagate` turns it on or off and follows
-  `shouldSendCorrelationId` when it is not given, so a third-party client sends neither.
+  `shouldSendCorrelationId` when it is not given, which follows the `audience`, so an external
+  client sends neither.
 - With the baggage go the deadline and the hops of the call (`shouldPropagate` too):
   `Request-Timeout`, the smaller of the time the call has left (`callDeadline` of `@leyyo/core`, set
   from its caller's `Request-Timeout`) and the request's `timeoutMs`, in seconds (`2.5`); and `Via`,
@@ -264,11 +292,35 @@ const internal = new HttpClient({ baseUrl, addressGuard: { allowHosts: ['hooks.i
 | the signal canceled the request                                 | `HttpClientCanceledError` (no status, not a failure)       |
 | the body does not match its content type                        | `HttpClientBodyError` (502)                                |
 | `addressGuard` refused the address                              | `HttpClientAddressRefusedError` (403, never tried again)   |
+| a path that leaves `baseUrl`, a header that cannot be sent      | `BadRequestError` (400, nothing sent, never tried again)   |
+| the library refused to build the request                        | `HttpClientRequestInvalidError` (500, never tried again)   |
+| 401 or 403 not passed on (`shouldPassAuthErrors`)               | `HttpClientUpstreamError` (502, never tried again)         |
 
-A known error is revived only when its class has the status of the answer: an HTTP class of that
-status, or an own class whose status is that one (`ValidationError` with its items on 422). A
-known class answered with another status (a `NotFoundError` body on a 409), or a name not
-registered here, gives the class of the status (`ConflictError`) instead.
+None of the last three counts toward the circuit.
+
+A known error is revived only by an `internal` client, and only when its class has the status of
+the answer: an HTTP class of that status, or an own class whose status is that one
+(`ValidationError` with its items on 422). A known class answered with another status (a
+`NotFoundError` body on a 409), a name not registered here, or any answer to an `external` client
+gives the class of the status (`ConflictError`) instead, the body in `sensitive` (http-t278,
+http-t296, http-t305).
+
+A 401 or 403 of the remote means it refused this service (its token, its signature), not the
+caller of this service, and passing it on as `UnauthorizedError` would make a front end sign its
+user out. Unless `shouldPassAuthErrors` is on it is `HttpClientUpstreamError` (502, `status` in
+its params, the body in `sensitive`), never tried again and never counted by the circuit.
+`shouldPassAuthErrors` is on by default for an `internal` client, whose service judges the
+caller's own token, and off for an `external` one (http-t297). **Behaviour change:** a client
+without `service` or `tokenProvider` used to answer a vendor's 401 as `UnauthorizedError`.
+
+An `error` event of an event stream (`@Remote` with `@EventStream`) follows the same rules: it is
+revived only for an `internal` client, only as a class known here with a 4xx or 5xx status, and a
+401 or 403 only when passed on; anything else is `HttpClientUpstreamError` (http-t299).
+
+`HttpClientRequestInvalidError` (500) is a request the library refused before sending it
+(Node.js's `ERR_INVALID_*`, undici's `UND_ERR_INVALID_ARG`, fetch's header `TypeError`): a mistake
+on this side, never a failure of the server, so it is never tried again and never opens the
+circuit (http-t292).
 
 Params carry `method`, `url` (without the query), `status`, `durationMs` and `durationKind`; the
 body of an error answer goes to `sensitive`.
@@ -356,6 +408,13 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
 - The answer is cast to the route's `@Output` type (`HttpList` for lists); an answer that does
   not match is `HttpClientBodyError`. Errors are those of `HttpClient`, the `@Throws` classes
   revived.
+- A `@Remote` is `audience: 'internal'` by default, with or without a token: the service of a
+  contract is one of the same system, so it gets the call's context and its errors are revived
+  (http-t306). `@Remote({ ..., audience: 'external' })` for a contract a third party serves.
+- Path values are URL-encoded; a value `.` or `..`, or one that decodes to a `.` or `..` segment
+  (`../../admin`), is `BadRequestError`, never sent; a `?` or `#` in a value stays in its segment
+  (http-t182, http-t298). A `@Header` field whose value cannot be sent is `BadRequestError` too
+  (http-t300).
 - `baseUrl` may be a function, read on the first call, after the config is loaded.
 - `@Remote(CatalogService)` takes a service defined once with `@RemoteService` of
   `@leyyo/util-remote`: its `baseUrl`, token, `timeoutMs`, `retry`, circuit and `remote` name;
@@ -383,7 +442,8 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   `HttpClientResponseTooLargeError`, without connecting again. A stream silent for
   `streamIdleTimeoutMs` (of `@Remote`, else the provider's, else 60 seconds) is a break too, so a
   half-open connection connects again. The server ending the stream ends
-  it, an `error` event is thrown as its error, and breaking off the loop ends the request. Data
+  it, an `error` event is thrown as its error (revived only as `Errors` says, else
+  `HttpClientUpstreamError`), and breaking off the loop ends the request. Data
   that is not JSON, or an `error` event whose data is not a Leyyo error (`{ name, message,
 params }`), is `HttpClientBodyError`, without connecting again.
 - A path value `.` or `..` is a `BadRequestError` (400), never sent: URL-encoding leaves dots as

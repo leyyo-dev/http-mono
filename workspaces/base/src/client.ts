@@ -1,6 +1,7 @@
 import type { AnyClass, BaseError } from '@leyyo/core';
 import {
   attachGuard,
+  BadRequestError,
   BaseError as BaseErrorClass,
   callDeadline,
   config,
@@ -11,6 +12,7 @@ import {
   httpErrorRegistry,
   propagation,
   provider,
+  type PublicError,
 } from '@leyyo/core';
 import { viaHeader } from '@leyyo/common-http';
 import type { AddressGuardOptions } from './address-guard.ts';
@@ -20,8 +22,11 @@ import { HttpClientBodyError } from './errors/http-client-body.error.ts';
 import { publicErrorGuard } from './public-error-guard.ts';
 import { HttpClientCanceledError } from './errors/http-client-canceled.error.ts';
 import { HttpClientNetworkError } from './errors/http-client-network.error.ts';
+import { HttpClientRequestInvalidError } from './errors/http-client-request-invalid.error.ts';
 import { HttpClientResponseTooLargeError } from './errors/http-client-response-too-large.error.ts';
 import { HttpClientTimeoutError } from './errors/http-client-timeout.error.ts';
+import { HttpClientUpstreamError } from './errors/http-client-upstream.error.ts';
+import { HttpAudienceItems, type HttpAudience } from './http-audience.ts';
 import { chunkReader } from './chunk-reader.ts';
 import { droppedStreams } from './dropped-streams.ts';
 import type { DurationKind } from './duration-kind.ts';
@@ -33,6 +38,7 @@ import {
   checkOptions,
   checkStreamIdleTimeout,
   DEFAULT_MAX_RESPONSE_BYTES,
+  isLocalFailure,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   HttpClientProvider,
   type DurationThreshold,
@@ -162,16 +168,33 @@ export interface HttpClientConfig {
    * `signer`; `true` by default.
    */
   readonly shouldSendToken?: boolean;
-  /** Sends the correlation id of the active context; `true` by default. */
+  /**
+   * Who the client calls. `internal`, a service of the same system: it gets the call's context
+   * (the correlation id, `baggage`, `Request-Timeout`, `Via`) and its error answers are revived as
+   * their own classes. `external`, a third party (a vendor API, a webhook): it gets none of the
+   * context, and its error answers become the class of their status. `internal` by default when
+   * `service` or `tokenProvider` is given, `external` otherwise.
+   */
+  readonly audience?: HttpAudience;
+  /**
+   * Sends the correlation id of the active context; by default for an `internal` audience only.
+   */
   readonly shouldSendCorrelationId?: boolean;
   /**
    * Sends the context fields marked `propagate` in the W3C `baggage` header, after the entries the
    * request already has, the time the call has left (`Request-Timeout`: the smaller of its
    * deadline and the request's `timeoutMs`) and the hops of the call with this service last
-   * (`Via`). Follows `shouldSendCorrelationId` by default: turn both off for a third party that
-   * must not see them.
+   * (`Via`). Follows `shouldSendCorrelationId` by default, which follows the `audience`.
    */
   readonly shouldPropagate?: boolean;
+  /**
+   * Passes a 401 or 403 of the remote on to this service's caller as it is (`UnauthorizedError`,
+   * `ForbiddenError`, or the remote's own class of that status). Otherwise it is
+   * `HttpClientUpstreamError` (502): the remote refused this service, not the caller, and a
+   * vendor's 401 must not sign the caller out. `true` by default for an `internal` audience (a
+   * service of the same system that judges the caller's own token), `false` for `external`.
+   */
+  readonly shouldPassAuthErrors?: boolean;
   /** Thresholds of every request of this client; the provider's by default. */
   readonly durationThreshold?: DurationThreshold;
   /**
@@ -358,6 +381,10 @@ export class HttpClient {
   readonly baseUrl: string;
   /** The name of the target in the metrics; `main` when the config gives none. */
   readonly name: string;
+  /** Who the client calls: the config's `audience`, else as the config implies. */
+  readonly audience: HttpAudience;
+  /** Whether a 401 or 403 of the remote is passed on as it is (`shouldPassAuthErrors`). */
+  readonly shouldPassAuthErrors: boolean;
   private readonly _config: ResolvedConfig;
 
   /**
@@ -369,6 +396,18 @@ export class HttpClient {
    * `leyyo.util.remote.not-a-service`.
    */
   constructor(given: HttpClientConfig) {
+    if (given.audience !== undefined && !HttpAudienceItems.includes(given.audience)) {
+      throw new DeveloperError(
+        'leyyo.http.client.invalid-options',
+        `audience must be internal or external: ${given.audience}`,
+        {
+          option: 'audience',
+          value: given.audience,
+          hint: 'The audience says whether the target is a service of the same system (it gets the context, its errors are revived) or a third party (it gets neither).',
+          fix: "Give audience: 'internal' or audience: 'external', or leave it out: internal with a service or a tokenProvider, external otherwise.",
+        },
+      );
+    }
     const config = withService(given);
     if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i.test(config.baseUrl)) {
       // The address is left out of the error: it holds the credentials.
@@ -419,6 +458,10 @@ export class HttpClient {
     }
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
     this.name = config.name ?? 'main';
+    this.audience =
+      given.audience ??
+      (given.service !== undefined || given.tokenProvider !== undefined ? 'internal' : 'external');
+    this.shouldPassAuthErrors = config.shouldPassAuthErrors ?? this.audience === 'internal';
     this._config = config;
   }
 
@@ -487,6 +530,12 @@ export class HttpClient {
    * @throws {HttpClientCanceledError} the signal canceled the request.
    * @throws {HttpClientBodyError} the answer cannot be read.
    * @throws {HttpClientResponseTooLargeError} the answer is longer than `maxResponseBytes`.
+   * @throws {HttpClientUpstreamError} the remote answered 401 or 403 and the client does not pass
+   * them on (`shouldPassAuthErrors`).
+   * @throws {HttpClientRequestInvalidError} the library refused to build the request.
+   * @throws {BadRequestError} a path that would leave `baseUrl` (a `.` or `..` segment, also
+   * percent-encoded; a raw `?` or `#`), or a header name or value that cannot be sent; nothing is
+   * sent, it is never tried again and never counts toward the circuit.
    * @throws {DeveloperError} `leyyo.http.client.absolute-path`, `leyyo.http.client.reserved-header`,
    * `leyyo.http.client.missing-timeout`, `leyyo.http.client.invalid-basic-auth`,
    * `leyyo.http.client.invalid-retry`, `leyyo.http.client.unsafe-retry`,
@@ -573,7 +622,7 @@ export class HttpClient {
     const duration = measure(String(reply.status));
     if (reply.status >= 400) {
       throw httpRetry.mark(
-        statusError(reply, { ...call, status: reply.status, ...duration }),
+        statusError(this, reply, { ...call, status: reply.status, ...duration }),
         reply.headers,
       );
     }
@@ -653,7 +702,7 @@ export class HttpClient {
         ended.abort();
       });
       throw httpRetry.mark(
-        statusError({ ...reply, body }, { ...call, status: reply.status, ...duration }),
+        statusError(this, { ...reply, body }, { ...call, status: reply.status, ...duration }),
         reply.headers,
       );
     }
@@ -709,6 +758,10 @@ export class HttpClient {
         );
       }
     }
+    // A path or a header the request cannot carry is refused before the circuit and the retry: it
+    // is the caller's mistake, never a failure of the target.
+    this._target(path);
+    checkHeaderFields({ ...this._config.headers, ...options.headers }, method, this.baseUrl);
     const retry = own ?? this._config.retry;
     const body = options.body;
     const isStream = typeof body === 'object' && body !== null && Symbol.asyncIterator in body;
@@ -783,6 +836,9 @@ export class HttpClient {
     const body = await encodeBody(options.body, headers);
     const url = withQuery(target, options.query);
     await this._sign(method, url, headers, body, options);
+    // The headers as sent, with the context, the authorization and the signer's: a value any of
+    // them gives that a library would refuse is a bad request here, the same for every provider.
+    checkHeaderFields(headers, method, target);
     const startedAt = performance.now();
     return {
       sender,
@@ -849,7 +905,33 @@ export class HttpClient {
         },
       );
     }
-    return path === '' ? this.baseUrl : `${this.baseUrl}/${path.replace(/^\/+/, '')}`;
+    if (/[?#]/.test(path)) {
+      // The value stays out of the params: it may come from a caller.
+      throw new BadRequestError(
+        'The path of a request cannot hold ? or #; give the query in query',
+        {
+          baseUrl: this.baseUrl,
+          $sensitive: { path },
+        },
+      );
+    }
+    if (hasDotSegment(path)) {
+      throw new BadRequestError('The path of a request cannot hold a . or .. segment', {
+        baseUrl: this.baseUrl,
+        $sensitive: { path },
+      });
+    }
+    const target = path === '' ? this.baseUrl : `${this.baseUrl}/${path.replace(/^\/+/, '')}`;
+    // What the URL parser makes of it stays below the base path, whatever the path held.
+    const base = new URL(this.baseUrl).pathname.replace(/\/+$/, '');
+    const resolved = new URL(target).pathname;
+    if (base !== '' && resolved !== base && !resolved.startsWith(`${base}/`)) {
+      throw new BadRequestError('The path of a request cannot leave baseUrl', {
+        baseUrl: this.baseUrl,
+        $sensitive: { path },
+      });
+    }
+    return target;
   }
 
   /**
@@ -867,10 +949,11 @@ export class HttpClient {
       ...this._config.headers,
       ...options.headers,
     };
-    if (this._config.shouldSendCorrelationId !== false) {
+    const isInternal = this.audience === 'internal';
+    if (this._config.shouldSendCorrelationId ?? isInternal) {
       correlation.toHeaders(headers);
     }
-    if (this._config.shouldPropagate ?? this._config.shouldSendCorrelationId ?? true) {
+    if (this._config.shouldPropagate ?? this._config.shouldSendCorrelationId ?? isInternal) {
       propagation.toHeaders(headers);
       // The service waits `timeoutMs` at most, so the one it calls need not work longer.
       callDeadline.toHeaders(headers, timeoutMs);
@@ -968,6 +1051,59 @@ function checkHeaders(headers: Readonly<Record<string, string>> | undefined): vo
       );
     }
   }
+}
+
+/** A header name: a token of RFC 9110. */
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+/** A header value: tabs, visible ASCII, spaces and Latin-1 (`obs-text`); never CR, LF or NUL. */
+const HEADER_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/;
+
+/**
+ * Refuses a header whose name is not a token or whose value holds a character no library sends
+ * (CR, LF, NUL, a control character, anything past Latin-1): axios would clean it silently, the
+ * others throw before sending; here it is a bad request for every provider. The value itself, and
+ * a name that is not a token, stay out of the error: they may come from a caller.
+ * @throws {BadRequestError} a header name or value that cannot be sent.
+ * @see RFC 9110 5.1, 5.5
+ */
+function checkHeaderFields(
+  headers: Readonly<Record<string, string>>,
+  method: HttpMethod,
+  url: string,
+): void {
+  for (const [name, value] of Object.entries(headers)) {
+    if (!HEADER_NAME.test(name)) {
+      throw new BadRequestError('A header name of the request is not a token', {
+        method,
+        url,
+        $sensitive: { header: name },
+      });
+    }
+    if (!HEADER_VALUE.test(value)) {
+      throw new BadRequestError(`The value of the header ${name} cannot be sent`, {
+        method,
+        url,
+        header: name,
+      });
+    }
+  }
+}
+
+/**
+ * Whether a path has a segment `.` or `..` once percent-decoded (`%2e%2e`, `..%2f`), split at `/`
+ * and at `\\` (the URL parser reads both as a separator in an http address): the parser would
+ * read it as a step up and leave `baseUrl`.
+ * @see RFC 3986 5.2.4
+ */
+function hasDotSegment(path: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    // A broken escape elsewhere in the path: the dots the URL parser reads are still found.
+    decoded = path.replaceAll(/%2e/gi, '.');
+  }
+  return decoded.split(/[/\\]/).some((i) => i === '.' || i === '..');
 }
 
 /**
@@ -1084,7 +1220,10 @@ function decodeBody(method: HttpMethod, reply: HttpClientReply, params: ErrorPar
   }
 }
 
-/** A failure of the provider, with the duration; anything else it threw is a network error. */
+/**
+ * A failure of the provider, with the duration; a library's refusal to build the request is
+ * `HttpClientRequestInvalidError`, anything else it threw a network error.
+ */
 function failure(e: unknown, params: ErrorParams): BaseError {
   // A mistake of the setup (a provider that cannot guard addresses) stays as it is.
   if (e instanceof DeveloperError) {
@@ -1095,9 +1234,14 @@ function failure(e: unknown, params: ErrorParams): BaseError {
     e instanceof HttpClientTimeoutError ||
     e instanceof HttpClientNetworkError ||
     e instanceof HttpClientCanceledError ||
+    e instanceof HttpClientRequestInvalidError ||
     e instanceof HttpClientResponseTooLargeError;
   if (!known) {
-    return HttpClientNetworkError.from(e, params);
+    // A library that refused to build the request (a provider of another package that does not
+    // map it): a mistake on this side, never a failure of the server, so never retried.
+    return isLocalFailure(e)
+      ? HttpClientRequestInvalidError.from(e, params)
+      : HttpClientNetworkError.from(e, params);
   }
   // The address without the query, whatever the provider put: a query may hold a secret.
   e.params = {
@@ -1223,20 +1367,35 @@ async function errorBodyOf(
   return chunkReader.join(chunks, size);
 }
 
+/** What decides how a remote's errors reach this service's caller. */
+interface UpstreamPolicy {
+  readonly audience: HttpAudience;
+  readonly shouldPassAuthErrors: boolean;
+}
+
 /**
- * The error of an error status: the error the service answered when its class is known here and
- * has that status (`EmailTakenError`, also one that is no HTTP class, such as `ValidationError`
- * with its items), otherwise the class of the status. The body goes to `sensitive`.
+ * The error of an error status. A 401 or 403 the client does not pass on is
+ * `HttpClientUpstreamError` (502). For an `internal` client, the error the service answered when
+ * its class is known here and has that status (`EmailTakenError`, also one that is no HTTP class,
+ * such as `ValidationError` with its items); otherwise, and always for an `external` client, the
+ * class of the status. The body goes to `sensitive`.
  */
-function statusError(reply: HttpClientReply, params: ErrorParams): BaseError {
+function statusError(
+  policy: UpstreamPolicy,
+  reply: HttpClientReply,
+  params: ErrorParams,
+): BaseError {
   let body: unknown;
   try {
     body = decodeBody('GET', reply, params);
   } catch {
     body = undefined;
   }
+  if (isAuthStatus(reply.status) && !policy.shouldPassAuthErrors) {
+    return new HttpClientUpstreamError({ ...params, $sensitive: { body: body ?? reply.body } });
+  }
   const StatusClass = httpErrorRegistry.find(reply.status);
-  if (StatusClass !== undefined && publicErrorGuard.is(body)) {
+  if (policy.audience === 'internal' && StatusClass !== undefined && publicErrorGuard.is(body)) {
     const revived = publicErrorGuard.revive(body);
     // A class of its own with the answer's status counts as much as an HTTP class: a
     // `ValidationError` (422) keeps the paths of its items. A plain `BaseError` (a class unknown
@@ -1254,4 +1413,42 @@ function statusError(reply: HttpClientReply, params: ErrorParams): BaseError {
   }
   const ErrorClass = StatusClass ?? HttpError;
   return new ErrorClass({ ...params, $sensitive: { body: body ?? reply.body } });
+}
+
+/**
+ * The error of an `error` event of an event stream, a public error the remote sent. Revived only
+ * for an `internal` client, and only when its class is known here with an error status (4xx or
+ * 5xx); a 401 or 403 the client does not pass on, a class without such a status, and every event
+ * of an `external` client are `HttpClientUpstreamError` (502), the body in `sensitive`.
+ * @internal
+ */
+export function upstreamEventError(
+  policy: UpstreamPolicy,
+  body: PublicError,
+  params: ErrorParams,
+): BaseError {
+  const hidden = (status?: number): BaseError =>
+    new HttpClientUpstreamError({
+      ...params,
+      ...(status === undefined ? {} : { status }),
+      $sensitive: { body },
+    });
+  if (policy.audience !== 'internal') {
+    return hidden();
+  }
+  const revived = publicErrorGuard.revive(body);
+  const status = revived.params['$status'];
+  const isErrorStatus = typeof status === 'number' && status >= 400 && status <= 599;
+  if (revived.constructor === BaseErrorClass || !isErrorStatus) {
+    return hidden();
+  }
+  if (isAuthStatus(status) && !policy.shouldPassAuthErrors) {
+    return hidden(status);
+  }
+  return revived;
+}
+
+/** Whether a status is a refusal of authentication or authorization: 401 or 403. */
+function isAuthStatus(status: number): boolean {
+  return status === 401 || status === 403;
 }

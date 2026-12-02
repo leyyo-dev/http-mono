@@ -26,6 +26,7 @@ import {
   type HttpClientConfig,
   type HttpRequestOptions,
   type QueryValue,
+  upstreamEventError,
 } from './client.ts';
 import { HttpClientBodyError } from './errors/http-client-body.error.ts';
 import { checkOptions, type DurationThreshold } from './provider.ts';
@@ -211,6 +212,9 @@ function install(cls: AnyClass, options: RemoteOptions): void {
     client ??= new HttpClient({
       // With a service the client is named after it, so every remote of it shares its metrics.
       ...(service === undefined ? { name: cls.name } : {}),
+      // A contract of `@leyyo/common-http` is served by a service of the same system: it gets the
+      // context and its errors are revived, unless the remote says otherwise.
+      audience: 'internal',
       ...rest,
       ...(own === undefined ? {} : { baseUrl: typeof own === 'function' ? own() : own }),
     });
@@ -360,7 +364,7 @@ async function* events(client: HttpClient, call: RemoteCall, input: unknown): As
           lastId = event.id;
         }
         if (event.event === 'error') {
-          throw errorOf(event.data, params);
+          throw errorOf(client, event.data, params);
         }
         failures = 0;
         yield answerOf(route, dataOf(event.data, params), params);
@@ -586,13 +590,15 @@ function dataOf(data: string, params: Record<string, string>): unknown {
 }
 
 /**
- * The error an `error` event carries: its public error revived; data that is not JSON or not a
- * public error (`name`, `message`, `params`) is a body this client cannot read.
+ * The error an `error` event carries: its public error revived as `upstreamEventError` allows (an
+ * `internal` client, a known class with an error status, a 401 or 403 only when passed on), else
+ * `HttpClientUpstreamError`; data that is not JSON or not a public error (`name`, `message`,
+ * `params`) is a body this client cannot read.
  */
-function errorOf(data: string, params: Record<string, string>): Error {
+function errorOf(client: HttpClient, data: string, params: Record<string, string>): Error {
   const body = dataOf(data, params);
   if (publicErrorGuard.is(body)) {
-    return publicErrorGuard.revive(body);
+    return upstreamEventError(client, body, params);
   }
   return new HttpClientBodyError({ ...params, $sensitive: { body } });
 }

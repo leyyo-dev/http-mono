@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import { Readable } from 'node:stream';
 import {
   asl,
+  BadGatewayError,
   BadRequestError,
   CallDeadlineError,
   callDeadline,
@@ -11,12 +12,15 @@ import {
   correlation,
   defineAslRules,
   DeveloperError,
+  ForbiddenError,
+  InternalServerError,
   Logger,
   logger,
   NotFoundError,
   provider,
   ServiceUnavailableError,
   systemInfo,
+  UnauthorizedError,
 } from '@leyyo/core';
 import { viaHeader } from '@leyyo/common-http';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -29,8 +33,10 @@ import {
   HttpClientCanceledError,
   HttpClientHost,
   HttpClientNetworkError,
+  HttpClientRequestInvalidError,
   HttpClientResponseTooLargeError,
   HttpClientTimeoutError,
+  HttpClientUpstreamError,
   type HttpClientReply,
   type HttpClientRequest,
   type SignableRequest,
@@ -201,7 +207,7 @@ describe('correlation header', () => {
   test('[http-t83] goes under the name of CORRELATION_HEADER, which is then reserved', async () => {
     config.load({ sources: [testTool.source({ CORRELATION_HEADER: 'X-Request-Id' })] });
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
-    const client = new HttpClient({ baseUrl: 'http://gw' });
+    const client = new HttpClient({ baseUrl: 'http://gw', audience: 'internal' });
     await asl.$test({ correlationId: 'run-1' }, async () => {
       await client.get('/a');
       await client.get('/b', { headers: { 'Correlation-Id': 'own' } });
@@ -233,7 +239,7 @@ describe('correlation header', () => {
     correlation.configure({ header: 'Trace-Id' });
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     await asl.$test({ correlationId: 'run-3' }, async () => {
-      await new HttpClient({ baseUrl: 'http://gw' }).get('/a');
+      await new HttpClient({ baseUrl: 'http://gw', audience: 'internal' }).get('/a');
     });
     assert.equal(fake.sent[0]?.headers['Trace-Id'], 'run-3');
     assert.equal(fake.sent[0].headers['X-Request-Id'], undefined);
@@ -248,7 +254,7 @@ const tenant = defineAslRules<{ tenantId: string }>('test.http.Tenant', {
 describe('propagation', () => {
   test("[http-t86] the propagated fields go in the baggage header, after the request's own entries", async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
-    const client = new HttpClient({ baseUrl: 'http://gw' });
+    const client = new HttpClient({ baseUrl: 'http://gw', audience: 'internal' });
     await asl.$test({}, async () => {
       tenant.set('tenantId', 't-5');
       await client.get('/a');
@@ -784,7 +790,7 @@ describe('error answers', () => {
       headers: { 'content-type': 'application/json' },
       body: new TextEncoder().encode(text),
     });
-    const client = new HttpClient({ baseUrl: 'http://a' });
+    const client = new HttpClient({ baseUrl: 'http://a', audience: 'internal' });
     const found = await testTool.rejectionOf(() => client.get('/x'));
     assert.ok(found instanceof NotFoundError);
     assert.equal(found.message, 'no such order');
@@ -940,7 +946,7 @@ describe('request signer', () => {
 describe('deadline and Via', () => {
   test('[http-t282] sends the time left of the call and its hops, and waits no longer than the deadline', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 5000 }).attach();
-    const client = new HttpClient({ baseUrl: 'http://gw' });
+    const client = new HttpClient({ baseUrl: 'http://gw', audience: 'internal' });
     const own = `1.1 ${systemInfo.serviceName ?? 'leyyo'}`;
     await client.get('/plain');
     assert.equal(fake.sent[0]?.headers['Request-Timeout'], '5');
@@ -955,7 +961,11 @@ describe('deadline and Via', () => {
     assert.ok(left > 0.3 && left <= 0.4, String(left));
     assert.ok((inside?.timeoutMs ?? 0) <= 400);
     assert.equal(inside?.headers['Via'], `1.1 gateway, ${own}`);
-    const quiet = new HttpClient({ baseUrl: 'http://gw', shouldPropagate: false });
+    const quiet = new HttpClient({
+      baseUrl: 'http://gw',
+      audience: 'internal',
+      shouldPropagate: false,
+    });
     await quiet.get('/third-party');
     assert.equal(fake.sent[2]?.headers['Request-Timeout'], undefined);
     assert.equal(fake.sent[2]?.headers['Via'], undefined);
@@ -969,5 +979,261 @@ describe('deadline and Via', () => {
       await assert.rejects(client.get('/late'), CallDeadlineError);
     });
     assert.equal(fake.sent.length, 0);
+  });
+});
+
+/** A JSON answer of `status` with `body`. */
+const jsonReply = (status: number, body: unknown): HttpClientReply =>
+  FakeHttpClientProvider.reply(status, body);
+
+describe('headers that cannot be sent', () => {
+  test('[http-t289] a header value with CR, LF or past Latin-1, or a name that is not a token, is a bad request; nothing is sent', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({ baseUrl: 'http://gw' });
+    const bad = [
+      { 'X-Name': 'a\r\nInjected: 1' },
+      { 'X-Name': 'a\nb' },
+      { 'X-Name': 'nul\u0000' },
+      { 'X-Name': 'Zoë 😀' },
+      { 'X Name': '1' },
+      { 'X-Name:': '1' },
+    ];
+    for (const headers of bad) {
+      const failed = await testTool.rejectionOf(() => client.get('/a', { headers }));
+      assert.ok(failed instanceof BadRequestError, JSON.stringify(headers));
+      assert.equal(failed.params['method'], 'GET');
+      // A value from a caller stays out of the error.
+      assert.ok(!JSON.stringify(failed.params).includes('Injected'));
+    }
+    const configured = new HttpClient({ baseUrl: 'http://gw', headers: { 'X-Name': 'a\r\nb' } });
+    await assert.rejects(configured.get('/a'), BadRequestError);
+    assert.equal(fake.sent.length, 0);
+    // Latin-1 (obs-text) and tabs go as they are.
+    await client.get('/a', { headers: { 'X-Name': 'Zoë\tx' } });
+    assert.equal(fake.sent[0]?.headers['X-Name'], 'Zoë\tx');
+  });
+
+  test('[http-t290] bad header values never open the circuit and are never tried again', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({
+      baseUrl: 'http://gw',
+      name: 'header-circuit',
+      retry: { times: 3, delayMs: 1 },
+      circuit: { windowSize: 3, minimumCalls: 3, failureRate: 0.5, openMs: 60_000 },
+    });
+    for (let i = 0; i < 3; i++) {
+      await assert.rejects(
+        client.get('/a', { headers: { 'X-User': 'a\r\nb: 1' } }),
+        BadRequestError,
+      );
+    }
+    assert.equal(fake.sent.length, 0);
+    assert.equal((await client.get('/a')).status, 200);
+    assert.equal(fake.sent.length, 1);
+    circuits.$testReset();
+  });
+
+  test('[http-t291] a value the signer gives is checked with the rest, before anything is sent', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({
+      baseUrl: 'http://gw',
+      signer: () => ({ 'X-Signature': 'a\r\nb' }),
+    });
+    await assert.rejects(client.get('/a'), BadRequestError);
+    assert.equal(fake.sent.length, 0);
+  });
+
+  test("[http-t292] a library's refusal to build the request is HttpClientRequestInvalidError (500), never tried again and never counted by the circuit", async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({
+      baseUrl: 'http://gw',
+      name: 'local-circuit',
+      retry: { times: 3, delayMs: 1 },
+      circuit: { windowSize: 2, minimumCalls: 2, openMs: 60_000 },
+    });
+    const refusals: Error[] = [
+      Object.assign(new TypeError('Invalid character in header content'), {
+        code: 'ERR_INVALID_CHAR',
+      }),
+      Object.assign(new Error('invalid header key'), { code: 'UND_ERR_INVALID_ARG' }),
+      new TypeError('Headers.append: "a b" is an invalid header name.'),
+      new Error('request error', {
+        cause: Object.assign(new TypeError('bad'), { code: 'ERR_INVALID_HTTP_TOKEN' }),
+      }),
+    ];
+    for (const refusal of refusals) {
+      fake.answer = () => Promise.reject(refusal);
+      const failed = await testTool.rejectionOf(() => client.get('/a'));
+      assert.ok(failed instanceof HttpClientRequestInvalidError, refusal.message);
+      assert.ok(failed instanceof InternalServerError);
+    }
+    assert.equal(fake.sent.length, refusals.length);
+    fake.answer = () => FakeHttpClientProvider.reply(200);
+    assert.equal((await client.get('/a')).status, 200);
+    // A broken connection is still a network error.
+    fake.answer = () =>
+      Promise.reject(new TypeError('fetch failed', { cause: new Error('reset') }));
+    await assert.rejects(client.get('/a', { retry: false }), HttpClientNetworkError);
+    circuits.$testReset();
+  });
+});
+
+describe('paths that would leave baseUrl', () => {
+  test('[http-t293] a . or .. segment (also percent-encoded or after a backslash), a raw ? or # is a bad request; nothing is sent', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({
+      baseUrl: 'http://gw/order-service',
+      tokenProvider: () => 'service-token',
+      retry: { times: 2, delayMs: 1 },
+    });
+    const bad = [
+      '/orders/../../iam-service/admin',
+      '/orders/%2e%2e/%2E%2E/iam-service',
+      '/orders/.%2e/x',
+      '/orders/..%2f..%2fiam-service',
+      '/orders/..\\..\\iam-service',
+      '/orders/./x',
+      '..',
+      '/orders/42?role=admin',
+      '/orders/42#x',
+    ];
+    for (const path of bad) {
+      const failed = await testTool.rejectionOf(() => client.get(path));
+      assert.ok(failed instanceof BadRequestError, path);
+      assert.equal(failed.params['path'], undefined, path);
+      assert.equal(failed.sensitive['path'], path);
+    }
+    assert.equal(fake.sent.length, 0);
+    // An encoded value stays one segment below baseUrl.
+    for (const orderId of ['a.b', '...', 'a/b', '42?role=admin']) {
+      await client.get(`/orders/${encodeURIComponent(orderId)}`);
+    }
+    testMatch.same(
+      fake.sent.map((r) => r.url),
+      [
+        'http://gw/order-service/orders/a.b',
+        'http://gw/order-service/orders/...',
+        'http://gw/order-service/orders/a%2Fb',
+        'http://gw/order-service/orders/42%3Frole%3Dadmin',
+      ],
+    );
+  });
+});
+
+describe('audience', () => {
+  test('[http-t294] a client with service or tokenProvider is internal, any other external, unless audience says', () => {
+    assert.equal(new HttpClient({ baseUrl: 'http://gw' }).audience, 'external');
+    assert.equal(
+      new HttpClient({ baseUrl: 'http://gw', tokenProvider: () => 't' }).audience,
+      'internal',
+    );
+    assert.equal(
+      new HttpClient({ baseUrl: 'http://gw', basicAuth: { user: 'u', password: 'p' } }).audience,
+      'external',
+    );
+    assert.equal(new HttpClient({ baseUrl: 'http://gw', signer: () => ({}) }).audience, 'external');
+    assert.equal(new HttpClient({ baseUrl: 'http://gw', addressGuard: true }).audience, 'external');
+    assert.equal(
+      new HttpClient({ baseUrl: 'http://gw', tokenProvider: () => 't', audience: 'external' })
+        .audience,
+      'external',
+    );
+    assert.equal(
+      new HttpClient({ baseUrl: 'http://gw', audience: 'internal' }).audience,
+      'internal',
+    );
+    assert.equal(
+      testTool.codeOf(
+        () => new HttpClient({ baseUrl: 'http://gw', audience: 'partner' as 'internal' }),
+      ),
+      'leyyo.http.client.invalid-options',
+    );
+  });
+
+  test('[http-t295] an external client sends none of the context unless asked; an internal one sends it all', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+    const correlationName = correlation.header ?? 'Correlation-Id';
+    await asl.$test({ correlationId: 'run-9' }, async () => {
+      tenant.set('tenantId', 't-9');
+      viaHeader.fromInbound({ via: '1.1 gateway' });
+      await new HttpClient({ baseUrl: 'http://vendor' }).get('/a');
+      await new HttpClient({ baseUrl: 'http://gw', audience: 'internal' }).get('/b');
+      await new HttpClient({ baseUrl: 'http://vendor', shouldSendCorrelationId: true }).get('/c');
+      await new HttpClient({ baseUrl: 'http://vendor', shouldPropagate: true }).get('/d');
+    });
+    const [external, internal, withId, propagated] = fake.sent;
+    for (const name of [correlationName, 'baggage', 'Request-Timeout', 'Via']) {
+      assert.equal(external?.headers[name], undefined, name);
+      assert.notEqual(internal?.headers[name], undefined, name);
+    }
+    assert.equal(withId?.headers[correlationName], 'run-9');
+    assert.notEqual(withId.headers['baggage'], undefined);
+    assert.equal(propagated?.headers[correlationName], undefined);
+    assert.notEqual(propagated?.headers['Via'], undefined);
+  });
+});
+
+describe('errors of the remote', () => {
+  test('[http-t296] an external client never revives the error a remote answered; it is the class of the status', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+    const answered = { name: 'NotFoundError', message: 'no such order', params: { orderId: 7 } };
+    fake.answer = () => jsonReply(404, answered);
+    const external = await testTool.rejectionOf(() =>
+      new HttpClient({ baseUrl: 'http://vendor' }).get('/x'),
+    );
+    assert.ok(external instanceof NotFoundError);
+    assert.notEqual(external.message, 'no such order');
+    assert.equal(external.params['orderId'], undefined);
+    testMatch.like(external.sensitive['body'], answered);
+    const internal = await testTool.rejectionOf(() =>
+      new HttpClient({ baseUrl: 'http://gw', audience: 'internal' }).get('/x'),
+    );
+    assert.ok(internal instanceof NotFoundError);
+    assert.equal(internal.message, 'no such order');
+  });
+
+  test('[http-t297] a 401 or 403 of the remote is HttpClientUpstreamError (502) unless passed on; never tried again, never counted by the circuit', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+    let code = 401;
+    fake.answer = () =>
+      jsonReply(code, { name: 'UnauthorizedError', message: 'token expired', params: {} });
+    const vendor = new HttpClient({
+      baseUrl: 'http://vendor',
+      name: 'vendor',
+      retry: { times: 2, delayMs: 1 },
+      circuit: { windowSize: 2, minimumCalls: 2, openMs: 60_000 },
+    });
+    for (const status of [401, 403, 401]) {
+      code = status;
+      const failed = await testTool.rejectionOf(() => vendor.get('/x'));
+      assert.ok(failed instanceof HttpClientUpstreamError, String(status));
+      assert.equal(failed.params['status'], status);
+      assert.ok(failed instanceof BadGatewayError);
+    }
+    // One try each, and the circuit stays closed.
+    assert.equal(fake.sent.length, 3);
+    code = 401;
+    await assert.rejects(
+      new HttpClient({ baseUrl: 'http://vendor', shouldPassAuthErrors: true }).get('/x'),
+      UnauthorizedError,
+    );
+    await assert.rejects(
+      new HttpClient({ baseUrl: 'http://gw', tokenProvider: () => 't' }).get('/x'),
+      UnauthorizedError,
+    );
+    code = 403;
+    await assert.rejects(
+      new HttpClient({ baseUrl: 'http://gw', audience: 'internal' }).get('/x'),
+      ForbiddenError,
+    );
+    await assert.rejects(
+      new HttpClient({
+        baseUrl: 'http://gw',
+        audience: 'internal',
+        shouldPassAuthErrors: false,
+      }).get('/x'),
+      HttpClientUpstreamError,
+    );
+    circuits.$testReset();
   });
 });

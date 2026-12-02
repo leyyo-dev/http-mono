@@ -20,6 +20,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import * as http from '@leyyo/http';
 import {
   HttpClient,
+  HttpClientUpstreamError,
   httpHookTransport,
   OidcAnswerError,
   oidcClientCredentials,
@@ -82,8 +83,12 @@ describe('httpHookTransport', () => {
     const fake = server();
     fake.answer = () => json(401, { error: 'no' });
     const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }));
-    await assert.rejects(transport.send('sql.opened', {}), UnauthorizedError);
-    await assert.rejects(transport.request('sql.state'), UnauthorizedError);
+    // A 401 of a third party is not passed on: it refused this service, not its caller.
+    await assert.rejects(transport.send('sql.opened', {}), HttpClientUpstreamError);
+    const internal = httpHookTransport(
+      new HttpClient({ baseUrl: 'http://registry', audience: 'internal' }),
+    );
+    await assert.rejects(internal.request('sql.state'), UnauthorizedError);
   });
 
   test('[http-t130] consume polls with the cursor, calls the handler per item in order, and stops', async () => {
@@ -108,7 +113,10 @@ describe('httpHookTransport', () => {
       },
       { mode: 'broadcast' },
     );
-    await testTool.settle(80);
+    // wait for the condition, not a fixed time: a loaded machine runs the 10 ms polls late
+    for (let waited = 0; waited < 2000 && fake.sent.length < 4; waited += 10) {
+      await testTool.settle(10);
+    }
     await stop();
     const count = fake.sent.length;
     await testTool.settle(40);
@@ -279,7 +287,9 @@ describe('httpHookTransport', () => {
         message: 'the job is running',
         params: { job: 'nightly' },
       });
-    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }));
+    const transport = httpHookTransport(
+      new HttpClient({ baseUrl: 'http://registry', audience: 'internal' }),
+    );
     const failed = await testTool.rejectionOf(
       transport.request('scheduler.trigger-job', { job: 'nightly' }),
     );

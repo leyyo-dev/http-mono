@@ -11,6 +11,7 @@ import { HttpClientCanceledError } from './errors/http-client-canceled.error.ts'
 import { HttpClientNetworkError } from './errors/http-client-network.error.ts';
 import { HttpClientResponseTooLargeError } from './errors/http-client-response-too-large.error.ts';
 import { HttpClientTimeoutError } from './errors/http-client-timeout.error.ts';
+import { HttpClientUpstreamError } from './errors/http-client-upstream.error.ts';
 import { OidcAnswerError } from './errors/oidc-answer.error.ts';
 import { OidcTokenRefusedError } from './errors/oidc-token-refused.error.ts';
 import { OidcUntrustedDiscoveryError } from './errors/oidc-untrusted-discovery.error.ts';
@@ -113,6 +114,7 @@ class HttpRetryImpl implements HttpRetry {
       e instanceof CircuitOpenError ||
       e instanceof HttpClientBodyError ||
       e instanceof HttpClientResponseTooLargeError ||
+      e instanceof HttpClientUpstreamError ||
       e instanceof OidcTokenRefusedError ||
       e instanceof OidcAnswerError ||
       e instanceof OidcUntrustedDiscoveryError
