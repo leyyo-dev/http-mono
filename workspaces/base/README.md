@@ -103,7 +103,8 @@ Only the application attaches; a second client with a taken name is
   (a third party). It is `internal` when the client has `service` or `tokenProvider`, `external`
   otherwise (also with `basicAuth`, `signer` or `addressGuard` and no token); a `@Remote` is
   `internal` unless its options say otherwise. An external client sends none of the call's
-  context (no correlation id, `baggage`, `Request-Timeout` or `Via`) and revives none of the
+  context (no correlation id, `baggage`, trace context `traceparent` of a plugged-in tracer,
+  `Request-Timeout` or `Via`) and revives none of the
   remote's errors (http-t294, http-t295, http-t304). **Behaviour change:** a client without
   `service` or `tokenProvider` used to send the context and revive errors; give it
   `audience: 'internal'` when it calls a service of the same system.

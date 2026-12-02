@@ -279,8 +279,8 @@ try {
   service's caller sees: its errors are not revived, and its 401 cannot sign the caller out (it is
   a 502 to the caller). The `error` event of an event stream follows the same rules: revived only
   for an internal client, as a known class with a 4xx or 5xx status.
-- An external client sends nothing of the call's context (the correlation id, `baggage`,
-  `Request-Timeout`, `Via`), so a vendor never learns the system's topology or the propagated
+- An external client sends nothing of the call's context (the correlation id, `baggage`, the
+  trace context `traceparent`, `Request-Timeout`, `Via`), so a vendor never learns the system's topology or the propagated
   fields; `shouldSendCorrelationId` and `shouldPropagate` turn them on where a third party wants
   them.
 
