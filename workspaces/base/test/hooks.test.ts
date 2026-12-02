@@ -146,7 +146,14 @@ describe('httpHookTransport', () => {
       },
       { mode: 'broadcast' },
     );
-    await testTool.settle(50);
+    // wait for the condition, not a fixed time: a loaded machine runs the 10 ms polls late
+    for (
+      let waited = 0;
+      waited < 2000 && (seen.length === 0 || fake.sent.length < 3);
+      waited += 10
+    ) {
+      await testTool.settle(10);
+    }
     await stop();
     assert.ok(seen.length > 0);
     assert.equal(
