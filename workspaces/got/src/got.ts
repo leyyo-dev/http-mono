@@ -1,3 +1,5 @@
+import { Agent as HttpAgent } from 'node:http';
+import { Agent as HttpsAgent } from 'node:https';
 import type { LookupFunction } from 'node:net';
 import type { Readable } from 'node:stream';
 import type { ProviderFactory } from '@leyyo/core';
@@ -51,6 +53,11 @@ export const LEYYO_GOT_OPTIONS: readonly string[] = Object.freeze([
 export class GotProvider extends HttpClientProvider<Got> {
   readonly native: Got;
   override readonly supportsAddressGuard = true;
+  /**
+   * The Node.js agents of guarded requests, by their guard's lookup: a pool of their own, so a
+   * kept-alive socket an unguarded request opened is never reused without the address check.
+   */
+  private readonly _guarded = new Map<LookupFunction, { http: HttpAgent; https: HttpsAgent }>();
 
   /** The setup of the got provider. */
   static create(name?: string): GotSetup {
@@ -161,9 +168,34 @@ export class GotProvider extends HttpClientProvider<Got> {
     return body === undefined ? {} : { body };
   }
 
-  /** The `dnsLookup` of got for a request with `addressGuard`; nothing for one without. */
-  private _lookupOf(request: HttpClientRequest): { dnsLookup?: LookupFunction } {
+  /**
+   * The `dnsLookup` of got for a request with `addressGuard`, and the agents of that guard: the
+   * shared ones may hold a kept-alive socket an unguarded request opened to the same host, which
+   * would be taken without a lookup. Nothing for a request without the guard.
+   */
+  private _lookupOf(request: HttpClientRequest): {
+    dnsLookup?: LookupFunction;
+    agent?: { http: HttpAgent; https: HttpsAgent };
+  } {
     const lookup = this.guardOf(request);
-    return lookup === undefined ? {} : { dnsLookup: lookup };
+    if (lookup === undefined) {
+      return {};
+    }
+    let agents = this._guarded.get(lookup);
+    if (agents === undefined) {
+      agents = { http: new HttpAgent({ lookup }), https: new HttpsAgent({ lookup }) };
+      this._guarded.set(lookup, agents);
+    }
+    return { dnsLookup: lookup, agent: agents };
+  }
+
+  /** Closes the agents of the guarded requests; the agents given to `.got(...)` are the application's. */
+  override close(): Promise<void> {
+    for (const agents of this._guarded.values()) {
+      agents.http.destroy();
+      agents.https.destroy();
+    }
+    this._guarded.clear();
+    return Promise.resolve();
   }
 }

@@ -1,3 +1,6 @@
+import { Agent as HttpAgent } from 'node:http';
+import { Agent as HttpsAgent, type AgentOptions as HttpsAgentOptions } from 'node:https';
+import type { LookupFunction } from 'node:net';
 import type { Readable } from 'node:stream';
 import axios, {
   AxiosError,
@@ -58,6 +61,11 @@ const TIMEOUT_CODES = ['ECONNABORTED', 'ETIMEDOUT'];
 export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
   readonly native: AxiosInstance;
   override readonly supportsAddressGuard = true;
+  /**
+   * The Node.js agents of guarded requests, by their guard's lookup: a pool of their own, so a
+   * kept-alive socket an unguarded request opened is never reused without the address check.
+   */
+  private readonly _guarded = new Map<LookupFunction, { http: HttpAgent; https: HttpsAgent }>();
 
   /** The setup of the axios provider. */
   static create(name?: string): AxiosSetup {
@@ -169,19 +177,55 @@ export class AxiosProvider extends HttpClientProvider<AxiosInstance> {
   }
 
   /**
-   * What axios needs for a request with `addressGuard`: the guard's `lookup`, and no proxy. axios
-   * follows `HTTP(S)_PROXY` and its `proxy` option otherwise, and then resolves the proxy's host,
-   * never the target's, so the guard would check the wrong address. Nothing for a request
-   * without the guard.
+   * What axios needs for a request with `addressGuard`: the guard's `lookup`, no proxy, and the
+   * agents of that guard. axios follows `HTTP(S)_PROXY` and its `proxy` option otherwise, and then
+   * resolves the proxy's host, never the target's, so the guard would check the wrong address;
+   * and the shared agents may hold a kept-alive socket an unguarded request opened to the same
+   * host, which would be taken without a lookup. Nothing for a request without the guard.
    */
   private _lookupOf(request: HttpClientRequest): {
     lookup?: NonNullable<AxiosRequestConfig['lookup']>;
     proxy?: false;
+    httpAgent?: HttpAgent;
+    httpsAgent?: HttpsAgent;
   } {
     const lookup = this.guardOf(request);
+    if (lookup === undefined) {
+      return {};
+    }
+    let agents = this._guarded.get(lookup);
+    if (agents === undefined) {
+      // The options of the agents given to `.axios(...)` (TLS, keep-alive), with the guard's lookup.
+      const { httpAgent, httpsAgent } = this.native.defaults as Readonly<Record<string, unknown>>;
+      agents = {
+        http: new HttpAgent({ ...this._agentOptionsOf(httpAgent), lookup }),
+        https: new HttpsAgent({ ...this._agentOptionsOf(httpsAgent), lookup }),
+      };
+      this._guarded.set(lookup, agents);
+    }
     // Node's lookup function is what axios's http adapter hands to net.connect.
-    return lookup === undefined
-      ? {}
-      : { lookup: lookup as NonNullable<AxiosRequestConfig['lookup']>, proxy: false };
+    return {
+      lookup: lookup as NonNullable<AxiosRequestConfig['lookup']>,
+      proxy: false,
+      httpAgent: agents.http,
+      httpsAgent: agents.https,
+    };
+  }
+
+  /** The options an agent of `.axios(...)` was made with; none for another value. */
+  private _agentOptionsOf(agent: unknown): HttpsAgentOptions | undefined {
+    return agent instanceof HttpAgent
+      ? (agent as HttpAgent & { options?: HttpsAgentOptions }).options
+      : undefined;
+  }
+
+  /** Closes the agents of the guarded requests; the agents given to `.axios(...)` are the application's. */
+  override close(): Promise<void> {
+    for (const agents of this._guarded.values()) {
+      agents.http.destroy();
+      agents.https.destroy();
+    }
+    this._guarded.clear();
+    return Promise.resolve();
   }
 }

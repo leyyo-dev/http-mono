@@ -2,6 +2,7 @@ import type { AnyClass, BaseError } from '@leyyo/core';
 import {
   attachGuard,
   BaseError as BaseErrorClass,
+  callDeadline,
   config,
   correlation,
   DeveloperError,
@@ -11,6 +12,7 @@ import {
   propagation,
   provider,
 } from '@leyyo/core';
+import { viaHeader } from '@leyyo/common-http';
 import type { AddressGuardOptions } from './address-guard.ts';
 import { HttpClientDefaultConfig } from './config/http-client-default.config.ts';
 import { HttpClientAddressRefusedError } from './errors/http-client-address-refused.error.ts';
@@ -164,8 +166,10 @@ export interface HttpClientConfig {
   readonly shouldSendCorrelationId?: boolean;
   /**
    * Sends the context fields marked `propagate` in the W3C `baggage` header, after the entries the
-   * request already has. Follows `shouldSendCorrelationId` by default: turn both off for a third
-   * party that must not see them.
+   * request already has, the time the call has left (`Request-Timeout`: the smaller of its
+   * deadline and the request's `timeoutMs`) and the hops of the call with this service last
+   * (`Via`). Follows `shouldSendCorrelationId` by default: turn both off for a third party that
+   * must not see them.
    */
   readonly shouldPropagate?: boolean;
   /** Thresholds of every request of this client; the provider's by default. */
@@ -749,9 +753,9 @@ export class HttpClient {
     const sender = provider.get(HttpClientProvider);
     const target = this._target(path);
     const env = this._env();
-    const timeoutMs =
+    const ownTimeoutMs =
       options.timeoutMs ?? this._config.timeoutMs ?? sender.timeoutMs ?? env?.timeoutMs;
-    if (timeoutMs === undefined) {
+    if (ownTimeoutMs === undefined) {
       throw new DeveloperError(
         'leyyo.http.client.missing-timeout',
         'Give a timeoutMs to the request, the client or the provider',
@@ -762,12 +766,20 @@ export class HttpClient {
         },
       );
     }
+    // The call this request is made in may have a deadline (`Request-Timeout` of its caller): the
+    // request waits no longer than it, and one that passed fails before anything is sent.
+    const left = callDeadline.remainingMs;
+    if (left === 0) {
+      const passed = callDeadline.signal?.reason as unknown;
+      throw BaseErrorClass.cast(passed);
+    }
+    const timeoutMs = left === undefined ? ownTimeoutMs : Math.min(ownTimeoutMs, left);
     const threshold =
       options.durationThreshold ??
       this._config.durationThreshold ??
       sender.durationThreshold ??
       this._envThreshold(env);
-    const headers = await this._headers(options);
+    const headers = await this._headers(options, timeoutMs);
     const body = await encodeBody(options.body, headers);
     const url = withQuery(target, options.query);
     await this._sign(method, url, headers, body, options);
@@ -840,8 +852,16 @@ export class HttpClient {
     return path === '' ? this.baseUrl : `${this.baseUrl}/${path.replace(/^\/+/, '')}`;
   }
 
-  /** The headers of the client and the request, the correlation id and the authorization. */
-  private async _headers(options: HttpRequestOptions): Promise<Record<string, string>> {
+  /**
+   * The headers of the client and the request, the correlation id, the propagated context (W3C
+   * baggage, the time left as `Request-Timeout`, the hops as `Via`) and the authorization.
+   * @see draft-thomson-hybi-http-timeout
+   * @see RFC 9110 7.6.3
+   */
+  private async _headers(
+    options: HttpRequestOptions,
+    timeoutMs: number,
+  ): Promise<Record<string, string>> {
     const headers: Record<string, string> = {
       Accept: 'application/json',
       ...this._config.headers,
@@ -852,6 +872,9 @@ export class HttpClient {
     }
     if (this._config.shouldPropagate ?? this._config.shouldSendCorrelationId ?? true) {
       propagation.toHeaders(headers);
+      // The service waits `timeoutMs` at most, so the one it calls need not work longer.
+      callDeadline.toHeaders(headers, timeoutMs);
+      viaHeader.toHeaders(headers);
     }
     const shouldSendToken = options.shouldSendToken ?? this._config.shouldSendToken ?? true;
     if (shouldSendToken) {

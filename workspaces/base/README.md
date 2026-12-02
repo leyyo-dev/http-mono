@@ -140,6 +140,13 @@ Only the application attaches; a second client with a taken name is
 - The context fields marked `propagate` go in the W3C `baggage` header (`propagation` of
   `@leyyo/core`), after the request's own entries; `shouldPropagate` turns it on or off and follows
   `shouldSendCorrelationId` when it is not given, so a third-party client sends neither.
+- With the baggage go the deadline and the hops of the call (`shouldPropagate` too):
+  `Request-Timeout`, the smaller of the time the call has left (`callDeadline` of `@leyyo/core`, set
+  from its caller's `Request-Timeout`) and the request's `timeoutMs`, in seconds (`2.5`); and `Via`,
+  the hops the call came through with this service last (`1.1 gateway, 1.1 orders-service`,
+  `viaHeader` of `@leyyo/common-http`). A request waits no longer than the call's deadline (its
+  `timeoutMs` is cut to the time left), and one made after the deadline passed sends nothing and
+  fails with `CallDeadlineError` (504).
 - Answers are read by their content type: JSON parsed, text as a string, bytes otherwise; an empty
   body is `undefined`. Headers are lowercase, with `DURATION_HEADER_KEY` and
   `DURATION_KIND_HEADER_KEY` (a `DurationKind`: `expected`, `warn`, `error` against `durationThreshold`) added.
@@ -223,7 +230,10 @@ const internal = new HttpClient({ baseUrl, addressGuard: { allowHosts: ['hooks.i
 
 - An IP in the URL is checked before the request; a host name is checked when it is resolved,
   and the socket connects to the address that was checked, so a second answer of the DNS
-  (rebinding) cannot swap it. A host with any address that is not public is refused.
+  (rebinding) cannot swap it. A host with any address that is not public is refused. Guarded
+  requests have a pool of kept-alive sockets of their own in every provider (one agent per
+  `allowHosts`), so a socket an unguarded request opened to the same host is never taken without
+  the check.
 - Not public: loopback, private (RFC 1918, `fc00::/7`), link-local (`169.254.0.0/16`, `fe80::/10`),
   site-local (`fec0::/10`, deprecated), shared (`100.64.0.0/10`), multicast, unspecified,
   documentation and benchmark ranges (RFC 6890), and every form that carries an IPv4 in IPv6 as a

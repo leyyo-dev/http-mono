@@ -4,6 +4,8 @@ import { Readable } from 'node:stream';
 import {
   asl,
   BadRequestError,
+  CallDeadlineError,
+  callDeadline,
   ConflictError,
   config,
   correlation,
@@ -14,7 +16,9 @@ import {
   NotFoundError,
   provider,
   ServiceUnavailableError,
+  systemInfo,
 } from '@leyyo/core';
+import { viaHeader } from '@leyyo/common-http';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   DEFAULT_MAX_RESPONSE_BYTES,
@@ -930,5 +934,40 @@ describe('request signer', () => {
       }).get('/a'),
       testMatch.error({ code: 'leyyo.http.client.reserved-header' }),
     );
+  });
+});
+
+describe('deadline and Via', () => {
+  test('[http-t282] sends the time left of the call and its hops, and waits no longer than the deadline', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 5000 }).attach();
+    const client = new HttpClient({ baseUrl: 'http://gw' });
+    const own = `1.1 ${systemInfo.serviceName ?? 'leyyo'}`;
+    await client.get('/plain');
+    assert.equal(fake.sent[0]?.headers['Request-Timeout'], '5');
+    assert.equal(fake.sent[0].headers['Via'], own);
+    await asl.$test({}, async () => {
+      viaHeader.fromInbound({ via: '1.1 gateway' });
+      callDeadline.set(400);
+      await client.get('/inside');
+    });
+    const inside = fake.sent[1];
+    const left = Number(inside?.headers['Request-Timeout']);
+    assert.ok(left > 0.3 && left <= 0.4, String(left));
+    assert.ok((inside?.timeoutMs ?? 0) <= 400);
+    assert.equal(inside?.headers['Via'], `1.1 gateway, ${own}`);
+    const quiet = new HttpClient({ baseUrl: 'http://gw', shouldPropagate: false });
+    await quiet.get('/third-party');
+    assert.equal(fake.sent[2]?.headers['Request-Timeout'], undefined);
+    assert.equal(fake.sent[2]?.headers['Via'], undefined);
+  });
+
+  test('[http-t283] a call whose deadline passed sends nothing and fails with CallDeadlineError', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 5000 }).attach();
+    const client = new HttpClient({ baseUrl: 'http://gw' });
+    await asl.$test({}, async () => {
+      callDeadline.set(0);
+      await assert.rejects(client.get('/late'), CallDeadlineError);
+    });
+    assert.equal(fake.sent.length, 0);
   });
 });

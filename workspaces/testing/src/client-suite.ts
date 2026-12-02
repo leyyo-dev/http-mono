@@ -639,6 +639,20 @@ export function httpClientSuite(
         assert.equal(open.status, 200);
         assert.equal(redirects.hits, 2);
       });
+
+      test(`[http-t284] a guarded request never takes a kept-alive socket an unguarded one opened to its host`, async () => {
+        redirects.hits = 0;
+        const url = otherOf('localhost');
+        // The unguarded request leaves a kept-alive socket to localhost in its pool.
+        const open = await new HttpClient({ baseUrl: url }).get('');
+        assert.equal(open.status, 200);
+        const client = guarded(url);
+        for (const work of [() => client.get(''), () => client.stream('GET', '')]) {
+          const error = await testTool.rejectionOf(work);
+          assert.ok(error instanceof HttpClientAddressRefusedError, String(error));
+        }
+        assert.equal(redirects.hits, 1);
+      });
     } else {
       test(`[http-t269] a provider that cannot guard addresses refuses a guarded request with a developer error`, async () => {
         redirects.hits = 0;
