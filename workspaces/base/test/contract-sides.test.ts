@@ -78,7 +78,7 @@ describe('a typed client', () => {
     config.load({
       sources: [
         testTool.source({
-          ORDERS_BASE_URL: 'http://gw/orders-api',
+          ORDERS_BASE_URL: 'https://gw/orders-api',
           HTTP_CLIENT_TIMEOUT_MS: '1000',
         }),
       ],
@@ -94,7 +94,7 @@ describe('a typed client', () => {
     // leyyo-sample-end
     assert.ok(order instanceof OrderDto);
     testMatch.same(order, { id: 'order-1042', total: 1290 });
-    testMatch.like(fake.sent[0], { method: 'GET', url: 'http://gw/orders-api/orders/order-1042' });
+    testMatch.like(fake.sent[0], { method: 'GET', url: 'https://gw/orders-api/orders/order-1042' });
     provider.$testClear('http-client');
     serve((orderId) => FakeHttpClientProvider.reply(200, { id: orderId, total: 'twelve' }));
     await assert.rejects(
@@ -106,7 +106,7 @@ describe('a typed client', () => {
 
 describe('errors across services', () => {
   test('[http-t121] the caller gets the class the service threw and catches it by class (site card errors-across-services)', async () => {
-    @Remote({ baseUrl: 'http://gw/orders-api', timeoutMs: 1000 })
+    @Remote({ baseUrl: 'https://gw/orders-api', timeoutMs: 1000 })
     class OrdersRemote extends OrdersApi {}
 
     // The orders service throws; its answer is the public body of the error.
@@ -125,7 +125,7 @@ describe('errors across services', () => {
     });
   });
   test('[http-t122] an input the service refuses comes back as a ValidationError with the paths of its items', async () => {
-    @Remote({ baseUrl: 'http://gw/orders-api', timeoutMs: 1000 })
+    @Remote({ baseUrl: 'https://gw/orders-api', timeoutMs: 1000 })
     class OrdersRemote extends OrdersApi {}
 
     // The service's input pipeline refuses the call: a ValidationError is no HTTP class.

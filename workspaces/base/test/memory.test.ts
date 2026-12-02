@@ -23,10 +23,10 @@ describe('MemoryHttpClientProvider', () => {
         };
       })
       .attach();
-    const reply = await new HttpClient({ baseUrl: 'http://orders/orders-api' }).get('/orders/1');
+    const reply = await new HttpClient({ baseUrl: 'https://orders/orders-api' }).get('/orders/1');
     assert.equal(reply.status, 200);
     testMatch.same(reply.body, { ok: true });
-    testMatch.same(seen, ['GET http://orders/orders-api/orders/1']);
+    testMatch.same(seen, ['GET https://orders/orders-api/orders/1']);
   });
 
   test('[http-t167] a setup without a handler fails at attach', () => {

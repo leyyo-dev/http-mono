@@ -13,6 +13,8 @@ import {
   propagation,
   provider,
   type PublicError,
+  transportPolicy,
+  type TransportInsecure,
 } from '@leyyo/core';
 import { viaHeader } from '@leyyo/common-http';
 import type { AddressGuardOptions } from './address-guard.ts';
@@ -115,7 +117,7 @@ export interface HttpClientConfig {
    */
   readonly name?: string;
   /**
-   * The address of the target service, e.g. `http://gateway/order-service`; without a query and
+   * The address of the target service, e.g. `https://gateway/order-service`; without a query and
    * without credentials (`user:password@`), which go through `basicAuth`, `tokenProvider` or
    * `headers`. Required unless `service` gives it.
    */
@@ -221,6 +223,16 @@ export interface HttpClientConfig {
    * provider that supports it (`supportsAddressGuard`); off by default.
    */
   readonly addressGuard?: boolean | AddressGuardOptions;
+  /**
+   * The exception of the client from the transport policy of `@leyyo/core` (`transportPolicy`): an
+   * `http://` `baseUrl` off loopback is refused at construction
+   * (`leyyo.core.transport.refused`) unless the client has it, `insecure: { reason: 'mTLS by the
+   * mesh' }`. The reason is required in `staging` and `production`; every exception is warned about
+   * once and listed in the health output (`transport-exceptions`). An `http://` address on loopback
+   * (`localhost`, `127.0.0.1`, `::1`) needs none.
+   * @see RFC 9325
+   */
+  readonly insecure?: TransportInsecure;
 }
 
 /** Options of one request. */
@@ -393,7 +405,9 @@ export class HttpClient {
    * `leyyo.http.client.invalid-base-url`, `leyyo.http.client.invalid-options`,
    * `leyyo.http.client.reserved-header`, `leyyo.http.client.conflicting-auth`, `leyyo.http.client.invalid-basic-auth`,
    * `leyyo.http.client.invalid-retry`, `leyyo.http.client.missing-base-url`,
-   * `leyyo.util.remote.not-a-service`.
+   * `leyyo.util.remote.not-a-service`; `leyyo.core.transport.refused` for an `http://` `baseUrl`
+   * off loopback without `insecure`, `leyyo.core.transport.no-reason` for one without a reason in
+   * `staging` or `production`.
    */
   constructor(given: HttpClientConfig) {
     if (given.audience !== undefined && !HttpAudienceItems.includes(given.audience)) {
@@ -432,6 +446,21 @@ export class HttpClient {
         },
       );
     }
+    // Every client that leaves the machine goes over https, whatever the environment
+    // (common-1660): the core decides; a plain address on loopback needs nothing.
+    transportPolicy.check({
+      kind: 'http',
+      name: config.name ?? 'main',
+      address: config.baseUrl,
+      tls: /^https:/i.test(config.baseUrl) ? 'verified' : 'none',
+      hasCredentials:
+        config.shouldSendToken !== false &&
+        (config.tokenProvider !== undefined ||
+          config.basicAuth !== undefined ||
+          config.signer !== undefined),
+      insecure: config.insecure,
+      setting: 'the baseUrl of the HttpClient (or its @RemoteService), or its insecure option',
+    });
     checkOptions(config.timeoutMs, config.durationThreshold);
     checkMaxResponseBytes(config.maxResponseBytes);
     checkStreamIdleTimeout(config.streamIdleTimeoutMs);

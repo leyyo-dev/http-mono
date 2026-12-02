@@ -87,7 +87,7 @@ describe('addressGuard', () => {
     for (const [url, host, address] of [
       ['http://127.0.0.1:8080/hook', '127.0.0.1', '127.0.0.1'],
       ['https://[::1]/hook', '[::1]', '::1'],
-      ['http://169.254.169.254/latest/meta-data', '169.254.169.254', '169.254.169.254'],
+      ['https://169.254.169.254/latest/meta-data', '169.254.169.254', '169.254.169.254'],
       ['https://10.0.0.5/x', '10.0.0.5', '10.0.0.5'],
     ] as const) {
       const error = testTool.errorOf(() => {
@@ -151,7 +151,7 @@ describe('addressGuard', () => {
     );
     fake.sent.length = 0;
     const client = new HttpClient({
-      baseUrl: 'http://192.168.1.10/hooks',
+      baseUrl: 'https://192.168.1.10/hooks',
       addressGuard: true,
       retry: { times: 3 },
     });

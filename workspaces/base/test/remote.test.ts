@@ -136,7 +136,7 @@ class OrderApi {
   }
 }
 
-@Remote({ baseUrl: () => 'http://gw/order-service', timeoutMs: 1000 })
+@Remote({ baseUrl: () => 'https://gw/order-service', timeoutMs: 1000 })
 class OrderRemote extends OrderApi {
   @Timeout(50)
   @Duration({ warnMs: 10 })
@@ -178,14 +178,14 @@ describe('calls', () => {
     const order = await new OrderRemote().one({ orderId: 7 });
     assert.ok(order instanceof OrderDto);
     testMatch.same(order, { id: 7, title: 'seven' });
-    testMatch.like(fake.sent[0], { method: 'GET', url: 'http://gw/order-service/orders/7' });
+    testMatch.like(fake.sent[0], { method: 'GET', url: 'https://gw/order-service/orders/7' });
     fake.replies = [reply(200, { items: [{ id: 1, title: 'a' }], pagination: { total: 1 } })];
     const list = await new OrderRemote().list(
       Object.assign(new OrderQuery(), { limit: 5, title: 'a' }),
     );
     assert.ok(list instanceof HttpList);
     assert.ok(list.items[0] instanceof OrderDto);
-    assert.equal(fake.sent[1]?.url, 'http://gw/order-service/orders?limit=5&offset=0&title=a');
+    assert.equal(fake.sent[1]?.url, 'https://gw/order-service/orders?limit=5&offset=0&title=a');
   });
 
   test('[http-t170] the body is JSON of the body fields; a header field is a header', async () => {
@@ -198,7 +198,7 @@ describe('calls', () => {
     await assert.doesNotReject(new OrderRemote().remove({ orderId: 3 }));
     testMatch.like(fake.sent[1], {
       method: 'DELETE',
-      url: 'http://gw/order-service/orders/3',
+      url: 'https://gw/order-service/orders/3',
     });
     assert.equal(fake.sent[1]?.body, undefined);
   });
@@ -208,7 +208,7 @@ describe('calls', () => {
     const image = new File(['png!'], 'a.png', { type: 'image/png' });
     await new OrderRemote().avatar({ orderId: 2, caption: 'me', image });
     const sent = fake.sent[0];
-    assert.equal(sent?.url, 'http://gw/order-service/orders/2/avatar');
+    assert.equal(sent?.url, 'https://gw/order-service/orders/2/avatar');
     assert.match(sent.headers['Content-Type'] ?? '', /^multipart\/form-data; boundary=/);
     assert.ok(textOf(sent).includes('name="caption"'));
     assert.ok(textOf(sent).includes('filename="a.png"'));
@@ -249,7 +249,7 @@ describe('calls', () => {
         return contract(input);
       }
     }
-    @Remote({ baseUrl: 'http://gw/cart-service', timeoutMs: 100 })
+    @Remote({ baseUrl: 'https://gw/cart-service', timeoutMs: 100 })
     class CartRemote extends CartApi {}
 
     const fake = attach();
@@ -306,7 +306,7 @@ describe('route options and errors', () => {
       }),
     );
     const unsafe = (): unknown => {
-      @Remote({ baseUrl: 'http://gw' })
+      @Remote({ baseUrl: 'https://gw' })
       class Unsafe extends OrderApi {
         @Retry({ times: 1 })
         override create(input: NewOrderDto): Promise<OrderDto> {
@@ -317,7 +317,7 @@ describe('route options and errors', () => {
     };
     assert.throws(unsafe, DeveloperError);
     const empty = (): unknown => {
-      @Remote({ baseUrl: 'http://gw' })
+      @Remote({ baseUrl: 'https://gw' })
       class Empty {}
       return Empty;
     };
@@ -340,7 +340,7 @@ describe('route options and errors', () => {
         return contract(input);
       }
     }
-    @Remote({ baseUrl: 'http://gw/notes-service', timeoutMs: 100 })
+    @Remote({ baseUrl: 'https://gw/notes-service', timeoutMs: 100 })
     class NoteRemote extends NoteApi {}
     const fake = attach();
     await new NoteRemote().save({ noteId: 1, text: 'a' });
@@ -348,14 +348,14 @@ describe('route options and errors', () => {
     testMatch.same(
       fake.sent.map((r) => `${r.method} ${r.url} ${textOf(r)}`),
       [
-        'PUT http://gw/notes-service/notes/1 {"text":"a"}',
-        'PATCH http://gw/notes-service/notes/1 {"text":"b"}',
+        'PUT https://gw/notes-service/notes/1 {"text":"a"}',
+        'PATCH https://gw/notes-service/notes/1 {"text":"b"}',
       ],
     );
   });
 
   test('[http-t180] retry of @Remote tries its idempotent routes; @Retry with methods may retry a POST', async () => {
-    @Remote({ baseUrl: 'http://gw', timeoutMs: 1000, retry: { times: 1, delayMs: 1 } })
+    @Remote({ baseUrl: 'https://gw', timeoutMs: 1000, retry: { times: 1, delayMs: 1 } })
     class RetriedRemote extends OrderApi {
       @Retry({ times: 1, delayMs: 1, methods: ['POST'] })
       override create(input: NewOrderDto): Promise<OrderDto> {
@@ -409,10 +409,10 @@ describe('route options and errors', () => {
     testMatch.same(
       fake.sent.map((r) => r.url),
       [
-        'http://gw/order-service/orders/...',
-        'http://gw/order-service/orders/a.b',
-        'http://gw/order-service/orders/.x',
-        'http://gw/order-service/orders/%252E%252E',
+        'https://gw/order-service/orders/...',
+        'https://gw/order-service/orders/a.b',
+        'https://gw/order-service/orders/.x',
+        'https://gw/order-service/orders/%252E%252E',
       ],
     );
   });
@@ -439,7 +439,7 @@ class FeedApi {
   }
 }
 
-@Remote({ baseUrl: 'http://gw/feed-service', timeoutMs: 100 })
+@Remote({ baseUrl: 'https://gw/feed-service', timeoutMs: 100 })
 class FeedRemote extends FeedApi {}
 
 /**
@@ -450,7 +450,7 @@ async function* chunksOf(parts: readonly (string | null)[]): AsyncGenerator<Uint
   for (const part of parts) {
     await Promise.resolve();
     if (part === null) {
-      throw new HttpClientNetworkError({ method: 'GET', url: 'http://gw/feed-service' });
+      throw new HttpClientNetworkError({ method: 'GET', url: 'https://gw/feed-service' });
     }
     yield ENCODER.encode(part);
   }
@@ -496,7 +496,7 @@ describe('event streams', () => {
       { id: 2, title: 'b' },
     ]);
     assert.ok(orders[0] instanceof OrderDto);
-    assert.equal(sent[0]?.url, 'http://gw/feed-service/feeds/orders?kind=new');
+    assert.equal(sent[0]?.url, 'https://gw/feed-service/feeds/orders?kind=new');
     testMatch.like(sent[0].headers, { Accept: 'text/event-stream', 'Last-Event-ID': '0' });
   });
 
@@ -683,7 +683,7 @@ class SearchFeedApi {
   }
 }
 
-@Remote({ baseUrl: 'http://gw/feed-service', timeoutMs: 100 })
+@Remote({ baseUrl: 'https://gw/feed-service', timeoutMs: 100 })
 class SearchFeedRemote extends SearchFeedApi {}
 
 describe('event streams that change something', () => {
@@ -770,7 +770,7 @@ class VersionedApi {
   }
 }
 
-@Remote({ baseUrl: 'http://gw/versioned-service', timeoutMs: 100 })
+@Remote({ baseUrl: 'https://gw/versioned-service', timeoutMs: 100 })
 class VersionedRemote extends VersionedApi {}
 
 describe('versions', () => {
@@ -807,7 +807,7 @@ describe('versions', () => {
 
 @Fqn('velo.orders.OrderService')
 @RemoteService({
-  baseUrl: () => 'http://gw/order-service',
+  baseUrl: () => 'https://gw/order-service',
   token: () => 'service-token',
   timeoutMs: 2000,
   circuit: { windowSize: 2, minimumCalls: 2, openMs: 60_000 },
@@ -822,7 +822,7 @@ describe('remote services', () => {
     const fake = attach();
     fake.replies = [reply(200, { id: 1, title: 'a' })];
     await new OrderServiceRemote().one({ orderId: 1 });
-    assert.equal(fake.sent[0]?.url, 'http://gw/order-service/orders/1');
+    assert.equal(fake.sent[0]?.url, 'https://gw/order-service/orders/1');
     assert.equal(fake.sent[0].headers['Authorization'], 'Bearer service-token');
     assert.equal(fake.sent[0].timeoutMs, 2000);
   });
@@ -842,12 +842,12 @@ describe('remote services', () => {
     const fake = attach();
     const client = new HttpClient({
       service: OrderService,
-      baseUrl: 'http://other/order-service',
+      baseUrl: 'https://other/order-service',
       timeoutMs: 500,
       basicAuth: { user: 'u', password: 'p' },
     });
     await client.get('/orders');
-    assert.equal(fake.sent[0]?.url, 'http://other/order-service/orders');
+    assert.equal(fake.sent[0]?.url, 'https://other/order-service/orders');
     assert.equal(fake.sent[0].timeoutMs, 500);
     assert.ok(fake.sent[0].headers['Authorization']?.startsWith('Basic '));
   });
@@ -879,10 +879,10 @@ describe('remote services', () => {
   });
 });
 
-@Remote({ baseUrl: 'http://vendor/feed-service', timeoutMs: 100, audience: 'external' })
+@Remote({ baseUrl: 'https://vendor/feed-service', timeoutMs: 100, audience: 'external' })
 class VendorFeedRemote extends FeedApi {}
 
-@Remote({ baseUrl: 'http://gw/feed-service', timeoutMs: 100, shouldPassAuthErrors: false })
+@Remote({ baseUrl: 'https://gw/feed-service', timeoutMs: 100, shouldPassAuthErrors: false })
 class GuardedFeedRemote extends FeedApi {}
 
 describe('remote safety', () => {
@@ -901,9 +901,9 @@ describe('remote safety', () => {
     testMatch.same(
       fake.sent.map((r) => r.url),
       [
-        'http://gw/order-service/orders/42%3Frole%3Dadmin',
-        'http://gw/order-service/orders/a%23b',
-        'http://gw/order-service/orders/..%252f..%252fiam-service',
+        'https://gw/order-service/orders/42%3Frole%3Dadmin',
+        'https://gw/order-service/orders/a%23b',
+        'https://gw/order-service/orders/..%252f..%252fiam-service',
       ],
     );
   });

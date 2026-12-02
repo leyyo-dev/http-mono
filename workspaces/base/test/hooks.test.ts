@@ -58,35 +58,35 @@ function later(ms: number): void {
 describe('httpHookTransport', () => {
   test('[http-t127] send posts the data to {path}/{channel}', async () => {
     const fake = server();
-    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }));
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }));
     await transport.send('sql.opened', { name: 'main' });
-    await httpHookTransport(new HttpClient({ baseUrl: 'http://registry/api' }), {
+    await httpHookTransport(new HttpClient({ baseUrl: 'https://registry/api' }), {
       path: '/own/hooks/',
     }).send('scheduler.run-finished', { id: 1 });
     assert.equal(fake.sent[0]?.method, 'POST');
-    assert.equal(fake.sent[0].url, 'http://registry/leyyo/hooks/sql.opened');
+    assert.equal(fake.sent[0].url, 'https://registry/leyyo/hooks/sql.opened');
     testMatch.same(JSON.parse(textOf(fake.sent[0])), { name: 'main' });
-    assert.equal(fake.sent[1]?.url, 'http://registry/api/own/hooks/scheduler.run-finished');
+    assert.equal(fake.sent[1]?.url, 'https://registry/api/own/hooks/scheduler.run-finished');
   });
 
   test('[http-t128] request posts to {path}/{channel}/request and gives back the answer body', async () => {
     const fake = server();
     fake.answer = (r) => json(200, { echo: JSON.parse(textOf(r)) as unknown });
-    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }));
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }));
     const answer = await transport.request<{ echo: unknown }>('scheduler.state', { job: 'a' });
     assert.equal(fake.sent[0]?.method, 'POST');
-    assert.equal(fake.sent[0].url, 'http://registry/leyyo/hooks/scheduler.state/request');
+    assert.equal(fake.sent[0].url, 'https://registry/leyyo/hooks/scheduler.state/request');
     testMatch.same(answer, { echo: { job: 'a' } });
   });
 
   test("[http-t129] failures are the client's own errors", async () => {
     const fake = server();
     fake.answer = () => json(401, { error: 'no' });
-    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }));
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }));
     // A 401 of a third party is not passed on: it refused this service, not its caller.
     await assert.rejects(transport.send('sql.opened', {}), HttpClientUpstreamError);
     const internal = httpHookTransport(
-      new HttpClient({ baseUrl: 'http://registry', audience: 'internal' }),
+      new HttpClient({ baseUrl: 'https://registry', audience: 'internal' }),
     );
     await assert.rejects(internal.request('sql.state'), UnauthorizedError);
   });
@@ -99,7 +99,7 @@ describe('httpHookTransport', () => {
       { items: [{ n: 3 }], cursor: 'c3' },
     ];
     fake.answer = () => json(200, pages.shift() ?? { items: [] });
-    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }), {
       pollMs: 10,
       group: 'billing',
       instance: 'pod-1',
@@ -123,7 +123,7 @@ describe('httpHookTransport', () => {
     testMatch.same(seen, [{ n: 1 }, { n: 2 }, { n: 3 }]);
     assert.equal(fake.sent.length, count);
     assert.equal(fake.sent[0]?.method, 'GET');
-    const base = 'http://registry/leyyo/hooks/scheduler.pause-job?mode=broadcast&group=billing';
+    const base = 'https://registry/leyyo/hooks/scheduler.pause-job?mode=broadcast&group=billing';
     assert.equal(fake.sent[0].url, `${base}&instance=pod-1`);
     assert.equal(fake.sent[1]?.url, `${base}&instance=pod-1&after=c2`);
     assert.equal(fake.sent[2]?.url, `${base}&instance=pod-1&after=c2`);
@@ -137,7 +137,7 @@ describe('httpHookTransport', () => {
       calls++;
       return calls === 1 ? json(503, undefined) : json(200, { items: ['a', 'b'], cursor: 'x' });
     };
-    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }), {
       pollMs: 10,
       group: 'billing',
       instance: 'pod-1',
@@ -168,13 +168,13 @@ describe('httpHookTransport', () => {
       seen.every((d) => d === 'b'),
       true,
     );
-    const base = 'http://registry/leyyo/hooks/scheduler.trigger-job?mode=broadcast&group=billing';
+    const base = 'https://registry/leyyo/hooks/scheduler.trigger-job?mode=broadcast&group=billing';
     assert.equal(fake.sent[1]?.url, `${base}&instance=pod-1`);
     assert.equal(fake.sent[2]?.url, `${base}&instance=pod-1&after=x`);
   });
 
   test('[http-t132] channels and options are checked', async () => {
-    const client = new HttpClient({ baseUrl: 'http://registry' });
+    const client = new HttpClient({ baseUrl: 'https://registry' });
     assert.equal(
       testTool.codeOf(() => httpHookTransport(client, { path: 'leyyo/hooks?x' })),
       'leyyo.http.hook.invalid-options',
@@ -201,7 +201,7 @@ describe('httpHookTransport', () => {
   test('[http-t133] a client without the correlation id sends nothing of the context', async () => {
     const fake = server();
     const transport = httpHookTransport(
-      new HttpClient({ baseUrl: 'http://registry', shouldSendCorrelationId: false }),
+      new HttpClient({ baseUrl: 'https://registry', shouldSendCorrelationId: false }),
     );
     await asl.$test({ correlationId: 'work-1' }, async () => {
       await transport.send('sql.opened', {});
@@ -217,7 +217,7 @@ describe('httpHookTransport', () => {
       calls++;
       return json(200, calls === 1 ? { items: ['a'], cursor: 'c1' } : { items: [] });
     };
-    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }), {
       pollMs: 10,
       group: 'billing-service',
       instance: 'billing-service-7d9f-x2k',
@@ -230,7 +230,7 @@ describe('httpHookTransport', () => {
     await testTool.settle(50);
     await stop();
     const shared =
-      'http://registry/leyyo/hooks/scheduler.trigger-job' +
+      'https://registry/leyyo/hooks/scheduler.trigger-job' +
       '?mode=shared&group=billing-service&instance=billing-service-7d9f-x2k&ack=on';
     testMatch.same(seen, ['a']);
     assert.ok(fake.sent.length > 1);
@@ -243,7 +243,7 @@ describe('httpHookTransport', () => {
   test('[http-t135] a broadcast poll keeps its own cursor; the instance is the host name by default', async () => {
     const fake = server();
     fake.answer = () => json(200, { items: [], cursor: 'c9' });
-    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }), {
       pollMs: 10,
       group: 'billing-service',
     });
@@ -254,14 +254,14 @@ describe('httpHookTransport', () => {
     await stop();
     const instance = systemInfo.instance.toLowerCase().replace(/[^a-z0-9-]/g, '-');
     const base =
-      'http://registry/leyyo/hooks/scheduler.cancel-run?mode=broadcast&group=billing-service' +
+      'https://registry/leyyo/hooks/scheduler.cancel-run?mode=broadcast&group=billing-service' +
       `&instance=${encodeURIComponent(instance)}`;
     assert.equal(fake.sent[0]?.url, base);
     assert.equal(fake.sent[1]?.url, `${base}&after=c9`);
   });
 
   test('[http-t136] group, instance and mode are checked', async () => {
-    const client = new HttpClient({ baseUrl: 'http://registry' });
+    const client = new HttpClient({ baseUrl: 'https://registry' });
     assert.equal(
       testTool.codeOf(() => httpHookTransport(client, { group: 'Billing' })),
       'leyyo.http.hook.invalid-options',
@@ -288,7 +288,7 @@ describe('httpHookTransport', () => {
         params: { job: 'nightly' },
       });
     const transport = httpHookTransport(
-      new HttpClient({ baseUrl: 'http://registry', audience: 'internal' }),
+      new HttpClient({ baseUrl: 'https://registry', audience: 'internal' }),
     );
     const failed = await testTool.rejectionOf(
       transport.request('scheduler.trigger-job', { job: 'nightly' }),
@@ -307,7 +307,7 @@ describe('httpHookTransport', () => {
     vi.spyOn(proto, 'error', 'get').mockReturnValue((...args: unknown[]) => {
       lines.push(args);
     });
-    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }), {
       group: 'billing',
       instance: 'pod-1',
       stopTimeoutMs: 50,
@@ -331,7 +331,7 @@ describe('httpHookTransport', () => {
     for (const stopTimeoutMs of [0, 1.5]) {
       assert.equal(
         testTool.codeOf(() =>
-          httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), { stopTimeoutMs }),
+          httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }), { stopTimeoutMs }),
         ),
         'leyyo.http.hook.invalid-options',
       );
@@ -350,7 +350,7 @@ describe('httpHookTransport', () => {
     vi.spyOn(proto, 'error', 'get').mockReturnValue((...args: unknown[]) => {
       errors.push(args);
     });
-    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }), {
       pollMs: 10,
       group: 'billing',
       instance: 'pod-1',
@@ -379,7 +379,7 @@ describe('httpHookTransport', () => {
     for (const handlerRetries of [-1, 1.5]) {
       assert.equal(
         testTool.codeOf(() =>
-          httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), { handlerRetries }),
+          httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }), { handlerRetries }),
         ),
         'leyyo.http.hook.invalid-options',
       );
@@ -391,7 +391,7 @@ describe('httpHookTransport', () => {
       provider.$testClear('http-client');
       const fake = server();
       fake.answer = () => json(200, { items: ['a', 'b', 'c'] });
-      const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+      const transport = httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }), {
         pollMs: 1000,
         group: 'billing',
         instance: 'pod-1',
@@ -430,7 +430,7 @@ describe('httpHookTransport', () => {
     vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
       warnings.push(args);
     });
-    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }), {
       pollMs: 10,
       group: 'billing',
       instance: 'pod-1',
@@ -453,7 +453,7 @@ describe('httpHookTransport', () => {
       provider.$testClear('http-client');
       const fake = server();
       fake.answer = () => json(200, { items: ['a'] });
-      const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+      const transport = httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }), {
         pollMs: 10,
         group: 'billing',
         instance: 'pod-1',
@@ -489,7 +489,7 @@ describe('httpHookTransport', () => {
     for (const option of ['pollMs', 'stopTimeoutMs'] as const) {
       assert.equal(
         testTool.codeOf(() =>
-          httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+          httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }), {
             [option]: 2_147_483_648,
           }),
         ),
@@ -517,7 +517,7 @@ describe('httpHookTransport', () => {
     vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
       warnings.push(args);
     });
-    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }), {
       pollMs: 10,
       group: 'billing',
       instance: 'pod-1',
@@ -532,7 +532,7 @@ describe('httpHookTransport', () => {
     await stop();
     const acks = fake.sent.filter((r) => r.method === 'POST');
     assert.equal(acks.length, 1);
-    assert.equal(acks[0]?.url, 'http://registry/leyyo/hooks/scheduler.trigger-job/ack');
+    assert.equal(acks[0]?.url, 'https://registry/leyyo/hooks/scheduler.trigger-job/ack');
     testMatch.same(JSON.parse(textOf(acks[0])), {
       group: 'billing',
       instance: 'pod-1',
@@ -548,7 +548,7 @@ describe('httpHookTransport', () => {
   test('[http-t145] a broadcast poll asks for no acknowledgement; an answer without ids acknowledges nothing', async () => {
     const fake = server();
     fake.answer = () => json(200, { items: ['a'], ids: ['1'] });
-    const transport = httpHookTransport(new HttpClient({ baseUrl: 'http://registry' }), {
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }), {
       pollMs: 10,
       group: 'billing',
       instance: 'pod-1',
@@ -723,16 +723,16 @@ describe('oidcClientCredentials', () => {
   test('[http-t152] it plugs into tokenProvider; the token requests carry nothing of the context', async () => {
     const fake = idp();
     fake.answer = ((inner) => (r: HttpClientRequest) =>
-      r.url.startsWith('http://registry') ? json(204, undefined) : inner(r))(fake.answer);
+      r.url.startsWith('https://registry') ? json(204, undefined) : inner(r))(fake.answer);
     const client = new HttpClient({
-      baseUrl: 'http://registry',
+      baseUrl: 'https://registry',
       shouldSendCorrelationId: false,
       tokenProvider: oidcClientCredentials({ issuer: ISSUER, clientId: 'a', clientSecret: 'b' }),
     });
     await asl.$test({ correlationId: 'work-2' }, async () => {
       await httpHookTransport(client).send('sql.opened', {});
     });
-    const hook = fake.sent.find((r) => r.url.startsWith('http://registry'));
+    const hook = fake.sent.find((r) => r.url.startsWith('https://registry'));
     assert.equal(hook?.headers['Authorization'], 'Bearer t1');
     for (const request of fake.sent) {
       assert.ok(!Object.values(request.headers).includes('work-2'));
@@ -763,9 +763,9 @@ describe('oidcClientCredentials', () => {
   test('[http-t154] a refusal or an answer without a token is not tried again by retry', async () => {
     const fake = server();
     let answer: HttpClientReply = json(401, { error: 'invalid_client' });
-    fake.answer = (r) => (r.url.startsWith('http://registry') ? json(204, undefined) : answer);
+    fake.answer = (r) => (r.url.startsWith('https://registry') ? json(204, undefined) : answer);
     const client = new HttpClient({
-      baseUrl: 'http://registry',
+      baseUrl: 'https://registry',
       retry: { times: 3, delayMs: 1 },
       tokenProvider: oidcClientCredentials({
         tokenUrl: TOKEN_URL,
@@ -779,7 +779,7 @@ describe('oidcClientCredentials', () => {
     await assert.rejects(client.get('/x'), OidcAnswerError);
     assert.equal(tokenCalls(fake).length, 2);
     assert.equal(
-      fake.sent.some((r) => r.url.startsWith('http://registry')),
+      fake.sent.some((r) => r.url.startsWith('https://registry')),
       false,
     );
   });
@@ -788,13 +788,13 @@ describe('oidcClientCredentials', () => {
     const fake = server();
     const answers = [json(503, undefined), json(502, undefined)];
     fake.answer = (r) => {
-      if (r.url.startsWith('http://registry')) {
+      if (r.url.startsWith('https://registry')) {
         return json(204, undefined);
       }
       return answers.shift() ?? json(200, { access_token: 'ok', expires_in: 60 });
     };
     const client = new HttpClient({
-      baseUrl: 'http://registry',
+      baseUrl: 'https://registry',
       retry: { times: 3, delayMs: 1 },
       tokenProvider: oidcClientCredentials({
         tokenUrl: TOKEN_URL,

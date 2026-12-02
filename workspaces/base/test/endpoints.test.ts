@@ -57,7 +57,7 @@ class ItemApi {
   }
 }
 
-@Remote({ baseUrl: () => 'http://gw/item-service', timeoutMs: 1000 })
+@Remote({ baseUrl: () => 'https://gw/item-service', timeoutMs: 1000 })
 class ItemRemote extends ItemApi {}
 
 /** The reports the hub sends. */
@@ -122,9 +122,9 @@ describe('call endpoints', () => {
         return contract();
       }
     }
-    @Remote({ baseUrl: 'http://cart-api.local/v2', remote: 'cart-service' })
+    @Remote({ baseUrl: 'https://cart-api.local/v2', remote: 'cart-service' })
     class CartRemote extends CartApi {}
-    @Remote({ baseUrl: 'http://stock.local' })
+    @Remote({ baseUrl: 'https://stock.local' })
     class StockRemote extends CartApi {}
     const sent = central();
     FakeProvider.create().attach();
@@ -145,7 +145,7 @@ describe('call endpoints', () => {
         return contract();
       }
     }
-    @Remote({ baseUrl: 'http://gw/bin%zz-service', timeoutMs: 1000 })
+    @Remote({ baseUrl: 'https://gw/bin%zz-service', timeoutMs: 1000 })
     class BinRemote extends BinApi {}
     const sent = central();
     FakeProvider.create().attach();

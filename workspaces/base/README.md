@@ -112,6 +112,28 @@ Only the application attaches; a second client with a taken name is
   `user:password@host` is a developer error (`leyyo.http.client.credentials-in-base-url`), since
   the address goes into errors, logs and metrics; pass them through `basicAuth`, `tokenProvider`
   or `headers`. The `url` in the params of an error is the address without the query.
+- **Behaviour change (common-1660, the transport policy of `@leyyo/core`):** an `http://`
+  `baseUrl` off loopback is refused when the client is made, in every environment
+  (`leyyo.core.transport.refused`, http-t311); `localhost`, `127.0.0.1` and `::1` go as they are.
+  A client that used `http://service:port` inside a cluster moves to `https://`, or states why it
+  needs no TLS with an exception, `insecure: { reason }` (also on `@Remote`):
+
+  ```ts
+  new HttpClient({
+    baseUrl: 'http://order-service:8040',
+    insecure: { reason: 'mTLS by the mesh' },
+  });
+  ```
+
+  Behind a service mesh doing mTLS, trust the cluster once for the deployment instead of an
+  `insecure` per client: `TRANSPORT_TRUSTED_HOSTS='*.svc.cluster.local;*.svc'` with
+  `TRANSPORT_TRUSTED_REASON` (the trusted network of `@leyyo/core`).
+  The reason is required in `staging` and `production` (`leyyo.core.transport.no-reason`,
+  http-t313); a blank one passes in `development` and `test`. Every exception is warned about once
+  and listed in the health output, `transport-exceptions` (http-t312). Every client that rides
+  `HttpClient` (the e-mail, SMS and payment providers, `@leyyo/util-remote`, the JWKS of
+  `@leyyo/security-jwt`) follows it.
+
 - Redirects are never followed, by every provider: a 3xx is the answer (its status below 400, the
   `location` header in `headers`). So the token, the correlation id and the baggage never reach
   another host; a caller that wants to follow one checks the target and sends it with a client of

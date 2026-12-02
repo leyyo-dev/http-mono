@@ -52,7 +52,7 @@ class RentalApi {
   }
 }
 
-@Remote({ baseUrl: 'http://gw/rental-service', timeoutMs: 100 })
+@Remote({ baseUrl: 'https://gw/rental-service', timeoutMs: 100 })
 class RentalRemote extends RentalApi {}
 
 /** Writes the types.json `leyyo gen` would write for `RentalApi`, as the application's. */
@@ -102,10 +102,10 @@ describe('inputs typed by an interface', () => {
     await remote.one({ id: 'r-7' });
     await remote.extend({ id: 'r-7', days: 2 });
     await remote.create({ bikeId: 'b-1', days: 3 });
-    testMatch.like(fake.sent[0], { method: 'GET', url: 'http://gw/rental-service/rentals/r-7' });
+    testMatch.like(fake.sent[0], { method: 'GET', url: 'https://gw/rental-service/rentals/r-7' });
     testMatch.like(fake.sent[1], {
       method: 'POST',
-      url: 'http://gw/rental-service/rentals/r-7/extend',
+      url: 'https://gw/rental-service/rentals/r-7/extend',
     });
     assert.equal(FakeHttpClientProvider.textOf(fake.sent[1]), JSON.stringify({ days: 2 }));
     assert.equal(
@@ -121,7 +121,7 @@ describe('inputs typed by an interface', () => {
     await new RentalRemote().history({ id: 'r-7', from: '2026-01-01' });
     testMatch.like(fake.sent[0], {
       method: 'GET',
-      url: 'http://gw/rental-service/rentals/r-7/history?from=2026-01-01',
+      url: 'https://gw/rental-service/rentals/r-7/history?from=2026-01-01',
     });
   });
 
@@ -132,7 +132,7 @@ describe('inputs typed by an interface', () => {
     await new RentalRemote().note({ id: 'r-7', text: 'flat tyre' });
     testMatch.like(fake.sent[0], {
       method: 'POST',
-      url: 'http://gw/rental-service/rentals/r-7/notes',
+      url: 'https://gw/rental-service/rentals/r-7/notes',
     });
     assert.equal(
       FakeHttpClientProvider.textOf(fake.sent[0]),

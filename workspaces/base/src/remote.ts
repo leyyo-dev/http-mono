@@ -58,7 +58,7 @@ export interface RemoteOptions extends Omit<HttpClientConfig, 'baseUrl'> {
   /**
    * The name of the service it calls (`order-service`), reported on the hub as the `remote` of its
    * call endpoints; the first segment of the path of `baseUrl` (its context path,
-   * `http://order-service:8040/order-service`) when not given.
+   * `https://order-service:8040/order-service`) when not given.
    */
   readonly remote?: string;
 }

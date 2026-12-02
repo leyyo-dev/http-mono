@@ -35,7 +35,7 @@ class StockApi {
   }
 }
 
-@Remote({ baseUrl: 'http://gw/stock-service', timeoutMs: 1000 })
+@Remote({ baseUrl: 'https://gw/stock-service', timeoutMs: 1000 })
 class StockRemote extends StockApi {}
 
 afterEach(async () => {
@@ -59,13 +59,13 @@ describe('metrics', () => {
     };
     const orders = new HttpClient({
       name: 'order-service',
-      baseUrl: 'http://gw/orders',
+      baseUrl: 'https://gw/orders',
       timeoutMs: 1000,
     });
     await orders.get('/1');
     await assert.rejects(orders.get('/missing'));
     await assert.rejects(orders.post('/down', {}), HttpClientNetworkError);
-    await new HttpClient({ baseUrl: 'http://gw/other', timeoutMs: 1000 }).get('/1');
+    await new HttpClient({ baseUrl: 'https://gw/other', timeoutMs: 1000 }).get('/1');
     await new StockRemote().count();
     const text = render(infra);
     assert.ok(
@@ -94,6 +94,6 @@ describe('metrics', () => {
         'http_client_request_duration_seconds_count{remote="order-service",method="GET"} 2',
       ),
     );
-    assert.ok(!text.includes('http://gw'));
+    assert.ok(!text.includes('https://gw'));
   });
 });
