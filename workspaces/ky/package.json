@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/http-ky",
-  "version": "2.0.27",
+  "version": "2.0.28",
   "description": "The ky provider of the Leyyo http-client area; the only package that installs ky",
   "keywords": [
     "leyyo",

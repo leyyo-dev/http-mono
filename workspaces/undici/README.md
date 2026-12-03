@@ -40,7 +40,7 @@ Stability: experimental, no stability promise yet.
 The undici provider of the Leyyo `http-client` area: `HttpClient` of `@leyyo/http` sends through
 undici, the HTTP client Node.js is built on, with an `Agent` of its own. It is the only package that
 installs undici; applications that need undici itself import it from here
-(`import { undici } from '@leyyo/http-undici'`), never from `undici`.
+(`import { undici } from '@leyyo/http-undici'`), never from `undici` (http-t233).
 
 ```ts
 import { UndiciProvider } from '@leyyo/http-undici';

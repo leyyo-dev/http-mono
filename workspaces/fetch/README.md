@@ -52,5 +52,5 @@ FetchProvider.create()
 `HttpClient` sets `method`, `headers`, `body`, `signal` and `redirect` on every request
 (`LEYYO_FETCH_OPTIONS`); given to `.fetch(...)`, they are ignored and the start warns. Redirects
 are not followed (`redirect: 'manual'`): a 3xx is the answer, so the token, the correlation id and
-the baggage never reach another host. The time limit is an
+the baggage never reach another host (http-t64). The time limit is an
 `AbortSignal.timeout` joined with the caller's signal. `native` is the `fetch` function.

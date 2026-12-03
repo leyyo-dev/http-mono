@@ -42,7 +42,7 @@ Stability: experimental, no stability promise yet.
 The superagent provider of the Leyyo `http-client` area: `HttpClient` of `@leyyo/http` sends
 through superagent. It is the only package that installs superagent; applications that need
 superagent itself import it from here (`import { superagent } from '@leyyo/http-superagent'`),
-never from `superagent`.
+never from `superagent` (http-t232).
 
 ```ts
 import { superagent, SuperagentProvider } from '@leyyo/http-superagent';
@@ -55,5 +55,5 @@ SuperagentProvider.create()
 
 Every request sets its headers, `redirects(0)`, `ok`, the `deadline` timeout and a parser that
 keeps the body as bytes; redirects are not followed (a 3xx is the answer), so the token, the
-correlation id and the baggage never reach another host; the encoded body is sent as it is. An aborted request is ended by the caller's signal.
+correlation id and the baggage never reach another host (http-t64); the encoded body is sent as it is. An aborted request is ended by the caller's signal.
 `native` is the agent (a new one by default).

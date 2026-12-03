@@ -4,6 +4,8 @@ import { strict as assert } from 'node:assert';
 import {
   asl,
   AUTH_TOKEN,
+  backgroundWork,
+  isolateBackgroundWorkHost,
   BaseError,
   callScope,
   DeveloperError,
@@ -570,6 +572,33 @@ describe('httpHookTransport', () => {
     await stopShared();
     assert.ok(fake.sent.slice(before).every((r) => r.method === 'GET'));
   });
+
+  test('[http-t319] the wait between two polls runs on backgroundWork: on an isolate the next poll is due at runDue', async () => {
+    const fake = server();
+    let calls = 0;
+    fake.answer = () => {
+      calls++;
+      return json(200, { items: [] });
+    };
+    backgroundWork.use(isolateBackgroundWorkHost);
+    const transport = httpHookTransport(new HttpClient({ baseUrl: 'https://registry' }), {
+      pollMs: 60_000,
+      group: 'billing-service',
+      instance: 'billing-service-7d9f-x2k',
+    });
+    const stop = await transport.consume('scheduler.trigger-job', () => Promise.resolve());
+    try {
+      await testTool.settle(20);
+      // No timer of Node.js runs the wait: only the host of backgroundWork does.
+      assert.equal(calls, 1);
+      await backgroundWork.runDue(new Date(Date.now() + 61_000));
+      await testTool.settle(20);
+      assert.equal(calls, 2);
+    } finally {
+      await stop();
+      backgroundWork.$testReset();
+    }
+  });
 });
 
 describe('oidcClientCredentials', () => {
@@ -815,6 +844,25 @@ describe('oidcClientCredentials', () => {
       assert.ok(refused instanceof OidcTokenRefusedError);
       assert.equal(refused.params['status'], status);
     }
+  });
+
+  test('[http-t321] a discovery that is not trusted is never tried again, also with retry', async () => {
+    const fake = server();
+    fake.answer = (r) =>
+      r.url.startsWith('https://registry')
+        ? json(204, undefined)
+        : json(200, { issuer: 'https://evil.example', token_endpoint: TOKEN_URL });
+    const client = new HttpClient({
+      baseUrl: 'https://registry',
+      retry: { times: 3, delayMs: 1 },
+      tokenProvider: oidcClientCredentials({ issuer: ISSUER, clientId: 'a', clientSecret: 'b' }),
+    });
+    await assert.rejects(client.get('/x'), OidcUntrustedDiscoveryError);
+    assert.equal(fake.sent.filter((r) => r.url.includes('.well-known')).length, 1);
+    assert.equal(
+      fake.sent.some((r) => r.method === 'POST' || r.url.startsWith('https://registry')),
+      false,
+    );
   });
 
   test('[http-t156] a discovery document is trusted only with its issuer and a token endpoint on its origin', async () => {

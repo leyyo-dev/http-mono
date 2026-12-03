@@ -400,6 +400,44 @@ describe('retries', () => {
     assert.equal(fake.sent.length, 11);
   });
 
+  test('[http-t320] a 500 is InternalServerError and never tried again', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({ baseUrl: 'https://gw', retry: { times: 3, delayMs: 1 } });
+    answers(fake, [status(500), status(500), status(500)]);
+    await assert.rejects(client.get('/a'), InternalServerError);
+    assert.equal(fake.sent.length, 1);
+  });
+
+  test('[http-t316] Retry-After is waited as it is, never jittered', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    // A full jitter at its lowest would not wait at all.
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      const client = new HttpClient({
+        baseUrl: 'https://gw',
+        retry: { times: 1, delayMs: 5_000, jitter: 'full' },
+      });
+      answers(fake, [status(503, { 'retry-after': '1' })]);
+      const started = performance.now();
+      assert.equal((await client.get('/a')).status, 200);
+      assert.ok(performance.now() - started >= 950);
+      assert.equal(fake.sent.length, 2);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  test('[http-t317] a body over maxResponseBytes is never tried again', async () => {
+    const fake = FakeHttpClientProvider.create()
+      .client({ timeoutMs: 1000, maxResponseBytes: 8 })
+      .attach();
+    fake.answer = () => ({ status: 200, headers: {}, body: new Uint8Array(16) });
+    const client = new HttpClient({ baseUrl: 'https://gw', retry: { times: 3, delayMs: 1 } });
+    const failed = await testTool.rejectionOf(() => client.get('/a'));
+    assert.ok(failed instanceof HttpClientResponseTooLargeError);
+    assert.equal(fake.sent.length, 1);
+  });
+
   test('[http-t94] retry of the request wins over the client; false sends once', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
     const client = new HttpClient({ baseUrl: 'https://gw' });
@@ -1032,6 +1070,23 @@ describe('headers that cannot be sent', () => {
         client.get('/a', { headers: { 'X-User': 'a\r\nb: 1' } }),
         BadRequestError,
       );
+    }
+    assert.equal(fake.sent.length, 0);
+    assert.equal((await client.get('/a')).status, 200);
+    assert.equal(fake.sent.length, 1);
+    circuits.$testReset();
+  });
+
+  test('[http-t315] a path that would leave baseUrl never opens the circuit and is never tried again', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 100 }).attach();
+    const client = new HttpClient({
+      baseUrl: 'https://gw/orders',
+      name: 'path-circuit',
+      retry: { times: 3, delayMs: 1 },
+      circuit: { windowSize: 3, minimumCalls: 3, failureRate: 0.5, openMs: 60_000 },
+    });
+    for (const path of ['/../iam', '/%2e%2e/iam', '/a?x=1', '/a#b']) {
+      await assert.rejects(client.get(path), BadRequestError);
     }
     assert.equal(fake.sent.length, 0);
     assert.equal((await client.get('/a')).status, 200);
