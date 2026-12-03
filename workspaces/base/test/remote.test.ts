@@ -71,27 +71,41 @@ const textOf = (request: HttpClientRequest | undefined): string =>
 class OrderLockedError extends ConflictError {}
 
 class OrderDto {
-  @Field('leyyo.core.Integer') id!: number;
-  @Field('leyyo.core.PlainText') title!: string;
+  @Field('leyyo.core.Integer')
+  id!: number;
+  @Field('leyyo.core.PlainText')
+  title!: string;
 }
 
 class OrderIdDto {
-  @Path() @Field('leyyo.core.Integer') orderId!: number;
+  @Path()
+  @Field('leyyo.core.Integer')
+  orderId!: number;
 }
 
 class NewOrderDto {
-  @Field('leyyo.core.PlainText') title!: string;
-  @Header('Accept-Language') @Field('leyyo.core.PlainText | undefined') language?: string;
+  @Field('leyyo.core.PlainText')
+  title!: string;
+  @Header('Accept-Language')
+  @Field('leyyo.core.PlainText | undefined')
+  language?: string;
 }
 
 class OrderQuery extends PageQuery {
-  @Field('leyyo.core.PlainText | undefined') title?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  title?: string;
 }
 
 class AvatarDto {
-  @Path() @Field('leyyo.core.Integer') orderId!: number;
-  @Body() @Field('leyyo.core.PlainText') caption!: string;
-  @Upload() @Field('leyyo.http.HttpFile') image!: HttpFile;
+  @Path()
+  @Field('leyyo.core.Integer')
+  orderId!: number;
+  @Body()
+  @Field('leyyo.core.PlainText')
+  caption!: string;
+  @Upload()
+  @Field('leyyo.http.HttpFile')
+  image!: HttpFile;
 }
 
 @HttpApi('/orders')
@@ -229,11 +243,17 @@ describe('calls', () => {
 
   test('[http-t174] cookie fields go as one Cookie header; with a Cookie header field they are refused', async () => {
     class CartDto {
-      @Cookie('Session') @Field('leyyo.core.PlainText') session!: string;
-      @Cookie() @Field('leyyo.core.PlainText | undefined') theme?: string;
+      @Cookie('Session')
+      @Field('leyyo.core.PlainText')
+      session!: string;
+      @Cookie()
+      @Field('leyyo.core.PlainText | undefined')
+      theme?: string;
     }
     class MixedDto extends CartDto {
-      @Header('Cookie') @Field('leyyo.core.PlainText') raw!: string;
+      @Header('Cookie')
+      @Field('leyyo.core.PlainText')
+      raw!: string;
     }
     @HttpApi('/carts')
     class CartApi {
@@ -419,13 +439,18 @@ describe('route options and errors', () => {
 });
 
 class NoteDto {
-  @Field('leyyo.core.Integer') noteId!: number;
-  @Field('leyyo.core.PlainText') text!: string;
+  @Field('leyyo.core.Integer')
+  noteId!: number;
+  @Field('leyyo.core.PlainText')
+  text!: string;
 }
 
 class FeedQuery {
-  @Field('leyyo.core.PlainText | undefined') kind?: string;
-  @Header('Last-Event-ID') @Field('leyyo.core.PlainText | undefined') lastEventId?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  kind?: string;
+  @Header('Last-Event-ID')
+  @Field('leyyo.core.PlainText | undefined')
+  lastEventId?: string;
 }
 
 @HttpApi('/feeds')

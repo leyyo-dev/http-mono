@@ -44,7 +44,9 @@ class FakeProvider extends HttpClientProvider<undefined> {
 }
 
 class ItemIdDto {
-  @Path() @Field('leyyo.core.Integer') itemId!: number;
+  @Path()
+  @Field('leyyo.core.Integer')
+  itemId!: number;
 }
 
 @HttpApi('/items')

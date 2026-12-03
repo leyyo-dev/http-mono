@@ -33,18 +33,23 @@ export class OrderLockedError extends ConflictError {}
 
 @Fqn('velo.orders.OrderId')
 export class OrderIdDto {
-  @Path() @Field('leyyo.core.PlainText') orderId!: string;
+  @Path()
+  @Field('leyyo.core.PlainText')
+  orderId!: string;
 }
 
 @Fqn('velo.orders.Order')
 export class OrderDto {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('number') total!: number;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('number')
+  total!: number;
 }
 
 @Config('velo.shop.OrdersConfig', { prefix: 'ORDERS' })
 export class OrdersConfig {
-  @Field('leyyo.core.PlainText') baseUrl = 'http://localhost:7101/orders-api';
+  @Field('leyyo.core.PlainText')
+  baseUrl = 'http://localhost:7101/orders-api';
 }
 
 // leyyo-sample-start: http#2
