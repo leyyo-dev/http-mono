@@ -25,6 +25,7 @@ export { httpClients, type HttpClients } from './clients.ts';
 export { Duration, Remote, Retry, Timeout, type RemoteOptions } from './remote.ts';
 export type { RetryOptions } from './retry.ts';
 export { HttpClientAddressRefusedError } from './errors/http-client-address-refused.error.ts';
+export { HttpClientInsecureAddressError } from './errors/http-client-insecure-address.error.ts';
 export { HttpClientBodyError } from './errors/http-client-body.error.ts';
 export { HttpClientCanceledError } from './errors/http-client-canceled.error.ts';
 export { HttpClientNetworkError } from './errors/http-client-network.error.ts';

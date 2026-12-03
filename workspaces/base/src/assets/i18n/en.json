@@ -19,6 +19,7 @@
   },
   "leyyo.http.error": {
     "HttpClientAddressRefusedError": "{{host}} is not a public address ({{address}})",
+    "HttpClientInsecureAddressError": "{{host}} is not reached over https",
     "HttpClientBodyError": "{{method}} {{url}} answered a body that cannot be read",
     "HttpClientCanceledError": "{{method}} {{url}} was canceled",
     "HttpClientNetworkError": "{{method}} {{url}} could not reach the server",

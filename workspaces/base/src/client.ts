@@ -20,6 +20,7 @@ import { viaHeader } from '@leyyo/common-http';
 import type { AddressGuardOptions } from './address-guard.ts';
 import { HttpClientDefaultConfig } from './config/http-client-default.config.ts';
 import { HttpClientAddressRefusedError } from './errors/http-client-address-refused.error.ts';
+import { HttpClientInsecureAddressError } from './errors/http-client-insecure-address.error.ts';
 import { HttpClientBodyError } from './errors/http-client-body.error.ts';
 import { publicErrorGuard } from './public-error-guard.ts';
 import { HttpClientCanceledError } from './errors/http-client-canceled.error.ts';
@@ -448,19 +449,7 @@ export class HttpClient {
     }
     // Every client that leaves the machine goes over https, whatever the environment
     // (common-1660): the core decides; a plain address on loopback needs nothing.
-    transportPolicy.check({
-      kind: 'http',
-      name: config.name ?? 'main',
-      address: config.baseUrl,
-      tls: /^https:/i.test(config.baseUrl) ? 'verified' : 'none',
-      hasCredentials:
-        config.shouldSendToken !== false &&
-        (config.tokenProvider !== undefined ||
-          config.basicAuth !== undefined ||
-          config.signer !== undefined),
-      insecure: config.insecure,
-      setting: 'the baseUrl of the HttpClient (or its @RemoteService), or its insecure option',
-    });
+    this._checkTransport(config);
     checkOptions(config.timeoutMs, config.durationThreshold);
     checkMaxResponseBytes(config.maxResponseBytes);
     checkStreamIdleTimeout(config.streamIdleTimeoutMs);
@@ -894,6 +883,41 @@ export class HttpClient {
         return { durationMs, durationKind: kindOf(durationMs, threshold) };
       },
     };
+  }
+
+  /**
+   * Reports the client to the transport policy of `@leyyo/core`. With `addressGuard` the address
+   * came from a user, so a plain `http://` one off loopback is refused as the guard refuses an
+   * address (`HttpClientInsecureAddressError`, 403), not as a mistake of the code.
+   * @throws {HttpClientInsecureAddressError} With `addressGuard`, for `http://` off loopback.
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  private _checkTransport(config: ResolvedConfig): void {
+    try {
+      transportPolicy.check({
+        kind: 'http',
+        name: config.name ?? 'main',
+        address: config.baseUrl,
+        tls: /^https:/i.test(config.baseUrl) ? 'verified' : 'none',
+        hasCredentials:
+          config.shouldSendToken !== false &&
+          (config.tokenProvider !== undefined ||
+            config.basicAuth !== undefined ||
+            config.signer !== undefined),
+        insecure: config.insecure,
+        setting: 'the baseUrl of the HttpClient (or its @RemoteService), or its insecure option',
+      });
+    } catch (e) {
+      const isGuarded = config.addressGuard !== undefined && config.addressGuard !== false;
+      if (
+        isGuarded &&
+        e instanceof DeveloperError &&
+        e.params['$code'] === 'leyyo.core.transport.refused'
+      ) {
+        throw new HttpClientInsecureAddressError({ host: new URL(config.baseUrl).host });
+      }
+      throw e;
+    }
   }
 
   /** The address guard of the request, when the client has one. */

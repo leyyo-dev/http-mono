@@ -294,6 +294,11 @@ const internal = new HttpClient({ baseUrl, addressGuard: { allowHosts: ['hooks.i
   params) before anything is sent, and is never tried again: the refusal comes from the target's
   address, not from a passing failure, so another try would only be refused again. Redirects are never followed by any
   provider, so a 3xx cannot lead the request elsewhere.
+- A user's `http://` address off loopback is refused when the client is made, with
+  `HttpClientInsecureAddressError` (403, `host` in its params), not with the developer error
+  `leyyo.core.transport.refused` an unguarded client gets: the address came from a user, so the
+  route answers 403 instead of 500. `insecure: { reason }` on the client still lets plain `http://`
+  through (a webhook receiver that has no TLS).
 - `allowHosts` lets chosen host names through without the check; an IPv6 literal may be written
   with or without its brackets (`::1`, `[::1]`).
 - A guarded request never goes through a proxy: the axios provider turns off `HTTP(S)_PROXY` and its
@@ -315,6 +320,7 @@ const internal = new HttpClient({ baseUrl, addressGuard: { allowHosts: ['hooks.i
 | the signal canceled the request                                 | `HttpClientCanceledError` (no status, not a failure)       |
 | the body does not match its content type                        | `HttpClientBodyError` (502)                                |
 | `addressGuard` refused the address                              | `HttpClientAddressRefusedError` (403, never tried again)   |
+| `addressGuard` and a plain `http://` address off loopback       | `HttpClientInsecureAddressError` (403, at construction)    |
 | a path that leaves `baseUrl`, a header that cannot be sent      | `BadRequestError` (400, nothing sent, never tried again)   |
 | the library refused to build the request                        | `HttpClientRequestInvalidError` (500, never tried again)   |
 | 401 or 403 not passed on (`shouldPassAuthErrors`)               | `HttpClientUpstreamError` (502, never tried again)         |

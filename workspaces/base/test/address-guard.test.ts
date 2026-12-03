@@ -1,9 +1,14 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import type { LookupAddress } from 'node:dns';
-import { provider } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
-import { addressGuard, HttpClient, HttpClientAddressRefusedError } from '@leyyo/http';
+import { DeveloperError, provider } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import {
+  addressGuard,
+  HttpClient,
+  HttpClientAddressRefusedError,
+  HttpClientInsecureAddressError,
+} from '@leyyo/http';
 import { FakeHttpClientProvider } from '@leyyo/http/testing';
 
 afterEach(() => {
@@ -158,5 +163,19 @@ describe('addressGuard', () => {
     const error = await testTool.rejectionOf(client.get('/d'));
     assert.ok(error instanceof HttpClientAddressRefusedError);
     assert.equal(fake.sent.length, 1);
+  });
+
+  test('[http-t314] a user link over plain http is refused as the guard refuses an address, not as a developer error', () => {
+    FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+    const refused = testTool.errorOf(
+      () => new HttpClient({ baseUrl: 'http://example.com/feed', addressGuard: true }),
+    );
+    assert.ok(refused instanceof HttpClientInsecureAddressError);
+    testMatch.like(refused.params, { host: 'example.com' });
+    const unguarded = testTool.errorOf(
+      () => new HttpClient({ baseUrl: 'http://example.com/feed' }),
+    );
+    assert.ok(unguarded instanceof DeveloperError);
+    assert.ok(new HttpClient({ baseUrl: 'https://example.com/feed', addressGuard: true }));
   });
 });
