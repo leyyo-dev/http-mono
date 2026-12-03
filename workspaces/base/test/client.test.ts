@@ -825,7 +825,7 @@ describe('error answers', () => {
     assert.equal(Object.hasOwn(failed.params, 'constructor'), false);
   });
 
-  test('[http-t278] a known error is revived only with its own status; at another status it is the class of the status', async () => {
+  test('[http-t278] a known error is revived only with its own status, without the duration of the call on the wire; at another status it is the class of the status', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
     const text = '{"name":"NotFoundError","message":"no such order","params":{"orderId":7}}';
     let code = 404;
@@ -839,6 +839,9 @@ describe('error answers', () => {
     assert.ok(found instanceof NotFoundError);
     assert.equal(found.message, 'no such order');
     assert.equal(found.params['orderId'], 7);
+    // The call's duration is logged here, never passed on to this service's caller.
+    assert.equal(typeof found.params['$durationMs'], 'number');
+    testMatch.same(found.toPublicJSON().params, { orderId: 7 });
     code = 409;
     const other = await testTool.rejectionOf(() => client.get('/x'));
     assert.ok(other instanceof ConflictError);

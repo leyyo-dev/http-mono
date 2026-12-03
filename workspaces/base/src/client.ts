@@ -1456,10 +1456,12 @@ function statusError(
     const isOwnClass =
       revived.constructor !== BaseErrorClass && revived.params['$status'] === reply.status;
     if (revived instanceof StatusClass || isOwnClass) {
+      // Reserved `$` params: the log of this service has the call's duration, but an error passed
+      // on to this service's caller never carries it (`toPublicJSON` drops `$` params; nvl-t151).
       revived.params = {
         ...revived.params,
-        durationMs: params['durationMs'],
-        durationKind: params['durationKind'],
+        $durationMs: params['durationMs'],
+        $durationKind: params['durationKind'],
       };
       return revived;
     }
