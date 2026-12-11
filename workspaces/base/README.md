@@ -198,6 +198,11 @@ Only the application attaches; a second client with a taken name is
   `viaHeader` of `@leyyo/common-http`). A request waits no longer than the call's deadline (its
   `timeoutMs` is cut to the time left), and one made after the deadline passed sends nothing and
   fails with `CallDeadlineError` (504).
+- A request given no `signal` takes the signal of the call it is made in (`callSignal` of
+  `@leyyo/core`, the handler's `ctx.signal`): when the caller goes away or the call's `@Timeout`
+  passes, the request is canceled (`HttpClientCanceledError`) without the handler passing
+  `ctx.signal` on. A request's own `signal` replaces it (pass one that never aborts for work that
+  must outlive the call).
 - Answers are read by their content type: JSON parsed, text as a string, bytes otherwise; an empty
   body is `undefined`. Headers are lowercase, with `DURATION_HEADER_KEY` and
   `DURATION_KIND_HEADER_KEY` (a `DurationKind`: `expected`, `warn`, `error` against `durationThreshold`) added.

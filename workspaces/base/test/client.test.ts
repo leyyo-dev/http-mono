@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import { Readable } from 'node:stream';
 import {
   asl,
+  callSignal,
   BadGatewayError,
   BadRequestError,
   CallDeadlineError,
@@ -654,6 +655,28 @@ describe('time limits', () => {
     const pending = client.get('/a', { signal: controller.signal, timeoutMs: 1000 });
     controller.abort();
     await assert.rejects(pending, HttpClientCanceledError);
+  });
+
+  test("[http-t325] a request given no signal stops with the call's signal; its own signal wins", async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+    fake.answer = (request) =>
+      new Promise<HttpClientReply>((_resolve, reject) => {
+        request.signal?.addEventListener('abort', () => {
+          reject(new HttpClientCanceledError({ method: request.method, url: request.url }));
+        });
+      });
+    const client = new HttpClient({ baseUrl: 'https://gw' });
+    const call = new AbortController();
+    await asl.$test({ correlationId: 'call-1' }, async () => {
+      callSignal.set(call.signal);
+      const pending = client.get('/a');
+      const own = new AbortController();
+      const kept = client.get('/b', { signal: own.signal, timeoutMs: 30 });
+      call.abort();
+      await assert.rejects(pending, HttpClientCanceledError);
+      // Its own signal is not aborted: it ends at its own time limit, not with the call.
+      await assert.rejects(kept, HttpClientTimeoutError);
+    });
   });
 
   test('[http-t106] streamIdleTimeoutMs of the request, the client or the provider limits the wait for a chunk; 0 waits', async () => {

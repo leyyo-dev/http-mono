@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.51 (2026-12-11)
+
+http: a request without a signal takes the call's signal
+
 ## 2.0.50 (2026-12-03)
 
 http: a revived remote error keeps the duration of the call in reserved params, so it never travels when passed on

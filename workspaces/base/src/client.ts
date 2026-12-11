@@ -4,6 +4,7 @@ import {
   BadRequestError,
   BaseError as BaseErrorClass,
   callDeadline,
+  callSignal,
   config,
   correlation,
   DeveloperError,
@@ -263,7 +264,12 @@ export interface HttpRequestOptions {
    * without a limit.
    */
   readonly streamIdleTimeoutMs?: number;
-  /** Cancels the request; it then fails with `HttpClientCanceledError`. */
+  /**
+   * Cancels the request; it then fails with `HttpClientCanceledError`. Without it the request
+   * takes the signal of the call it is made in (`callSignal` of `@leyyo/core`, the handler's
+   * `ctx.signal`), so it stops when the caller went away or the call's `@Timeout` passed
+   * (http-324).
+   */
   readonly signal?: AbortSignal;
   readonly durationThreshold?: DurationThreshold;
   /**
@@ -564,7 +570,8 @@ export class HttpClient {
     path: string,
     options: HttpRequestOptions = {},
   ): Promise<HttpResponse<T>> {
-    return this._retried(method, path, options, () => this._requestOnce<T>(method, path, options));
+    const given = this._withCallSignal(options);
+    return this._retried(method, path, given, () => this._requestOnce<T>(method, path, given));
   }
 
   /**
@@ -585,7 +592,17 @@ export class HttpClient {
     path: string,
     options: HttpRequestOptions = {},
   ): Promise<HttpStreamResponse> {
-    return this._retried(method, path, options, () => this._streamOnce(method, path, options));
+    const given = this._withCallSignal(options);
+    return this._retried(method, path, given, () => this._streamOnce(method, path, given));
+  }
+
+  /** The options with the signal of the active call when they give none (http-324). */
+  private _withCallSignal(options: HttpRequestOptions): HttpRequestOptions {
+    if (options.signal !== undefined) {
+      return options;
+    }
+    const signal = callSignal.signal;
+    return signal === undefined ? options : { ...options, signal };
   }
 
   /** One try of `request`. */
