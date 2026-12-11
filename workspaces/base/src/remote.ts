@@ -175,7 +175,8 @@ function optionOf<O>(cls: AnyClass, member: string, def: DecoratorDef<O>): O | u
 
 /**
  * Writes a calling method for every route the class does not write itself.
- * @throws {DeveloperError} `leyyo.http.remote.no-routes`, `leyyo.http.remote.unsafe-retry`.
+ * @throws {DeveloperError} `leyyo.http.remote.no-routes`, `leyyo.http.remote.unsafe-retry`,
+ * `leyyo.http.partial-path-param` for a route whose path has a part like `:name.ext`.
  */
 function install(cls: AnyClass, options: RemoteOptions): void {
   const routes = routesOf(cls);
@@ -203,6 +204,22 @@ function install(cls: AnyClass, options: RemoteOptions): void {
         fix: `Name the service: @Remote(StockService), where @RemoteService({ baseUrl: () => config.get(XConfig).baseUrl }) export class StockService {}; or give the address: @Remote({ baseUrl: () => config.get(XConfig).baseUrl }) export class ${cls.name} extends StockApi {}.`,
       },
     );
+  }
+  for (const route of routes) {
+    if (route.partialParams.length > 0) {
+      throw new DeveloperError(
+        'leyyo.http.partial-path-param',
+        `@Remote ${cls.name}.${route.member} has a path parameter that is not a whole part of the path: ${route.partialParams.join(', ')}`,
+        {
+          target: cls.name,
+          member: route.member,
+          path: route.path,
+          parts: route.partialParams,
+          hint: 'A :param is a whole part of the path with a name of letters, digits and _; the server closes a route with :name.ext or :from-:to, so the remote could never reach it.',
+          fix: `Make each parameter a part of its own in the contract: '/files/:name' with the extension in the name, or '/range/:from/:to'.`,
+        },
+      );
+    }
   }
   remoteEndpoints.add(cls, routes, baseUrl, options.remote ?? service?.remote);
   let client: HttpClient | undefined;

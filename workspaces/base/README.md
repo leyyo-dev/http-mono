@@ -462,6 +462,9 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   both are the `retry` of `HttpClient` (see Requests): a `GET`, `PUT` or `DELETE` is tried again
   on 502, 503, 504, a timeout or a network failure. `@Retry` on a `POST` or `PATCH` is a developer
   error (`leyyo.http.remote.unsafe-retry`) unless its `methods` name it.
+- A contract route whose path has a part like `:name.ext` or `:from-:to` (`route.partialParams` of
+  `@leyyo/common-http`) is a developer error at `@Remote` (`leyyo.http.partial-path-param`): the
+  server closes such a route, so the remote could never reach it (http-t326).
 - An `@EventStream` route returns an async iterable: its events as they come, each cast to
   `@Output` (`for await (const order of orders.feed({}))`). When the connection breaks, or the
   server cannot be reached for a while, it connects again with the last event id in

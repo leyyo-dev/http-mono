@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.53 (2026-12-11)
+
+http: @Remote refuses a contract route with a partial path parameter (common-1289)
+
 ## 2.0.52 (2026-12-11)
 
 http: bounded propagated fields in tests

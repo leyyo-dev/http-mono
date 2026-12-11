@@ -345,6 +345,28 @@ describe('route options and errors', () => {
     assert.throws(() => Retry({ times: 0 }), DeveloperError);
   });
 
+  test('[http-t326] a contract route with a partial path parameter is refused by @Remote', () => {
+    @HttpApi('/files')
+    class FileApi {
+      @Get('/:name.ext')
+      byName(): Promise<void> {
+        return contract();
+      }
+    }
+    const remote = (): unknown => {
+      @Remote({ baseUrl: 'https://gw' })
+      class FileRemote extends FileApi {}
+      return FileRemote;
+    };
+    assert.throws(
+      remote,
+      testMatch.error({
+        code: 'leyyo.http.partial-path-param',
+        params: { member: 'byName', parts: [':name.ext'] },
+      }),
+    );
+  });
+
   test('[http-t179] PUT and PATCH send their body too', async () => {
     @HttpApi('/notes')
     class NoteApi {
