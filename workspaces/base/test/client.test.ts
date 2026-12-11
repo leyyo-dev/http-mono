@@ -250,7 +250,7 @@ describe('correlation header', () => {
 
 /** A propagated field, as a service declares one. */
 const tenant = defineAslRules<{ tenantId: string }>('test.http.Tenant', {
-  tenantId: { type: 'leyyo.core.PlainText', propagate: true },
+  tenantId: { type: 'leyyo.core.PlainText', propagate: true, maxLength: 64 },
 });
 
 describe('propagation', () => {
@@ -676,6 +676,14 @@ describe('time limits', () => {
       await assert.rejects(pending, HttpClientCanceledError);
       // Its own signal is not aborted: it ends at its own time limit, not with the call.
       await assert.rejects(kept, HttpClientTimeoutError);
+    });
+    // The call's deadline passed: a time limit (504), not a cancel (vs-nestjs, nvl-t548).
+    const late = new AbortController();
+    await asl.$test({ correlationId: 'call-2' }, async () => {
+      callSignal.set(late.signal);
+      const pending = client.get('/c');
+      late.abort(new CallDeadlineError({ timeoutMs: 300 }));
+      await assert.rejects(pending, HttpClientTimeoutError);
     });
   });
 

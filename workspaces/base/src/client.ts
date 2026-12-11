@@ -4,6 +4,7 @@ import {
   BadRequestError,
   BaseError as BaseErrorClass,
   callDeadline,
+  CallDeadlineError,
   callSignal,
   config,
   correlation,
@@ -596,6 +597,20 @@ export class HttpClient {
     return this._retried(method, path, given, () => this._streamOnce(method, path, given));
   }
 
+  /**
+   * Whether a failed try ran out of time rather than being canceled: its own deadline aborted and
+   * the caller did not cancel, or the signal it was given aborted because the call's deadline
+   * passed (`CallDeadlineError`, which fires at the instant the cut `timeoutMs` does). A cancel
+   * of the call's deadline is a 504 as before http-324, never a cancel (vs-nestjs, nvl-t548).
+   */
+  private _isTimeUp(e: unknown, deadline: AbortSignal, given: AbortSignal | undefined): boolean {
+    if (e instanceof HttpClientTimeoutError) {
+      return false;
+    }
+    const isDeadlineCancel = given?.aborted === true && given.reason instanceof CallDeadlineError;
+    return isDeadlineCancel || (deadline.aborted && given?.aborted !== true);
+  }
+
   /** The options with the signal of the active call when they give none (http-324). */
   private _withCallSignal(options: HttpRequestOptions): HttpRequestOptions {
     if (options.signal !== undefined) {
@@ -645,11 +660,9 @@ export class HttpClient {
       }
     } catch (e) {
       // The provider saw the deadline as a cancel; it is the time limit unless the caller canceled.
-      const isLate =
-        deadline.signal.aborted &&
-        options.signal?.aborted !== true &&
-        !(e instanceof HttpClientTimeoutError);
-      const error = isLate ? HttpClientTimeoutError.from(e, { ...call, timeoutMs }) : e;
+      const error = this._isTimeUp(e, deadline.signal, options.signal)
+        ? HttpClientTimeoutError.from(e, { ...call, timeoutMs })
+        : e;
       throw failure(error, { ...call, timeoutMs, ...measure('error') });
     } finally {
       clearTimeout(timer);
@@ -723,10 +736,9 @@ export class HttpClient {
           () => undefined,
         );
       }
-      const error =
-        isLate && options.signal?.aborted !== true && !(e instanceof HttpClientTimeoutError)
-          ? HttpClientTimeoutError.from(e, { ...call, timeoutMs })
-          : e;
+      const error = this._isTimeUp(e, deadline.signal, options.signal)
+        ? HttpClientTimeoutError.from(e, { ...call, timeoutMs })
+        : e;
       throw failure(error, { ...call, timeoutMs, ...measure('error') });
     } finally {
       clearTimeout(timer);

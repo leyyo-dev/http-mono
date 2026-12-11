@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.52 (2026-12-11)
+
+http: bounded propagated fields in tests
+
 ## 2.0.51 (2026-12-11)
 
 http: a request without a signal takes the call's signal
