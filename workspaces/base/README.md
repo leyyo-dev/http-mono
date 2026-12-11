@@ -440,8 +440,9 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   header (`name=value; ...`, values URL-encoded); a route that also has a `@Header('Cookie')`
   field is a developer error (`leyyo.http.remote.cookie-header`).
 - The answer is cast to the route's `@Output` type (`HttpList` for lists); an answer that does
-  not match is `HttpClientBodyError`. Errors are those of `HttpClient`, the `@Throws` classes
-  revived.
+  not match is `HttpClientBodyError`, whose `mismatches` param names what it broke by path and
+  type, never by value (`$.title: expected ...`, http-t327). Errors are those of `HttpClient`,
+  the `@Throws` classes revived.
 - A `@Remote` is `audience: 'internal'` by default, with or without a token: the service of a
   contract is one of the same system, so it gets the call's context and its errors are revived
   (http-t306). `@Remote({ ..., audience: 'external' })` for a contract a third party serves.

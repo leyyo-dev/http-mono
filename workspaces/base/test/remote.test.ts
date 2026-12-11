@@ -317,6 +317,18 @@ describe('route options and errors', () => {
     await assert.rejects(new OrderRemote().one({ orderId: 1 }), HttpClientBodyError);
   });
 
+  test('[http-t327] the 502 of an answer that breaks @Output names the field it broke, not its value', async () => {
+    const fake = attach();
+    // `title` renamed to `name` by the service.
+    fake.replies = [reply(200, { id: 1, name: 'secret title' })];
+    const error = await testTool.rejectionOf(new OrderRemote().one({ orderId: 1 }));
+    assert.ok(error instanceof HttpClientBodyError);
+    const mismatches = error.params['mismatches'] as string[] | undefined;
+    assert.equal(mismatches?.length, 1);
+    assert.match(mismatches[0] ?? '', /^\$\.title: expected /);
+    assert.ok(!JSON.stringify(error.params).includes('secret title'));
+  });
+
   test('[http-t178] a missing path value, retry on a POST and a class without routes are refused', async () => {
     attach();
     await assert.rejects(

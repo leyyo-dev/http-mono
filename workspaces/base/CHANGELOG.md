@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.54 (2026-12-11)
+
+http: the 502 of an answer that breaks @Output names the fields it broke (common-1730)
+
 ## 2.0.53 (2026-12-11)
 
 http: @Remote refuses a contract route with a partial path parameter (common-1289)

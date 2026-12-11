@@ -5,7 +5,9 @@ import {
   DeveloperError,
   parseInput,
   registry,
+  RuleViolationError,
   stereotypes,
+  TypeMismatchError,
   ValidationError,
   type AnyClass,
   type DecoratorDef,
@@ -629,7 +631,22 @@ function answerOf(route: HttpRoute, body: unknown, params: Record<string, string
     return parseInput(body, route.output);
   } catch (e) {
     if (e instanceof ValidationError) {
-      throw HttpClientBodyError.from(e, params);
+      // What the answer broke, by path and type name: a renamed field shows as `$.total: expected
+      // integer, got undefined` instead of a bare "Input is not valid" (common-1730). The values
+      // stay in the wrapped error.
+      const mismatches = e.items.flatMap((i) =>
+        i instanceof TypeMismatchError
+          ? [
+              `${i.path}: expected ${String(i.params['expected'])}, got ${String(i.params['actual'])}`,
+            ]
+          : i instanceof RuleViolationError
+            ? [`${i.path}: breaks ${String(i.params['rule'])}`]
+            : [],
+      );
+      throw HttpClientBodyError.from(e, {
+        ...params,
+        ...(mismatches.length === 0 ? {} : { mismatches }),
+      });
     }
     throw e;
   }
