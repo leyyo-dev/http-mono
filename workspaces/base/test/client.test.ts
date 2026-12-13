@@ -566,11 +566,35 @@ describe('retries', () => {
       await assert.rejects(client.get('/a'), NotFoundError);
     }
     answers(fake, [status(503), status(503), status(503), status(503)]);
-    // Two tries fail and open the circuit; the next try fails at once and is not tried again.
-    await assert.rejects(client.get('/a'), CircuitOpenError);
+    // Two tries fail and open the circuit; the next try meets it and is not tried again: the
+    // request answers the failure it waited for, not the circuit (nvl-t908).
+    const failed = await testTool.rejectionOf(() => client.get('/a'));
+    assert.ok(failed instanceof ServiceUnavailableError);
+    assert.ok(!(failed instanceof CircuitOpenError));
+    assert.equal(fake.sent.length, 5);
     const sent = fake.sent.length;
     await assert.rejects(client.get('/a'), CircuitOpenError);
     assert.equal(fake.sent.length, sent);
+    circuits.$testReset();
+  });
+
+  test('[http-t327] a request whose retry meets the circuit its own tries opened answers its time limit, a 504', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 20 }).attach();
+    fake.answer = () => new Promise<HttpClientReply>(() => undefined);
+    const client = new HttpClient({
+      baseUrl: 'https://gw',
+      name: 'warehouse',
+      retry: { times: 2, delayMs: 1 },
+      circuit: { windowSize: 2, minimumCalls: 2, openMs: 60_000 },
+    });
+    // Two tries run out of time and open the circuit; the third meets it.
+    const failed = await testTool.rejectionOf(() => client.get('/stock'));
+    assert.ok(failed instanceof HttpClientTimeoutError);
+    assert.equal(failed.params['$status'], 504);
+    assert.equal(fake.sent.length, 2);
+    // A request that has not waited is refused by the circuit at once.
+    await assert.rejects(client.get('/stock'), CircuitOpenError);
+    assert.equal(fake.sent.length, 2);
     circuits.$testReset();
   });
 });

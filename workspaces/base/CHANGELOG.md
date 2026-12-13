@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.55 (2026-12-13)
+
+Answer the failure a request waited for when its retry meets an open circuit (nvl-t908)
+
 ## 2.0.54 (2026-12-11)
 
 http: the 502 of an answer that breaks @Output names the fields it broke (common-1730)

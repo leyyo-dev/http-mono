@@ -69,7 +69,8 @@ export interface HttpRetry {
   mark<E extends object>(error: E, headers: Readonly<Record<string, string>>): E;
   /**
    * Runs `attempt`, and again as the options say while it fails with a retryable error; the last
-   * error is thrown.
+   * error is thrown. A try that meets an open circuit (`CircuitOpenError`) after a failed try
+   * throws that failure instead: the caller waited for it, the circuit only stopped the next try.
    * @throws {HttpClientCanceledError} the signal canceled the request while it waited.
    */
   run<R>(options: RetryOptions, call: RetryCall, attempt: () => Promise<R>): Promise<R>;
@@ -139,9 +140,29 @@ class HttpRetryImpl implements HttpRetry {
   }
 
   run<R>(options: RetryOptions, call: RetryCall, attempt: () => Promise<R>): Promise<R> {
-    return retryTool.run(() => attempt(), {
+    // A try that meets an open circuit after a real failure answers that failure: the circuit only
+    // stopped the next try, and the caller waited for the failure (a time limit is a 504, not the
+    // 503 of the circuit; nvl-t908, server-534). It is the last error; it is not tried again.
+    let failure: { readonly error: unknown } | undefined;
+    const final = new WeakSet<object>();
+    const tried = async (): Promise<R> => {
+      try {
+        return await attempt();
+      } catch (e) {
+        if (e instanceof CircuitOpenError && failure !== undefined) {
+          if (typeof failure.error === 'object' && failure.error !== null) {
+            final.add(failure.error);
+          }
+          throw failure.error;
+        }
+        failure = { error: e };
+        throw e;
+      }
+    };
+    return retryTool.run(tried, {
       ...options,
-      isRetryable: (e) => this.isRetryable(e),
+      isRetryable: (e) =>
+        !(typeof e === 'object' && e !== null && final.has(e)) && this.isRetryable(e),
       waitOf: (e) => (typeof e === 'object' && e !== null ? this._retryAfter.get(e) : undefined),
       signal: call.signal,
       aborted: () => new HttpClientCanceledError({ method: call.method, url: call.url() }),

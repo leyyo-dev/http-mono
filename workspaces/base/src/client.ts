@@ -213,7 +213,8 @@ export interface HttpClientConfig {
    * Guards the client with a circuit of `@leyyo/util-circuit`: when its requests fail too often
    * (the server not reached, no answer in time, 502, 503, 504; a 4xx never counts), the next
    * ones fail at once with `CircuitOpenError` for `openMs`, then a few trial requests close it.
-   * Each try of a retry goes through it; an open circuit is never tried again. Named after the
+   * Each try of a retry goes through it; an open circuit is never tried again, and a request whose
+   * later try meets it answers the failure of its earlier try (a time limit stays a 504). Named after the
    * client unless `name` is given; clients of one name share it.
    */
   readonly circuit?: CircuitOptions & { readonly name?: string };
