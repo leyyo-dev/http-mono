@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/http-got",
-  "version": "2.0.28",
+  "version": "2.0.29",
   "description": "The got provider of the Leyyo http-client area; the only package that installs got",
   "keywords": [
     "leyyo",
@@ -34,7 +34,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24"
@@ -65,6 +66,6 @@
     "@leyyo/http-testing": "*"
   },
   "dependencies": {
-    "got": "~16.2.0"
+    "got": "~16.3.2"
   }
 }
