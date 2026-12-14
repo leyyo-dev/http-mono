@@ -16,7 +16,10 @@ interface ServerSentEvent {
  */
 const EVENT_STREAM_MAX_EVENT_CHARS = 1_048_576;
 
-/** Reads the server-sent events of a body as they come (the `text/event-stream` format). */
+/**
+ * Reads the server-sent events of a body as they come (the `text/event-stream` format).
+ * @see HTML Living Standard (Server-Sent Events)
+ */
 export interface EventStreamReader {
   /**
    * The events of the body; comments (`: keep-alive`) are skipped, an event the body ends in the

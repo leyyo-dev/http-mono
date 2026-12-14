@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.56 (2026-12-14)
+
+Name the external standards the code follows with @see tags (common-155)
+
 ## 2.0.55 (2026-12-13)
 
 Answer the failure a request waited for when its retry meets an open circuit (nvl-t908)

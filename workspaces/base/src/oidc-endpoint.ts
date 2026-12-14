@@ -12,6 +12,7 @@ export interface OidcEndpointOptions {
   /**
    * The OpenID Connect issuer; the token endpoint is read once from
    * `{issuer}/.well-known/openid-configuration`. Not needed when `tokenUrl` is given.
+   * @see OpenID Connect Discovery 4
    */
   readonly issuer?: string;
   /** The token endpoint itself; it wins over `issuer`, nothing is discovered. */
@@ -204,6 +205,7 @@ class OidcEndpointImpl implements OidcEndpoint {
    * The token endpoint of the issuer's discovery document, once the document is trusted: its
    * `issuer` is the configured one (RFC 8414, section 3.3; a trailing `/` aside), and the endpoint
    * is on the issuer's origin or one of `tokenOrigins`, and `https` outside a local run.
+   * @see OpenID Connect Discovery 4
    * @see RFC 8414 3.3
    */
   private async _discover(issuer: string, tokenOrigins: readonly string[]): Promise<string> {
