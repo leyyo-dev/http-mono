@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/http-got",
-  "version": "2.0.29",
+  "version": "2.0.30",
   "description": "The got provider of the Leyyo http-client area; the only package that installs got",
   "keywords": [
     "leyyo",
@@ -8,6 +8,7 @@
     "http-client",
     "got",
     "experimental",
+    "node-only",
     "typescript",
     "x-be-component",
     "x-mr-child"

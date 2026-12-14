@@ -27,6 +27,7 @@
 🟩 http-client
 🟩 undici
 🟩 experimental
+🟩 node-only
 
 🟦 typescript
 
@@ -34,6 +35,8 @@
 🟥 x-mr-child
 
 Stability: experimental, no stability promise yet.
+
+Runtime: Node.js only (undici).
 
 # @leyyo/http-undici
 
