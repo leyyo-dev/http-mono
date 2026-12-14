@@ -78,6 +78,18 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Test runs are quiet: console output shows only for failing tests, and test workers write
   nothing to stdout (`vitest.setup.ts`).
 
+## Notes on the default provider (2026-12-14)
+
+- The `leyyo` runner and the applications `leyyo new` makes attach `@leyyo/http-fetch`, and it stays
+  the default (decided by the user, 2026-12-14). Node.js's `fetch` is undici, whose HTTP parser
+  (llhttp) is WebAssembly; once the first calls warm it up, V8 compiles it again with its optimizing
+  tier and keeps that code. 30 successful calls grow a process by about 55 MiB on Node 24.22 and
+  about 20 MiB on Node 26.12 (the heap 1 to 5 MiB); a provider over `node:http` about 2 to 6 MiB;
+  `--liftoff-only` about 23 MiB on Node 24 and 4 on Node 26. Every process using `fetch` or undici
+  pays it, NestJS too; it was the gap of the hung-downstream sample of leyyo/nest-vs-leyyo-mono
+  (todo server-534 of leyyo/common-mono). The `## Memory` sections of the fetch and undici READMEs
+  tell applications how to avoid it.
+
 ## Before committing
 
 `npm run check` must pass. Packages version on their own: every commit raises the version of each package it changes and leaves the others as they are. Stage the files (`git add`), then `leyyo commit "<message>"` raises the build number of the changed packages when needed (`leyyo bump minor -w <workspace>` and the like for a bigger step). The pre-commit hook (`leyyo guard`) refuses a commit that leaves a changed package at its version in `HEAD` or moves the version of a package that did not change.
