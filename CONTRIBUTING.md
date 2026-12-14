@@ -89,6 +89,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
   pays it, NestJS too; it was the gap of the hung-downstream sample of leyyo/nest-vs-leyyo-mono
   (todo server-534 of leyyo/common-mono). The `## Memory` sections of the fetch and undici READMEs
   tell applications how to avoid it.
+- Re-measured with Leyyo rows on `@leyyo/http-axios` (vs-nestjs, 2026-12-14): on the same stack
+  Leyyo uses as much memory as NestJS or less in every row (highest RSS with a time limit 172.0
+  MiB on axios, 204.1 on fetch, 182.2 NestJS; with the breaker 145.0, 171.5 and 182.2); fetch costs
+  a service that calls others 30 to 40 MiB. The user kept fetch as the default with these numbers
+  (2026-12-14).
 
 ## Before committing
 
