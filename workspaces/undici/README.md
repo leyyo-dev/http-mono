@@ -59,6 +59,6 @@ application (the running requests are cut after 5 seconds).
 
 undici parses HTTP with llhttp compiled to WebAssembly, as Node.js's `fetch` does: once the first
 calls warm the parser up, V8 compiles it again with its optimizing tier and keeps that code, about
-20 MiB of the process's memory after 30 successful calls (Node 26.12, 2026-12-14; the heap grows
-about 1 MiB). See the same section of `@leyyo/http-fetch` for `--liftoff-only` and the providers
+55 MiB of the process's memory after 30 successful calls on Node 24.22 and about 20 MiB on Node
+26.12 (2026-12-14; the heap grows 1 to 5 MiB). See the same section of `@leyyo/http-fetch` for `--liftoff-only` and the providers
 over `node:http`.
