@@ -54,3 +54,14 @@ FetchProvider.create()
 are not followed (`redirect: 'manual'`): a 3xx is the answer, so the token, the correlation id and
 the baggage never reach another host (http-t64). The time limit is an
 `AbortSignal.timeout` joined with the caller's signal. `native` is the `fetch` function.
+
+## Memory
+
+Node.js's `fetch` is undici, and undici parses HTTP with llhttp compiled to WebAssembly. Once the
+first calls warm the parser up, V8 compiles it again with its optimizing tier and keeps that code:
+measured on Node 26.12 (2026-12-14), 30 successful calls grow the process by about 20 MiB, while
+the heap grows about 1 MiB; a provider over `node:http` (`@leyyo/http-axios`, `-got`,
+`-superagent`) grows about 2 to 6 MiB. It is paid once per process, by every application that uses
+`fetch` or undici, and buys the faster parser. Where memory matters more than parsing speed, start
+Node with `--liftoff-only` (about 4 MiB then; it keeps every WebAssembly module on the baseline
+compiler, and Node does not take the flag in `NODE_OPTIONS`) or use a provider over `node:http`.
