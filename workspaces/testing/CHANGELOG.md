@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.10 (2026-12-16)
+
+got keeps an error listener on a stream body; suite checks a break before the read (http-11)
+
 ## 2.0.9 (2026-12-14)
 
 Mark the Node.js-only packages: the node-only keyword and the runtime line of the README (key.1.8)

@@ -398,6 +398,31 @@ export function httpClientSuite(
       await assert.rejects(read(), HttpClientNetworkError);
     });
 
+    test(`[http-t328] a connection that breaks before the body is read never ends the process; the read throws`, async () => {
+      const crashes: unknown[] = [];
+      const onCrash = (e: unknown): void => {
+        crashes.push(e);
+      };
+      process.on('uncaughtException', onCrash);
+      process.on('unhandledRejection', onCrash);
+      try {
+        const answer = await client.stream('GET', '/stream-break');
+        // The server breaks the connection while nothing reads the body.
+        await testTool.settle(80);
+        const read = async (): Promise<void> => {
+          for await (const chunk of answer.body) {
+            assert.ok(chunk.length > 0);
+          }
+        };
+        await assert.rejects(read(), HttpClientNetworkError);
+        await testTool.settle(10);
+        assert.equal(crashes.length, 0);
+      } finally {
+        process.off('uncaughtException', onCrash);
+        process.off('unhandledRejection', onCrash);
+      }
+    });
+
     test(`[http-t49] breaking off the loop ends the request`, async () => {
       streams.isClosed = false;
       const answer = await client.stream('GET', '/stream-endless');

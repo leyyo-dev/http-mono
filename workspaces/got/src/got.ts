@@ -136,6 +136,10 @@ export class GotProvider extends HttpClientProvider<Got> {
         signal: limit.signal,
         ...this._bodyOf(request),
       });
+      // The body is read when the caller iterates it, maybe much later or never: an error until
+      // then (a reset connection, a broken gzip), also a second one, keeps a listener and never
+      // ends the process. It stays on the stream, and the iteration throws it.
+      body.on('error', () => undefined);
       const res = await new Promise<{
         statusCode: number;
         headers: Record<string, string | string[] | undefined>;
