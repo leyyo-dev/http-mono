@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.57 (2026-12-16)
+
+README: literals for DTO classes and typescript-eslint (http-322)
+
 ## 2.0.56 (2026-12-14)
 
 Name the external standards the code follows with @see tags (common-155)

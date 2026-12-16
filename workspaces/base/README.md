@@ -435,6 +435,12 @@ export class OrderRemote extends OrderApi {
 const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an OrderDto
 ```
 
+- An input or a row the contract types as a DTO class is an object literal in the example above
+  (`orders.one({ orderId: 7 })`): it compiles, and the remote reads only its fields, but it fails
+  the typescript-eslint rule `no-unsafe-class-instance-assignment` where a project turns it on
+  ("This object literal is used where an instance of class `OrderIdDto` is expected"). Such a
+  project builds the instance field by field (`const input = new OrderIdDto(); input.orderId = 7;`),
+  or writes the contract's DTOs as interfaces (`leyyo gen` records them), which a literal fits.
 - Fields go where their sources say (`sourcesOf`): path, query, headers, a JSON body, and a
   multipart form when the input has `@Upload` fields. `@Cookie` fields go together as one `Cookie`
   header (`name=value; ...`, values URL-encoded); a route that also has a `@Header('Cookie')`
