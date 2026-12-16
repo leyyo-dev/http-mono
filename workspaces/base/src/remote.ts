@@ -3,6 +3,7 @@ import {
   builtin,
   defineHost,
   DeveloperError,
+  middlewareChains,
   parseInput,
   registry,
   RuleViolationError,
@@ -11,6 +12,7 @@ import {
   ValidationError,
   type AnyClass,
   type DecoratorDef,
+  type MiddlewareChain,
   type UniversalDecorator,
 } from '@leyyo/core';
 import {
@@ -264,6 +266,11 @@ function install(cls: AnyClass, options: RemoteOptions): void {
     // throws `leyyo.http.not-implemented`; that call goes out. Any other own method stays.
     const proto = cls.prototype as Record<string, unknown>;
     const own = Object.hasOwn(proto, route.member) ? proto[route.member] : undefined;
+    // The middleware of the `http-client` context (http-8), planned on the first call, after the
+    // application's `pipeline.use` of its start.
+    let chain: MiddlewareChain | undefined;
+    const chainOf = (): MiddlewareChain =>
+      (chain ??= middlewareChains.compile(cls, route.member, 'http-client'));
     Object.defineProperty(proto, route.member, {
       value: function (this: unknown, input?: unknown): unknown {
         if (typeof own === 'function') {
@@ -277,9 +284,13 @@ function install(cls: AnyClass, options: RemoteOptions): void {
           }
         }
         remoteEndpoints.observe(cls, route.member);
-        return route.eventStream === undefined
-          ? send(clientOf(), call, input)
-          : events(clientOf(), call, input);
+        const planned = chainOf();
+        if (route.eventStream === undefined) {
+          return planned.run(input, (ctx) => send(clientOf(), call, input, ctx?.signal));
+        }
+        return planned.middleware.length === 0
+          ? events(clientOf(), call, input)
+          : chainedEvents(planned, clientOf(), call, input);
       },
       writable: true,
       configurable: true,
@@ -299,7 +310,12 @@ interface RemoteCall {
  * Sends one call (tried again as `@Retry`, else the `retry` of `@Remote`, says) and casts the
  * answer.
  */
-async function send(client: HttpClient, call: RemoteCall, input: unknown): Promise<unknown> {
+async function send(
+  client: HttpClient,
+  call: RemoteCall,
+  input: unknown,
+  signal?: AbortSignal,
+): Promise<unknown> {
   const { route } = call;
   const { path, ...request } = requestOf(route, input);
   const options: HttpRequestOptions = {
@@ -308,10 +324,30 @@ async function send(client: HttpClient, call: RemoteCall, input: unknown): Promi
     ...(call.timeoutMs === undefined ? {} : { timeoutMs: call.timeoutMs }),
     ...(call.durationThreshold === undefined ? {} : { durationThreshold: call.durationThreshold }),
     ...(call.retry === undefined ? {} : { retry: call.retry }),
+    // The signal of the middleware's context: an interceptor that ends the call aborts it.
+    ...(signal === undefined ? {} : { signal }),
   };
   const { body } = await client.request(route.method, path, options);
   // Outside the retries: an answer that breaks the contract does not get better by asking again.
   return answerOf(route, body, { method: route.method, url: `${client.baseUrl}${path}` });
+}
+
+/**
+ * The events of an `@EventStream` route after its middleware: the enrichers and checks run before
+ * the stream opens, and the interceptors around its opening (not around every event); what the
+ * chain gives back is read as the stream.
+ * @yields {unknown} The data of each event.
+ */
+async function* chainedEvents(
+  planned: MiddlewareChain,
+  client: HttpClient,
+  call: RemoteCall,
+  input: unknown,
+): AsyncGenerator {
+  const stream = await planned.run(input, () =>
+    Promise.resolve(events(client, call, input) as AsyncIterable<unknown>),
+  );
+  yield* stream as AsyncIterable<unknown>;
 }
 
 /**

@@ -17,6 +17,9 @@ import {
   stereotypes,
   UnauthorizedError,
   defineNamespace,
+  defineCheck,
+  defineInterceptor,
+  ForbiddenError,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { retryTool } from '@leyyo/util-retry';
@@ -1014,5 +1017,59 @@ describe('remote safety', () => {
     const external = await testTool.rejectionOf(() => all(new VendorFeedRemote().orders({})));
     assert.ok(external instanceof HttpClientUpstreamError);
     testMatch.like(external.sensitive['body'], { name: locked.name });
+  });
+});
+
+describe('middleware of the http-client context', () => {
+  const steps: string[] = [];
+  const traceDef = defineInterceptor<string>({
+    fqn: 'remote-test.Trace',
+    contexts: ['http-client'],
+    repeat: 'multiple',
+  });
+  const Trace = traceDef.factory((label: string) => traceDef.decorate(label));
+  traceDef.setCallback(async (ctx, label, call) => {
+    steps.push(`> ${label} ${ctx.member} ${JSON.stringify(ctx.input)}`);
+    try {
+      return await call();
+    } catch (e) {
+      steps.push(`! ${label} ${(e as Error).name}`);
+      throw e;
+    } finally {
+      steps.push(`< ${label}`);
+    }
+  });
+  const denyDef = defineCheck({
+    fqn: 'remote-test.Deny',
+    contexts: ['http-client'],
+    failure: ForbiddenError,
+  });
+  const Deny = denyDef.factory(() => denyDef.decorate());
+  denyDef.setCallback(() => false);
+
+  @Remote({ baseUrl: 'https://gw/order-service', timeoutMs: 100 })
+  @Trace('remote')
+  class TracedOrderRemote extends OrderApi {
+    @Deny()
+    override remove(input: OrderIdDto): Promise<void> {
+      return contract(input);
+    }
+  }
+
+  test('[http-t329] the interceptors and checks of the class and the method run around a call, as of a handler', async () => {
+    const fake = attach();
+    fake.replies = [reply(200, { id: 1, title: 'a' }), reply(500)];
+    steps.length = 0;
+    const order = await new TracedOrderRemote().one({ orderId: 1 });
+    assert.equal(order.title, 'a');
+    testMatch.same(steps, ['> remote one {"orderId":1}', '< remote']);
+    steps.length = 0;
+    await assert.rejects(new TracedOrderRemote().count());
+    testMatch.same(steps, ['> remote count undefined', '! remote InternalServerError', '< remote']);
+    const sent = fake.sent.length;
+    steps.length = 0;
+    await assert.rejects(new TracedOrderRemote().remove({ orderId: 1 }), ForbiddenError);
+    assert.equal(fake.sent.length, sent);
+    testMatch.same(steps, []);
   });
 });

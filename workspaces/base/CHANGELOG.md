@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.58 (2026-12-16)
+
+Remote calls run the middleware of the http-client context (http-8)
+
 ## 2.0.57 (2026-12-16)
 
 README: literals for DTO classes and typescript-eslint (http-322)

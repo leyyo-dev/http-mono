@@ -501,6 +501,40 @@ params }`), is `HttpClientBodyError`, without connecting again.
   version is not checked.
 - A route the class really writes (not `return contract(input)`) runs as it is.
 
+### Middleware of remote calls
+
+The enrichers, checks and interceptors of the `http-client` context run around every call of an
+`@Remote` class, as around a handler (`defineEnricher`, `defineCheck`, `defineInterceptor` of
+`@leyyo/core` with `contexts: ['http-client']`): those of the application (`pipeline.use`), then
+of the class, then of the method, in a handler's order (`middlewareChains` of the core). They
+replace the request, success and error hooks of the old client:
+
+```ts
+const logCallDef = defineInterceptor({ fqn: 'shop.LogCall', contexts: ['http-client'] });
+export const LogCall = logCallDef.factory(() => logCallDef.decorate());
+logCallDef.setCallback(async (ctx, _options, call) => {
+  // before the request (ctx.member, ctx.input) ...
+  try {
+    return await call(); // ... the answer, cast to its @Output
+  } catch (e) {
+    throw e; // ... the error of the call
+  }
+});
+
+@Remote(OrderService)
+@LogCall()
+export class OrderRemote extends OrderApi {}
+```
+
+- A check that fails ends the call before anything is sent (its error is thrown).
+- An interceptor may give back another answer, or run the call again; the context's `signal`
+  goes with the request, so an interceptor that aborts the context (a timeout) cancels it.
+- The chain is planned on the first call of a method, so `pipeline.use` of the start counts;
+  a middleware of another context on a remote is `leyyo.core.middleware.wrong-context` then.
+- On an `@EventStream` route they run before the stream opens and around its opening, not
+  around each event.
+- A method without middleware runs as before, with no context made.
+
 ## Call endpoints on the hub
 
 The routes of every `@Remote` class are reported on the hub as client call endpoints (leyyo/common-mono `docs/hooks.md`, section 9): `http.endpoint-declared` at bootstrap, when the config gives their addresses (or at their first call), and `http.endpoint-observed` at the first call of each route. The target is the path the service serves, the path of `baseUrl` with the route's template (`/order-service/orders/:orderId`), so the central application matches it with the server's report; `source` is the class name, and `remote` the service it calls: the `remote` option of `@Remote({ baseUrl, remote: 'order-service' })`, else the first segment of the path of `baseUrl` (the context path of the service, its name), none without one. Calls made with a bare `HttpClient` have no template and are not reported.
