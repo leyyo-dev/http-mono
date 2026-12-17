@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.62 (2026-12-17)
+
+Give the circuit test its own id (http-t332)
+
 ## 2.0.61 (2026-12-17)
 
 bodyMediaTypes in @Remote requests (entity-37)

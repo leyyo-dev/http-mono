@@ -581,7 +581,7 @@ describe('retries', () => {
     circuits.$testReset();
   });
 
-  test('[http-t327] a request whose retry meets the circuit its own tries opened answers its time limit, a 504', async () => {
+  test('[http-t332] a request whose retry meets the circuit its own tries opened answers its time limit, a 504', async () => {
     const fake = FakeHttpClientProvider.create().client({ timeoutMs: 20 }).attach();
     fake.answer = () => new Promise<HttpClientReply>(() => undefined);
     const client = new HttpClient({
