@@ -288,7 +288,8 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
 
   /**
    * Reads a library's body whole, at most `maxResponseBytes` of the request: a body whose
-   * `Content-Length` says more fails before it is read, one that turns out longer fails at the
+   * `Content-Length` says more fails before it is read (never the answer of a `HEAD`, which has
+   * none), one that turns out longer fails at the
    * chunk that passes the limit. Then `cancel` ends the body (the connection is not read on) and
    * the read fails with `HttpClientResponseTooLargeError`; breaking off the loop ends an async
    * iterator (a `ReadableStream`, a `Readable`) by itself.
@@ -309,7 +310,8 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
         limitBytes: limit,
       });
     };
-    const length = Number(headers['content-length']);
+    // The Content-Length of a HEAD answer is that of the GET answer, with no body (RFC 9110 9.3.2).
+    const length = request.method === 'HEAD' ? NaN : Number(headers['content-length']);
     if (Number.isFinite(length) && length > limit) {
       throw tooLarge();
     }

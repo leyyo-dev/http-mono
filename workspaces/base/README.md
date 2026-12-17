@@ -150,7 +150,9 @@ Only the application attaches; a second client with a taken name is
   `DEFAULT_MAX_RESPONSE_BYTES` (10 MiB): the most bytes of
   an answer's body that are read. A body whose `Content-Length` says more, or that turns out
   longer, is not read on (the request ends) and fails with `HttpClientResponseTooLargeError`
-  (502, never tried again; http-t59, http-t317). The body of `stream` is not limited (a large download), but the body
+  (502, never tried again; http-t59, http-t317). The `Content-Length` of a `HEAD` answer is that
+  of the `GET` answer and comes without a body, so it is never held against the limit (http-t334).
+  The body of `stream` is not limited (a large download), but the body
   of its error status: at most 64 KiB of it are read, within the request's `timeoutMs`.
 - The client adds the correlation header of `@leyyo/core` (`correlation.toHeaders`: the active
   context's id under `Correlation-Id`, renamed with `CORRELATION_HEADER`, none with
@@ -448,6 +450,17 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   multipart form when the input has `@Upload` fields. `@Cookie` fields go together as one `Cookie`
   header (`name=value; ...`, values URL-encoded); a route that also has a `@Header('Cookie')`
   field is a developer error (`leyyo.http.remote.cookie-header`).
+- `@Head` and `@Options` routes (`@leyyo/common-http`) send their input in the path, the query
+  (their default, as for `@Get`) and the headers, never a body; an input with `@Body` or `@Upload`
+  fields is a developer error, never sent (`leyyo.http.remote.body-not-allowed`, http-t337). A
+  `@Head` call gives back `undefined`: its answer has no body, and a remote gives back no headers
+  of any route; a caller that needs them (`Content-Length`, `ETag`) calls `HttpClient`'s `head`
+  (http-t335). An `@Options` call gives back its body cast to `@Output` when the server sends one
+  with a content type, else `undefined` (http-t336).
+- The client does not check a body against the route's `bodyLimitBytes` (`@BodyLimit`) before
+  sending: the size of a JSON body is known only once `HttpClient` encodes it, a stream or a form
+  has none up front, and the server answers a larger one with 413, thrown like any error status
+  of the service (revived when its class is known here).
 - The answer is cast to the route's `@Output` type (`HttpList` for lists); an answer that does
   not match is `HttpClientBodyError`, whose `mismatches` param names what it broke by path and
   type, never by value (`$.title: expected ...`, http-t327). Errors are those of `HttpClient`,

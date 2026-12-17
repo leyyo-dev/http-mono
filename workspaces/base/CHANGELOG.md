@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.63 (2026-12-17)
+
+HEAD and OPTIONS calls from the remote; a HEAD over maxResponseBytes is read (http-333)
+
 ## 2.0.62 (2026-12-17)
 
 Give the circuit test its own id (http-t332)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.32 (2026-12-17)
+
+HEAD and OPTIONS calls from the remote; a HEAD over maxResponseBytes is read (http-333)
+
 ## 2.0.31 (2026-12-16)
 
 got keeps an error listener on a stream body; suite checks a break before the read (http-11)

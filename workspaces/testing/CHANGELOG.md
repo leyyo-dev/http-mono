@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.12 (2026-12-17)
+
+HEAD and OPTIONS calls from the remote; a HEAD over maxResponseBytes is read (http-333)
+
 ## 2.0.11 (2026-12-17)
 
 Drop the body of 204/304 answers in the remote client, vitestConditions

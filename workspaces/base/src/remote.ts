@@ -68,6 +68,9 @@ export interface RemoteOptions extends Omit<HttpClientConfig, 'baseUrl'> {
   readonly remote?: string;
 }
 
+/** The methods whose requests carry no body: their inputs go in the path, the query and the headers. */
+const BODILESS_METHODS: readonly string[] = ['HEAD', 'OPTIONS'];
+
 /** The context of the remote client's decorators. */
 const CONTEXTS = ['http-client'];
 
@@ -148,6 +151,9 @@ export const Retry = retryDef.factory((options: RetryOptions) => retryDef.decora
  * route method sends its request through an `HttpClient` and answers the route's `@Output` type.
  * A route of `@Version(2)` names its version in `Accept` and in the `Content-Type` of its JSON
  * body (`application/json; version=2`); version 1 names none.
+ * A `@Head` or `@Options` route sends its input in the path, the query and the headers, never a
+ * body; a `@Head` route gives back `undefined` (its answer has no body), an `@Options` route its
+ * decoded body when the server sends one with a content type, else `undefined`.
  * A route written again with `return contract(input)` (to add `@Timeout`, `@Retry`, ...) still
  * goes out; a route the class really writes runs as it is. The class is injectable.
  * ```ts
@@ -159,7 +165,8 @@ export const Retry = retryDef.factory((options: RetryOptions) => retryDef.decora
  * export class OrderRemote extends OrderApi {}
  * ```
  * @throws {DeveloperError} `leyyo.http.client.missing-base-url`, `leyyo.util.remote.not-a-service`,
- * `leyyo.http.remote.no-routes`, `leyyo.http.remote.unsafe-retry` as the class is defined.
+ * `leyyo.http.remote.no-routes`, `leyyo.http.remote.unsafe-retry` as the class is defined;
+ * `leyyo.http.remote.body-not-allowed` when a `HEAD` or `OPTIONS` call has body fields.
  */
 export const Remote = remoteDef.factory(
   (given: RemoteOptions | AnyClass): UniversalDecorator =>
@@ -328,7 +335,13 @@ async function send(
     // The signal of the middleware's context: an interceptor that ends the call aborts it.
     ...(signal === undefined ? {} : { signal }),
   };
-  const { body } = await client.request(route.method, path, options);
+  const { headers, body } = await client.request(route.method, path, options);
+  // A `HEAD` answers without a body (RFC 9110 9.3.2): its method gives back `undefined`, as the
+  // remote gives back no headers of any route; read them with `HttpClient`'s `head`. An `OPTIONS`
+  // without a content type has nothing to decode either.
+  if (route.method === 'HEAD' || (route.method === 'OPTIONS' && !('content-type' in headers))) {
+    return undefined;
+  }
   // Outside the retries: an answer that breaks the contract does not get better by asking again.
   return answerOf(route, body, { method: route.method, url: `${client.baseUrl}${path}` });
 }
@@ -468,8 +481,9 @@ function mediaHeaders(route: HttpRoute, body: unknown): Record<string, string> {
 
 /**
  * The parts of the request: every field of the input where its source says; cookie fields go
- * together as one `Cookie` header, their values URL-encoded.
- * @throws {DeveloperError} `leyyo.http.remote.missing-path-param`, `leyyo.http.remote.cookie-header`.
+ * together as one `Cookie` header, their values URL-encoded. A `HEAD` or `OPTIONS` sends no body.
+ * @throws {DeveloperError} `leyyo.http.remote.missing-path-param`, `leyyo.http.remote.cookie-header`,
+ * `leyyo.http.remote.body-not-allowed`.
  */
 function requestOf(
   route: HttpRoute,
@@ -533,6 +547,20 @@ function requestOf(
     headers['Cookie'] = cookies.join('; ');
   }
   const hasBody = Object.keys(body).length > 0 || files.length > 0;
+  if (hasBody && BODILESS_METHODS.includes(route.method)) {
+    const fields = [...Object.keys(body), ...files.map(([field]) => field)];
+    throw new DeveloperError(
+      'leyyo.http.remote.body-not-allowed',
+      `${route.method} ${route.path} sends no body, but its input has body fields: ${fields.join(', ')}`,
+      {
+        path: route.path,
+        method: route.method,
+        fields,
+        hint: `A ${route.method} request carries no body; its input goes in the path, the query and the headers.`,
+        fix: `Mark the fields with @Query (the default of ${route.method}), @Header or @Path in the input DTO, not with @Body or @Upload.`,
+      },
+    );
+  }
   return {
     path: pathOf(route, params),
     query,
@@ -544,7 +572,8 @@ function requestOf(
 /**
  * The parts of the request of an input without recorded fields (a type without a record in
  * `types.json`, or none): the path parameters taken from an object input by name, as the server
- * adds them to it; the rest of it the query for `GET` and `DELETE`, the body for the others. A
+ * adds them to it; the rest of it the query for `GET`, `HEAD`, `DELETE` and `OPTIONS`, the body for
+ * the others. A
  * value that is not an object goes to the body as it is, never to the query.
  * @throws {DeveloperError} `leyyo.http.remote.missing-path-param`.
  */

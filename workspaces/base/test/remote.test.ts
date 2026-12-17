@@ -32,12 +32,14 @@ import {
   Delete,
   EventStream,
   Get,
+  Head,
   Header,
   HttpApi,
   HttpList,
   PageQuery,
   Patch,
   RouteDoc,
+  Options,
   Path,
   Post,
   Put,
@@ -287,6 +289,107 @@ describe('calls', () => {
         code: 'leyyo.http.remote.cookie-header',
       }),
     );
+  });
+});
+
+describe('HEAD and OPTIONS routes', () => {
+  class FileQuery {
+    @Path()
+    @Field('leyyo.core.PlainText')
+    name!: string;
+    @Field('leyyo.core.PlainText | undefined')
+    revision?: string;
+    @Header('If-None-Match')
+    @Field('leyyo.core.PlainText | undefined')
+    tag?: string;
+  }
+
+  class FileBodyDto {
+    @Path()
+    @Field('leyyo.core.PlainText')
+    name!: string;
+    @Body()
+    @Field('leyyo.core.PlainText')
+    note!: string;
+  }
+
+  class FileOptionsDto {
+    @Field('leyyo.core.PlainText')
+    kind!: string;
+  }
+
+  @HttpApi('/files')
+  class FileApi {
+    @Head('/:name')
+    @Input(FileQuery)
+    exists(input: FileQuery): Promise<void> {
+      return contract(input);
+    }
+
+    @Head('/:name/noted')
+    @Input(FileBodyDto)
+    noted(input: FileBodyDto): Promise<void> {
+      return contract(input);
+    }
+
+    @Options('/:name')
+    @Input(FileQuery)
+    @Output(FileOptionsDto)
+    options(input: FileQuery): Promise<FileOptionsDto | undefined> {
+      return contract(input);
+    }
+  }
+
+  @Remote({ baseUrl: 'https://gw/file-service', timeoutMs: 100 })
+  class FileRemote extends FileApi {}
+
+  test('[http-t335] a HEAD call sends its input in the path, the query and the headers, never a body, and gives back undefined', async () => {
+    const fake = attach();
+    fake.replies = [
+      { status: 200, headers: { 'content-length': '2048', etag: '"r1"' }, body: new Uint8Array() },
+    ];
+    const call: Promise<unknown> = new FileRemote().exists({
+      name: 'a.txt',
+      revision: '3',
+      tag: '"r0"',
+    });
+    const result = await call;
+    assert.equal(result, undefined);
+    testMatch.like(fake.sent[0], {
+      method: 'HEAD',
+      url: 'https://gw/file-service/files/a.txt?revision=3',
+    });
+    assert.equal(fake.sent[0]?.headers['if-none-match'], '"r0"');
+    assert.equal(fake.sent[0].body, undefined);
+  });
+
+  test('[http-t336] an OPTIONS call sends no body; its answer is decoded with a content type, else undefined', async () => {
+    const fake = attach();
+    fake.replies = [
+      reply(200, { kind: 'text' }),
+      { status: 200, headers: { allow: 'GET, HEAD' }, body: ENCODER.encode('GET, HEAD') },
+      reply(204),
+    ];
+    const remote = new FileRemote();
+    const decoded = await remote.options({ name: 'a.txt', revision: '3' });
+    assert.ok(decoded instanceof FileOptionsDto);
+    testMatch.same(decoded, { kind: 'text' });
+    testMatch.like(fake.sent[0], {
+      method: 'OPTIONS',
+      url: 'https://gw/file-service/files/a.txt?revision=3',
+    });
+    assert.equal(fake.sent[0]?.body, undefined);
+    assert.equal(await remote.options({ name: 'a.txt' }), undefined);
+    assert.equal(await remote.options({ name: 'a.txt' }), undefined);
+  });
+
+  test('[http-t337] a HEAD call whose input has body fields is a developer error, never sent', async () => {
+    const fake = attach();
+    await assert.rejects(
+      new FileRemote().noted({ name: 'a.txt', note: 'x' }),
+      testMatch.error({ code: 'leyyo.http.remote.body-not-allowed' }),
+    );
+    assert.equal(fake.sent.length, 0);
   });
 });
 

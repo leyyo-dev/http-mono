@@ -95,7 +95,9 @@ export class GotProvider extends HttpClientProvider<Got> {
       void pending.on('downloadProgress', (progress: { transferred: number; total?: number }) => {
         if (
           !over.signal.aborted &&
-          (progress.transferred > limit || (progress.total ?? 0) > limit)
+          // The total of a HEAD is the Content-Length of the GET answer; it has no body.
+          (progress.transferred > limit ||
+            (request.method !== 'HEAD' && (progress.total ?? 0) > limit))
         ) {
           over.abort();
         }

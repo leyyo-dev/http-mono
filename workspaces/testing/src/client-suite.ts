@@ -159,9 +159,12 @@ async function answer(request: IncomingMessage, response: ServerResponse): Promi
       return;
     }
     case '/api/large':
-      // 2 KiB, with its Content-Length.
-      response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
-      response.end(Buffer.alloc(2048, 1));
+      // 2 KiB, with its Content-Length; a HEAD gets the Content-Length without the body.
+      response.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': 2048,
+      });
+      response.end(request.method === 'HEAD' ? undefined : Buffer.alloc(2048, 1));
       return;
     case '/api/large-endless': {
       // Chunks without a Content-Length, without an end.
@@ -563,6 +566,13 @@ export function httpClientSuite(
         $internal: { url: `${origin}/api/large` },
         limitBytes: 1024,
       });
+    });
+
+    test(`[http-t334] a HEAD whose Content-Length is over maxResponseBytes is read: it has no body`, async () => {
+      const res = await client.head('/large', { maxResponseBytes: 1024 });
+      assert.equal(res.status, 200);
+      assert.equal(res.body, undefined);
+      assert.equal(res.headers['content-length'], '2048');
     });
 
     test(`[http-t60] a body without a Content-Length and without an end is cut at the limit`, async () => {
