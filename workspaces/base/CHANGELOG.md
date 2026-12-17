@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.64 (2026-12-18)
+
+Give back an error status with its body on request (http-10)
+
 ## 2.0.63 (2026-12-17)
 
 HEAD and OPTIONS calls from the remote; a HEAD over maxResponseBytes is read (http-333)

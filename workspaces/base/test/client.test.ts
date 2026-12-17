@@ -951,6 +951,78 @@ describe('error answers', () => {
   });
 });
 
+describe('error statuses given back (http-10)', () => {
+  const json = (code: number, value: unknown): HttpClientReply => ({
+    status: code,
+    headers: { 'content-type': 'application/json' },
+    body: new TextEncoder().encode(JSON.stringify(value)),
+  });
+
+  test('[http-t338] shouldReturnErrorStatus gives back an error status with its body; without it the error is thrown', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+    const answer = { code: 'DuplicatedKeyException', detail: 'key exists' };
+    fake.answer = () => json(409, answer);
+    const raw = new HttpClient({ baseUrl: 'https://db', shouldReturnErrorStatus: true });
+    const reply = await raw.post('/command', { q: 'create' });
+    assert.equal(reply.status, 409);
+    testMatch.same(reply.body, answer);
+    assert.equal(typeof reply.headers[DURATION_HEADER_KEY], 'string');
+    // A request may turn it off, and a client without it throws.
+    await assert.rejects(raw.get('/x', { shouldReturnErrorStatus: false }), ConflictError);
+    const plain = new HttpClient({ baseUrl: 'https://db' });
+    await assert.rejects(plain.get('/x'), ConflictError);
+    testMatch.like(await plain.get('/x', { shouldReturnErrorStatus: true }), { status: 409 });
+    // A 401 is given back as it is too, never as HttpClientUpstreamError.
+    fake.answer = () => ({
+      status: 401,
+      headers: { 'content-type': 'text/plain' },
+      body: new TextEncoder().encode('no'),
+    });
+    testMatch.like(await raw.get('/x'), { status: 401, body: 'no' });
+    // A body that cannot be decoded is given as its bytes.
+    fake.answer = () => ({
+      status: 500,
+      headers: { 'content-type': 'application/json' },
+      body: new TextEncoder().encode('{nope'),
+    });
+    const broken = await raw.get('/x');
+    assert.ok(broken.body instanceof Uint8Array);
+  });
+
+  test('[http-t339] a 503 given back is tried again first; a failure without an answer still throws', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+    let calls = 0;
+    fake.answer = () => {
+      calls++;
+      return json(503, { tries: calls });
+    };
+    const raw = new HttpClient({
+      baseUrl: 'https://db',
+      shouldReturnErrorStatus: true,
+      retry: { times: 2, delayMs: 1 },
+    });
+    const reply = await raw.get('/x');
+    assert.equal(calls, 3);
+    testMatch.same({ status: reply.status, body: reply.body }, { status: 503, body: { tries: 3 } });
+    fake.answer = () => Promise.reject(new TypeError('socket hang up'));
+    await assert.rejects(raw.get('/x', { retry: false }), HttpClientNetworkError);
+  });
+
+  test('[http-t340] stream gives back an error status with its body as one chunk', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+    fake.answer = () => json(400, { error: 'bad query' });
+    const raw = new HttpClient({ baseUrl: 'https://db', shouldReturnErrorStatus: true });
+    const reply = await raw.stream('GET', '/x');
+    assert.equal(reply.status, 400);
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of reply.body) {
+      chunks.push(chunk);
+    }
+    assert.equal(chunks.length, 1);
+    testMatch.same(JSON.parse(new TextDecoder().decode(chunks[0])), { error: 'bad query' });
+  });
+});
+
 describe('shutdown', () => {
   test('[http-t112] a provider that fails to close is a warning with its name; the shutdown hook still ends', async () => {
     const fake = FakeHttpClientProvider.create('outbound').client({ timeoutMs: 1000 }).attach();

@@ -4,6 +4,8 @@ export interface ChunkReader {
   readAll(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>): Promise<Uint8Array>;
   /** The chunks as one array of bytes; `size` is their length together. */
   join(chunks: readonly Uint8Array[], size: number): Uint8Array;
+  /** A body of one chunk, read as it comes: the body of an error status `stream` gives back. */
+  once(chunk: Uint8Array): AsyncIterable<Uint8Array>;
 }
 
 class ChunkReaderImpl implements ChunkReader {
@@ -25,6 +27,10 @@ class ChunkReaderImpl implements ChunkReader {
       at += chunk.length;
     }
     return whole;
+  }
+
+  once(chunk: Uint8Array): AsyncIterable<Uint8Array> {
+    return ReadableStream.from(chunk.byteLength > 0 ? [chunk] : []);
   }
 }
 

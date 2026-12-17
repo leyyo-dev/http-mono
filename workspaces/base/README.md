@@ -334,6 +334,16 @@ const internal = new HttpClient({ baseUrl, addressGuard: { allowHosts: ['hooks.i
 
 None of the last three counts toward the circuit.
 
+`shouldReturnErrorStatus` (of the client or of one request) gives back an answer of an error
+status as an `HttpResponse`, its body decoded as for a success (its bytes when it cannot be
+decoded), instead of throwing the error of the table: for a driver that maps the target's own
+error answers, such as a database's error codes in its body (http-10, http-t338). It is the one
+place where the caller reads the status itself. A 502, 503 or 504 is still tried again as `retry`
+says and counted by the circuit, and the answer of the last try is given back (http-t339); a 401
+or 403 comes back as it is. A failure without an answer (a timeout, the network, a cancel, a body
+over `maxResponseBytes`, an open circuit) still throws. `stream` gives back the body of an error
+status (at most 64 KiB of it) as one chunk (http-t340).
+
 A known error is revived only by an `internal` client, and only when its class has the status of
 the answer: an HTTP class of that status, or an own class whose status is that one
 (`ValidationError` with its items on 422). A known class answered with another status (a

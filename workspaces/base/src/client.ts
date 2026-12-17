@@ -204,6 +204,15 @@ export interface HttpClientConfig {
   /** Thresholds of every request of this client; the provider's by default. */
   readonly durationThreshold?: DurationThreshold;
   /**
+   * Gives back an answer of an error status (400 or more) with its body, as `HttpResponse`,
+   * instead of throwing its `HttpError`: for a driver that maps the target's own error answers (a
+   * database's error codes in its body) rather than the status (http-10). A 502, 503 or 504 is
+   * still tried again as `retry` says and counts toward the circuit; the answer of the last try is
+   * given back. Failures without an answer (timeouts, the network, a cancel, a body too large)
+   * still throw. `false` by default; a request may give its own.
+   */
+  readonly shouldReturnErrorStatus?: boolean;
+  /**
    * Tries every request of the methods it names again (`GET`, `HEAD`, `PUT`, `DELETE`, `OPTIONS`
    * by default) when the server could not be reached, did not answer in time, or answered 502,
    * 503 or 504: `retry: { times: 2 }`. Requests of other methods go once; a request may give its
@@ -281,6 +290,11 @@ export interface HttpRequestOptions {
    */
   readonly shouldSendToken?: boolean;
   /**
+   * Gives back an answer of an error status with its body instead of throwing its error, over
+   * the client's `shouldReturnErrorStatus`.
+   */
+  readonly shouldReturnErrorStatus?: boolean;
+  /**
    * How this request is tried again, over the client's `retry`; `false` sends it once. Its
    * methods must hold the request's method (`GET`, `HEAD`, `PUT`, `DELETE`, `OPTIONS` by
    * default). A request whose body is a stream is never sent again.
@@ -291,7 +305,10 @@ export interface HttpRequestOptions {
 /** Options of a request without a body. */
 export type HttpBodilessOptions = Omit<HttpRequestOptions, 'body'>;
 
-/** A successful answer (status below 400). */
+/**
+ * A successful answer (status below 400); with `shouldReturnErrorStatus`, also an answer of an
+ * error status.
+ */
 export interface HttpResponse<T = unknown> {
   readonly status: number;
   /**
@@ -304,7 +321,10 @@ export interface HttpResponse<T = unknown> {
   readonly body: T;
 }
 
-/** An answer read as it comes (`HttpClient.stream`); its status is below 400. */
+/**
+ * An answer read as it comes (`HttpClient.stream`); its status is below 400, or, with
+ * `shouldReturnErrorStatus`, an error status whose body (at most 64 KiB of it) comes as one chunk.
+ */
 export interface HttpStreamResponse {
   readonly status: number;
   /** Header names in lowercase, with the duration until the headers came. */
@@ -331,6 +351,13 @@ function reservedHeaders(): string[] {
 }
 
 const DECODER = new TextDecoder('utf-8', { fatal: true });
+
+/**
+ * The answers of error statuses by the error thrown for them, for `shouldReturnErrorStatus`: the
+ * error goes through the retry and the circuit as any other, and the request gives back the
+ * answer of the one that is thrown last (http-10).
+ */
+const errorReplies = new WeakMap<object, HttpResponse | HttpStreamResponse>();
 const ENCODER = new TextEncoder();
 
 /**
@@ -574,7 +601,10 @@ export class HttpClient {
     options: HttpRequestOptions = {},
   ): Promise<HttpResponse<T>> {
     const given = this._withCallSignal(options);
-    return this._retried(method, path, given, () => this._requestOnce<T>(method, path, given));
+    return this._returned(
+      given,
+      this._retried(method, path, given, () => this._requestOnce<T>(method, path, given)),
+    );
   }
 
   /**
@@ -596,7 +626,29 @@ export class HttpClient {
     options: HttpRequestOptions = {},
   ): Promise<HttpStreamResponse> {
     const given = this._withCallSignal(options);
-    return this._retried(method, path, given, () => this._streamOnce(method, path, given));
+    return this._returned(
+      given,
+      this._retried(method, path, given, () => this._streamOnce(method, path, given)),
+    );
+  }
+
+  /**
+   * The answer of a request; with `shouldReturnErrorStatus`, the answer of an error status that
+   * its error was thrown with (http-10).
+   */
+  private async _returned<R>(options: HttpRequestOptions, answer: Promise<R>): Promise<R> {
+    if (!(options.shouldReturnErrorStatus ?? this._config.shouldReturnErrorStatus ?? false)) {
+      return answer;
+    }
+    try {
+      return await answer;
+    } catch (e) {
+      const reply = typeof e === 'object' && e !== null ? errorReplies.get(e) : undefined;
+      if (reply === undefined) {
+        throw e;
+      }
+      return reply as R;
+    }
   }
 
   /**
@@ -669,21 +721,27 @@ export class HttpClient {
       clearTimeout(timer);
     }
     const duration = measure(String(reply.status));
-    if (reply.status >= 400) {
-      throw httpRetry.mark(
-        statusError(this, reply, { ...call, status: reply.status, ...duration }),
-        reply.headers,
-      );
-    }
-    return {
-      status: reply.status,
-      headers: {
-        ...reply.headers,
-        [DURATION_HEADER_KEY]: String(duration.durationMs),
-        [DURATION_KIND_HEADER_KEY]: duration.durationKind,
-      },
-      body: decodeBody(method, reply, { ...call, status: reply.status, ...duration }) as T,
+    const headers = {
+      ...reply.headers,
+      [DURATION_HEADER_KEY]: String(duration.durationMs),
+      [DURATION_KIND_HEADER_KEY]: duration.durationKind,
     };
+    const params = { ...call, status: reply.status, ...duration };
+    if (reply.status >= 400) {
+      const error = httpRetry.mark(statusError(this, reply, params), reply.headers);
+      if (options.shouldReturnErrorStatus ?? this._config.shouldReturnErrorStatus ?? false) {
+        // A body that cannot be decoded is given as its bytes: the caller reads the answer.
+        let body: unknown;
+        try {
+          body = decodeBody(method, reply, params);
+        } catch {
+          body = reply.body;
+        }
+        errorReplies.set(error, { status: reply.status, headers, body });
+      }
+      throw error;
+    }
+    return { status: reply.status, headers, body: decodeBody(method, reply, params) as T };
   }
 
   /** One try of `stream`. */
@@ -749,10 +807,22 @@ export class HttpClient {
       const body = await errorBodyOf(reply.body, request.timeoutMs, () => {
         ended.abort();
       });
-      throw httpRetry.mark(
+      const error = httpRetry.mark(
         statusError(this, { ...reply, body }, { ...call, status: reply.status, ...duration }),
         reply.headers,
       );
+      if (options.shouldReturnErrorStatus ?? this._config.shouldReturnErrorStatus ?? false) {
+        errorReplies.set(error, {
+          status: reply.status,
+          headers: {
+            ...reply.headers,
+            [DURATION_HEADER_KEY]: String(duration.durationMs),
+            [DURATION_KIND_HEADER_KEY]: duration.durationKind,
+          },
+          body: chunkReader.once(body),
+        } satisfies HttpStreamResponse);
+      }
+      throw error;
     }
     const body = idleLimited(
       reply.body,
