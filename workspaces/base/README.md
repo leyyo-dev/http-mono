@@ -207,7 +207,7 @@ Only the application attaches; a second client with a taken name is
   body is `undefined`. Headers are lowercase, with `DURATION_HEADER_KEY` and
   `DURATION_KIND_HEADER_KEY` (a `DurationKind`: `expected`, `warn`, `error` against `durationThreshold`) added.
   `durationThreshold` writes no log: it sets these two headers and the `durationMs` and
-  `durationKind` params of an error, and nothing more; log a slow answer from the header where
+  `durationKind` of an error (under `$internal`), and nothing more; log a slow answer from the header where
   needed.
 - `HttpClientDefaultConfig` (`HTTP_CLIENT_*`) gives these defaults from the environment, as the
   last level after the request, the client and the provider; a value in code always wins, and an
@@ -356,8 +356,11 @@ revived only for an `internal` client, only as a class known here with a 4xx or 
 on this side, never a failure of the server, so it is never tried again and never opens the
 circuit (http-t292).
 
-Params carry `method`, `url` (without the query), `status`, `durationMs` and `durationKind`; the
-body of an error answer goes to `sensitive`.
+Params carry `method` and `status`; the `url` (without the query), `durationMs` and
+`durationKind` go under `$internal` of `@leyyo/core`, also on an error revived from the remote's
+answer: this service's log shows them as params, and an error a handler passes on never tells its
+caller the address it called or how long the call took (http-323, http-t278). The body of an
+error answer goes to `sensitive`.
 
 ## Writing a provider
 

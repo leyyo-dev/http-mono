@@ -1,3 +1,4 @@
+import { callParams } from './call-params.ts';
 import { HttpClientResponseTooLargeError } from './errors/http-client-response-too-large.error.ts';
 
 /** One server-sent event as a client reads it. */
@@ -45,7 +46,9 @@ class EventStreamReaderImpl implements EventStreamReader {
   ): AsyncGenerator<ServerSentEvent> {
     const decoder = new TextDecoder('utf-8');
     const tooLarge = (): HttpClientResponseTooLargeError =>
-      new HttpClientResponseTooLargeError({ ...params, limitBytes: EVENT_STREAM_MAX_EVENT_CHARS });
+      new HttpClientResponseTooLargeError(
+        callParams.of({ ...params, limitBytes: EVENT_STREAM_MAX_EVENT_CHARS }),
+      );
     // The start of a line whose end has not come yet, in pieces: joined only once it ends, so a
     // long line that comes in many chunks is neither copied nor searched again with each chunk.
     let pending: string[] = [];

@@ -1,6 +1,7 @@
 import type { LookupFunction } from 'node:net';
 import { Readable } from 'node:stream';
 import { DeveloperError, logger, provider, Provider, ProviderSetup } from '@leyyo/core';
+import { callParams } from './call-params.ts';
 import { addressGuard, type AddressGuardOptions } from './address-guard.ts';
 import { chunkReader } from './chunk-reader.ts';
 import { HttpClientAddressRefusedError } from './errors/http-client-address-refused.error.ts';
@@ -227,10 +228,13 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
           return e;
         }
         if (request.signal?.aborted === true) {
-          return HttpClientCanceledError.from(e, params);
+          return HttpClientCanceledError.from(e, callParams.of(params));
         }
         if (limit.signal.aborted) {
-          return HttpClientTimeoutError.from(e, { ...params, timeoutMs: request.timeoutMs });
+          return HttpClientTimeoutError.from(
+            e,
+            callParams.of({ ...params, timeoutMs: request.timeoutMs }),
+          );
         }
         return fallback(e);
       },
@@ -390,15 +394,18 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
     }
     const params = { method: request.method, url: request.url.split('?')[0] };
     if (kind.isCanceled === true || request.signal?.aborted === true) {
-      return HttpClientCanceledError.from(e, params);
+      return HttpClientCanceledError.from(e, callParams.of(params));
     }
     if (kind.isTimeout) {
-      return HttpClientTimeoutError.from(e, { ...params, timeoutMs: request.timeoutMs });
+      return HttpClientTimeoutError.from(
+        e,
+        callParams.of({ ...params, timeoutMs: request.timeoutMs }),
+      );
     }
     if (isLocalFailure(e)) {
-      return HttpClientRequestInvalidError.from(e, params);
+      return HttpClientRequestInvalidError.from(e, callParams.of(params));
     }
-    return HttpClientNetworkError.from(e, params);
+    return HttpClientNetworkError.from(e, callParams.of(params));
   }
 
   /**

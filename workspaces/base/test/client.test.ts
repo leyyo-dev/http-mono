@@ -158,8 +158,7 @@ describe('requests', () => {
     assert.ok(error instanceof HttpClientNetworkError);
     testMatch.like(error.params, {
       method: 'POST',
-      url: 'https://gw/a',
-      durationKind: 'expected',
+      $internal: { url: 'https://gw/a', durationKind: 'expected' },
     });
   });
 
@@ -181,11 +180,15 @@ describe('requests', () => {
     const query = { token: 's3cret' };
     fake.answer = () => Promise.resolve({ status: 404, headers: {}, body: new Uint8Array() });
     const missing: unknown = await testTool.rejectionOf(client.get('/a', { query }));
-    assert.equal((missing as HttpClientNetworkError).params['url'], 'https://gw/a');
+    testMatch.like((missing as HttpClientNetworkError).params, {
+      $internal: { url: 'https://gw/a' },
+    });
     fake.answer = (r) => Promise.reject(new HttpClientNetworkError({ method: 'GET', url: r.url }));
     const failed: unknown = await testTool.rejectionOf(client.get('/a', { query }));
     assert.equal(fake.sent[1]?.url, 'https://gw/a?token=s3cret');
-    assert.equal((failed as HttpClientNetworkError).params['url'], 'https://gw/a');
+    testMatch.like((failed as HttpClientNetworkError).params, {
+      $internal: { url: 'https://gw/a' },
+    });
   });
 
   test('[http-t82] a bigint of a JSON body goes as its decimal text, a date as ISO 8601', async () => {
@@ -611,8 +614,8 @@ describe('response size', () => {
     assert.ok(failed instanceof HttpClientResponseTooLargeError);
     testMatch.like(failed.params, {
       method: 'GET',
-      url: 'https://a/x',
       limitBytes: 8,
+      $internal: { url: 'https://a/x' },
     });
     const client = new HttpClient({ baseUrl: 'https://a', maxResponseBytes: 16 });
     assert.equal((await client.get('/x')).status, 200);
@@ -660,7 +663,11 @@ describe('time limits', () => {
       new HttpClient({ baseUrl: 'https://gw' }).get('/b', { timeoutMs: 30 }),
     );
     assert.ok(failed instanceof HttpClientTimeoutError);
-    testMatch.like(failed.params, { method: 'GET', url: 'https://gw/b', timeoutMs: 30 });
+    testMatch.like(failed.params, {
+      method: 'GET',
+      timeoutMs: 30,
+      $internal: { url: 'https://gw/b' },
+    });
     assert.ok(performance.now() - started < 1000);
   });
 
@@ -738,7 +745,11 @@ describe('time limits', () => {
       read(new HttpClient({ baseUrl: 'https://gw' })),
     );
     assert.ok(failed instanceof HttpClientTimeoutError);
-    testMatch.like(failed.params, { method: 'GET', url: 'https://gw/a', timeoutMs: 30 });
+    testMatch.like(failed.params, {
+      method: 'GET',
+      timeoutMs: 30,
+      $internal: { url: 'https://gw/a' },
+    });
     const patient = new HttpClient({ baseUrl: 'https://gw', streamIdleTimeoutMs: 0 });
     assert.equal(await read(patient), 'ab');
     await assert.rejects(read(patient, 50), HttpClientTimeoutError);
@@ -851,7 +862,11 @@ describe('time limits', () => {
       new HttpClient({ baseUrl: 'https://a' }).stream('GET', '/x', { timeoutMs: 30 }),
     );
     assert.ok(failed instanceof HttpClientTimeoutError);
-    testMatch.like(failed.params, { method: 'GET', url: 'https://a/x', timeoutMs: 30 });
+    testMatch.like(failed.params, {
+      method: 'GET',
+      timeoutMs: 30,
+      $internal: { url: 'https://a/x' },
+    });
     assert.ok(performance.now() - started < 90);
     assert.equal(seen?.signal?.aborted, true);
     await vi.waitFor(() => {
@@ -894,8 +909,10 @@ describe('error answers', () => {
     assert.ok(found instanceof NotFoundError);
     assert.equal(found.message, 'no such order');
     assert.equal(found.params['orderId'], 7);
-    // The call's duration is logged here, never passed on to this service's caller.
-    assert.equal(typeof found.params['$durationMs'], 'number');
+    // The call's address and duration are logged here, never passed on to this service's caller.
+    const internal = found.params['$internal'] as Record<string, unknown>;
+    assert.equal(internal['url'], 'https://a/x');
+    assert.equal(typeof internal['durationMs'], 'number');
     testMatch.same(found.toPublicJSON().params, { orderId: 7 });
     code = 409;
     const other = await testTool.rejectionOf(() => client.get('/x'));
@@ -926,7 +943,7 @@ describe('error answers', () => {
       code = 404;
       const failed = await testTool.rejectionOf(() => client.get('/x'));
       assert.ok(failed instanceof NotFoundError);
-      assert.equal(failed.params['durationKind'], 'error');
+      testMatch.like(failed.params, { $internal: { durationKind: 'error' } });
       assert.equal(lines.length, 0);
     } finally {
       logger.$testReset();

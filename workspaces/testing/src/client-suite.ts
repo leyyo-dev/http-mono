@@ -483,8 +483,11 @@ export function httpClientSuite(
       const error: unknown = await testTool.rejectionOf(client.get('/missing'));
       assert.ok(error instanceof NotFoundError);
       const { params, sensitive } = error;
-      testMatch.like(params, { method: 'GET', url: `${origin}/api/missing`, status: 404 });
-      assert.equal(params['durationKind'], 'expected');
+      testMatch.like(params, {
+        method: 'GET',
+        status: 404,
+        $internal: { url: `${origin}/api/missing`, durationKind: 'expected' },
+      });
       assert.equal(sensitive['body'], 'no such order');
     });
 
@@ -502,7 +505,7 @@ export function httpClientSuite(
       assert.ok(error instanceof HttpClientTimeoutError);
       testMatch.like(error.params, {
         method: 'GET',
-        url: `${origin}/api/slow`,
+        $internal: { url: `${origin}/api/slow` },
         timeoutMs: 30,
       });
     });
@@ -557,7 +560,7 @@ export function httpClientSuite(
       assert.ok(failed instanceof HttpClientResponseTooLargeError);
       testMatch.like(failed.params, {
         method: 'GET',
-        url: `${origin}/api/large`,
+        $internal: { url: `${origin}/api/large` },
         limitBytes: 1024,
       });
     });
@@ -590,7 +593,11 @@ export function httpClientSuite(
       const started = performance.now();
       const failed = await testTool.rejectionOf(() => client.get('/drip', { timeoutMs: 200 }));
       assert.ok(failed instanceof HttpClientTimeoutError);
-      testMatch.like(failed.params, { method: 'GET', url: `${origin}/api/drip`, timeoutMs: 200 });
+      testMatch.like(failed.params, {
+        method: 'GET',
+        timeoutMs: 200,
+        $internal: { url: `${origin}/api/drip` },
+      });
       assert.ok(performance.now() - started < 1000);
     });
 
@@ -606,7 +613,7 @@ export function httpClientSuite(
       assert.ok(failed instanceof HttpClientTimeoutError);
       testMatch.like(failed.params, {
         method: 'GET',
-        url: `${origin}/api/stream-silent`,
+        $internal: { url: `${origin}/api/stream-silent` },
         timeoutMs: 100,
       });
       assert.ok(chunks.length > 0);

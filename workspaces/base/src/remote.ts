@@ -24,6 +24,7 @@ import {
 } from '@leyyo/common-http';
 import { retryTool } from '@leyyo/util-retry';
 import { remoteServices } from '@leyyo/util-remote';
+import { callParams } from './call-params.ts';
 import {
   HttpClient,
   jsonOf,
@@ -640,7 +641,7 @@ function dataOf(data: string, params: Record<string, string>): unknown {
   try {
     return JSON.parse(data) as unknown;
   } catch (e) {
-    throw HttpClientBodyError.from(e, { ...params, $sensitive: { body: data } });
+    throw HttpClientBodyError.from(e, callParams.of({ ...params, $sensitive: { body: data } }));
   }
 }
 
@@ -655,7 +656,7 @@ function errorOf(client: HttpClient, data: string, params: Record<string, string
   if (publicErrorGuard.is(body)) {
     return upstreamEventError(client, body, params);
   }
-  return new HttpClientBodyError({ ...params, $sensitive: { body } });
+  return new HttpClientBodyError(callParams.of({ ...params, $sensitive: { body } }));
 }
 
 /** The answer cast to the route's `@Output` type; one that does not match is a body error. */
@@ -679,10 +680,10 @@ function answerOf(route: HttpRoute, body: unknown, params: Record<string, string
             ? [`${i.path}: breaks ${String(i.params['rule'])}`]
             : [],
       );
-      throw HttpClientBodyError.from(e, {
-        ...params,
-        ...(mismatches.length === 0 ? {} : { mismatches }),
-      });
+      throw HttpClientBodyError.from(
+        e,
+        callParams.of({ ...params, ...(mismatches.length === 0 ? {} : { mismatches }) }),
+      );
     }
     throw e;
   }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.59 (2026-12-17)
+
+Drop the body of 204/304 answers in the remote client, vitestConditions
+
 ## 2.0.58 (2026-12-16)
 
 Remote calls run the middleware of the http-client context (http-8)

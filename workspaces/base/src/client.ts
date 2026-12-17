@@ -19,6 +19,7 @@ import {
   type TransportInsecure,
 } from '@leyyo/core';
 import { viaHeader } from '@leyyo/common-http';
+import { callParams } from './call-params.ts';
 import type { AddressGuardOptions } from './address-guard.ts';
 import { HttpClientDefaultConfig } from './config/http-client-default.config.ts';
 import { HttpClientAddressRefusedError } from './errors/http-client-address-refused.error.ts';
@@ -638,7 +639,7 @@ export class HttpClient {
     const late = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
         deadline.abort();
-        reject(new HttpClientTimeoutError({ ...call, timeoutMs }));
+        reject(new HttpClientTimeoutError(callParams.of({ ...call, timeoutMs })));
       }, timeoutMs);
     });
     const request: HttpClientRequest = {
@@ -654,15 +655,14 @@ export class HttpClient {
       // A provider that reads the body whole without the limit (of another package) is held to it
       // here; the providers of Leyyo stop reading at the limit.
       if (reply.body.byteLength > (request.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES)) {
-        throw new HttpClientResponseTooLargeError({
-          ...call,
-          limitBytes: request.maxResponseBytes,
-        });
+        throw new HttpClientResponseTooLargeError(
+          callParams.of({ ...call, limitBytes: request.maxResponseBytes }),
+        );
       }
     } catch (e) {
       // The provider saw the deadline as a cancel; it is the time limit unless the caller canceled.
       const error = this._isTimeUp(e, deadline.signal, options.signal)
-        ? HttpClientTimeoutError.from(e, { ...call, timeoutMs })
+        ? HttpClientTimeoutError.from(e, callParams.of({ ...call, timeoutMs }))
         : e;
       throw failure(error, { ...call, timeoutMs, ...measure('error') });
     } finally {
@@ -719,7 +719,7 @@ export class HttpClient {
     const late = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
         deadline.abort();
-        reject(new HttpClientTimeoutError({ ...call, timeoutMs }));
+        reject(new HttpClientTimeoutError(callParams.of({ ...call, timeoutMs })));
         ended.abort();
       }, timeoutMs);
     });
@@ -738,7 +738,7 @@ export class HttpClient {
         );
       }
       const error = this._isTimeUp(e, deadline.signal, options.signal)
-        ? HttpClientTimeoutError.from(e, { ...call, timeoutMs })
+        ? HttpClientTimeoutError.from(e, callParams.of({ ...call, timeoutMs }))
         : e;
       throw failure(error, { ...call, timeoutMs, ...measure('error') });
     } finally {
@@ -1299,7 +1299,7 @@ function decodeBody(method: HttpMethod, reply: HttpClientReply, params: ErrorPar
     const text = DECODER.decode(reply.body);
     return isJson ? (JSON.parse(text) as unknown) : text;
   } catch (e) {
-    throw HttpClientBodyError.from(e, params);
+    throw HttpClientBodyError.from(e, callParams.of(params));
   }
 }
 
@@ -1323,17 +1323,18 @@ function failure(e: unknown, params: ErrorParams): BaseError {
     // A library that refused to build the request (a provider of another package that does not
     // map it): a mistake on this side, never a failure of the server, so never retried.
     return isLocalFailure(e)
-      ? HttpClientRequestInvalidError.from(e, params)
-      : HttpClientNetworkError.from(e, params);
+      ? HttpClientRequestInvalidError.from(e, callParams.of(params))
+      : HttpClientNetworkError.from(e, callParams.of(params));
   }
   // The address without the query, whatever the provider put: a query may hold a secret.
-  e.params = {
+  // Under `$internal`: the log has them, a caller the error is passed on to never does (http-323).
+  e.params = callParams.of({
     ...params,
     ...e.params,
     url: params['url'],
     durationMs: params['durationMs'],
     durationKind: params['durationKind'],
-  };
+  });
   return e;
 }
 
@@ -1384,7 +1385,7 @@ async function* idleLimited(
         end();
         // The read that waits ends once the request does; nothing more is read.
         void Promise.resolve(iterator.return?.()).catch(() => undefined);
-        throw new HttpClientTimeoutError({ ...call, timeoutMs: idleMs });
+        throw new HttpClientTimeoutError(callParams.of({ ...call, timeoutMs: idleMs }));
       }
       if (next.done === true) {
         isDone = true;
@@ -1475,7 +1476,9 @@ function statusError(
     body = undefined;
   }
   if (isAuthStatus(reply.status) && !policy.shouldPassAuthErrors) {
-    return new HttpClientUpstreamError({ ...params, $sensitive: { body: body ?? reply.body } });
+    return new HttpClientUpstreamError(
+      callParams.of({ ...params, $sensitive: { body: body ?? reply.body } }),
+    );
   }
   const StatusClass = httpErrorRegistry.find(reply.status);
   if (policy.audience === 'internal' && StatusClass !== undefined && publicErrorGuard.is(body)) {
@@ -1486,18 +1489,19 @@ function statusError(
     const isOwnClass =
       revived.constructor !== BaseErrorClass && revived.params['$status'] === reply.status;
     if (revived instanceof StatusClass || isOwnClass) {
-      // Reserved `$` params: the log of this service has the call's duration, but an error passed
-      // on to this service's caller never carries it (`toPublicJSON` drops `$` params; nvl-t151).
-      revived.params = {
+      // Under `$internal`: the log of this service has the call's address and duration, but an
+      // error passed on to this service's caller never carries them (nvl-t151, http-323).
+      revived.params = callParams.of({
         ...revived.params,
-        $durationMs: params['durationMs'],
-        $durationKind: params['durationKind'],
-      };
+        url: params['url'],
+        durationMs: params['durationMs'],
+        durationKind: params['durationKind'],
+      });
       return revived;
     }
   }
   const ErrorClass = StatusClass ?? HttpError;
-  return new ErrorClass({ ...params, $sensitive: { body: body ?? reply.body } });
+  return new ErrorClass(callParams.of({ ...params, $sensitive: { body: body ?? reply.body } }));
 }
 
 /**
@@ -1513,11 +1517,13 @@ export function upstreamEventError(
   params: ErrorParams,
 ): BaseError {
   const hidden = (status?: number): BaseError =>
-    new HttpClientUpstreamError({
-      ...params,
-      ...(status === undefined ? {} : { status }),
-      $sensitive: { body },
-    });
+    new HttpClientUpstreamError(
+      callParams.of({
+        ...params,
+        ...(status === undefined ? {} : { status }),
+        $sensitive: { body },
+      }),
+    );
   if (policy.audience !== 'internal') {
     return hidden();
   }

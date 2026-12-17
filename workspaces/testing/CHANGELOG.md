@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.11 (2026-12-17)
+
+Drop the body of 204/304 answers in the remote client, vitestConditions
+
 ## 2.0.10 (2026-12-16)
 
 got keeps an error listener on a stream body; suite checks a break before the read (http-11)
