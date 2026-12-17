@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.61 (2026-12-17)
+
+bodyMediaTypes in @Remote requests (entity-37)
+
 ## 2.0.60 (2026-12-17)
 
 clientAuth post (client_secret_post) for the OIDC token providers

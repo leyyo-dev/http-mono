@@ -37,6 +37,7 @@ import {
   HttpList,
   PageQuery,
   Patch,
+  RouteDoc,
   Path,
   Post,
   Put,
@@ -823,6 +824,23 @@ class VersionedApi {
     return contract(input);
   }
 
+  @Patch('/merged')
+  @RouteDoc({ bodyMediaTypes: ['application/merge-patch+json', 'application/json'] })
+  @Input(NewOrderDto)
+  @Output(OrderDto)
+  merge(input: NewOrderDto): Promise<OrderDto> {
+    return contract(input);
+  }
+
+  @Patch('/merged')
+  @Version(2)
+  @RouteDoc({ bodyMediaTypes: ['application/merge-patch+json'] })
+  @Input(NewOrderDto)
+  @Output(OrderDto)
+  mergeV2(input: NewOrderDto): Promise<OrderDto> {
+    return contract(input);
+  }
+
   @Get('/feed')
   @Version(3)
   @EventStream()
@@ -858,6 +876,20 @@ describe('versions', () => {
     assert.equal(textOf(fake.sent[1]), '{"title":"b"}');
     assert.equal(fake.sent[2]?.headers['Accept'], 'application/json; version=2');
     assert.equal(fake.sent[2].headers['Content-Type'], undefined);
+  });
+
+  test('[http-t331] a route with bodyMediaTypes sends its JSON body in the first of them, versioned from version 2', async () => {
+    const fake = attach();
+    fake.replies = [reply(200, { id: 1, title: 'a' }), reply(200, { id: 2, title: 'b' })];
+    const remote = new VersionedRemote();
+    await remote.merge({ title: 'a' });
+    await remote.mergeV2({ title: 'b' });
+    assert.equal(fake.sent[0]?.headers['Content-Type'], 'application/merge-patch+json');
+    assert.equal(fake.sent[0].headers['Accept'], 'application/json');
+    testMatch.like(fake.sent[1]?.headers, {
+      Accept: 'application/json; version=2',
+      'Content-Type': 'application/merge-patch+json; version=2',
+    });
   });
 
   test('[http-t194] an event stream of version 3 asks for text/event-stream of version 3', async () => {

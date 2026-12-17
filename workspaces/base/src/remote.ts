@@ -321,7 +321,7 @@ async function send(
   const { path, ...request } = requestOf(route, input);
   const options: HttpRequestOptions = {
     ...request,
-    headers: { ...versionHeaders(route, request.body), ...request.headers },
+    headers: { ...mediaHeaders(route, request.body), ...request.headers },
     ...(call.timeoutMs === undefined ? {} : { timeoutMs: call.timeoutMs }),
     ...(call.durationThreshold === undefined ? {} : { durationThreshold: call.durationThreshold }),
     ...(call.retry === undefined ? {} : { retry: call.retry }),
@@ -395,7 +395,7 @@ async function* events(client: HttpClient, call: RemoteCall, input: unknown): As
       const answer = await client.stream(route.method, path, {
         ...request,
         headers: {
-          ...versionHeaders(route, request.body),
+          ...mediaHeaders(route, request.body),
           ...headers,
           Accept: mediaVersion.of('text/event-stream', route.version),
           ...(lastId === undefined ? {} : { 'Last-Event-ID': lastId }),
@@ -444,22 +444,26 @@ async function* events(client: HttpClient, call: RemoteCall, input: unknown): As
 }
 
 /**
- * The version of the route in the media types, from version 2 (`@Version`): `Accept` names it
- * for the answer, `Content-Type` for a JSON body. Version 1 names none, as before versioning;
- * the server reads no version as 1. A header field of the input wins over them.
+ * The media types of a request: the version of the route from version 2 (`@Version`), `Accept`
+ * for the answer and `Content-Type` for a JSON body, and the first of the route's
+ * `bodyMediaTypes` (`@RouteDoc`) as the type of a JSON body (`application/merge-patch+json` for
+ * a PATCH of an entity). Version 1 with no `bodyMediaTypes` names none, as before versioning; the
+ * server reads no version as 1. A header field of the input wins over them.
  */
-function versionHeaders(route: HttpRoute, body: unknown): Record<string, string> {
-  if (route.version === 1) {
+function mediaHeaders(route: HttpRoute, body: unknown): Record<string, string> {
+  const [bodyType = 'application/json'] = route.doc?.bodyMediaTypes ?? [];
+  if (route.version === 1 && bodyType === 'application/json') {
     return {};
   }
-  const json = mediaVersion.of('application/json', route.version);
   const isJson =
     typeof body === 'object' &&
     body !== null &&
     !(body instanceof FormData) &&
     !(body instanceof Uint8Array) &&
     !(Symbol.asyncIterator in body);
-  return isJson ? { Accept: json, 'Content-Type': json } : { Accept: json };
+  const accept =
+    route.version === 1 ? {} : { Accept: mediaVersion.of('application/json', route.version) };
+  return isJson ? { ...accept, 'Content-Type': mediaVersion.of(bodyType, route.version) } : accept;
 }
 
 /**

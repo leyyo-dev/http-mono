@@ -502,6 +502,9 @@ params }`), is `HttpClientBodyError`, without connecting again.
   what it sent before versioning. A server without that version answers 406 or 415, revived as
   `UnacceptableVersionError` and `UnsupportedVersionError`. The answer is read as before; its
   version is not checked.
+- A route whose `@RouteDoc` names `bodyMediaTypes` sends its JSON body in the first of them
+  (`Content-Type: application/merge-patch+json` for the `PATCH` of an entity, so its `null`s clear
+  fields), with the version from version 2 (http-t331).
 - A route the class really writes (not `return contract(input)`) runs as it is.
 
 ### Middleware of remote calls
