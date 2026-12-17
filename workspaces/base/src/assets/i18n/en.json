@@ -17,6 +17,10 @@
     "internal": "Internal",
     "external": "External"
   },
+  "leyyo.http.OidcClientAuth": {
+    "basic": "HTTP Basic",
+    "post": "In the form body"
+  },
   "leyyo.http.error": {
     "HttpClientAddressRefusedError": "{{host}} is not a public address ({{address}})",
     "HttpClientInsecureAddressError": "{{host}} is not reached over https",

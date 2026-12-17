@@ -35,8 +35,8 @@ const DEFAULT_MAX_CACHED_TOKENS = 10_000;
  * the OAuth 2.0 token exchange (RFC 8693): a call made on behalf of a user carries the user, with
  * the target's `audience`, and the acting service in `act` when `actorToken` is given, so the
  * target's `SECURITY_JWT_AUDIENCES` accepts it and `@DenyDelegation` and `caller.actorId` of
- * `@leyyo/security` see who acts. The client authenticates with HTTP Basic, as
- * `oidcClientCredentials`; the endpoint is found the same way and checked the same way.
+ * `@leyyo/security` see who acts. The client authenticates as in
+ * `oidcClientCredentials` (HTTP Basic, or the form body with `clientAuth: 'post'`); the endpoint is found the same way and checked the same way.
  *
  * An exchanged token is kept by the caller's token (a hash of it), never shared between callers,
  * until its `expires_in` minus `earlyRefreshMs`; concurrent calls of one caller share one

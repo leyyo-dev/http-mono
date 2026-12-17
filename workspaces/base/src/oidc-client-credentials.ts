@@ -11,8 +11,8 @@ export interface OidcClientCredentialsOptions extends OidcEndpointOptions {
  * A `tokenProvider` of `HttpClient` that takes a token by the OAuth 2.0 client-credentials grant
  * (RFC 6749, section 4.4): `grant_type=client_credentials` (with `scope` and `audience` when
  * given) posted form encoded to the token endpoint, the client authenticated by HTTP Basic
- * (`client_secret_basic`, section 2.3.1; a server that takes the secret only in the body is not
- * supported). The endpoint is `tokenUrl`, or read once from the issuer's discovery document. The
+ * (`client_secret_basic`, section 2.3.1), or with `client_id` and `client_secret` in the form body
+ * (`client_secret_post`) when `clientAuth` is `post`. The endpoint is `tokenUrl`, or read once from the issuer's discovery document. The
  * token is kept until `expires_in` minus `earlyRefreshMs` (5 minutes when the answer has no
  * `expires_in`), and concurrent callers share one request. A failed request is not kept: the
  * next call tries again. `expires_in` is taken between 30 seconds and 24 hours, and

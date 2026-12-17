@@ -30,6 +30,9 @@
   "leyyo.http.HttpMethod#POST": "2.0.0",
   "leyyo.http.HttpMethod#PUT": "2.0.0",
   "leyyo.http.OidcAnswerError": "2.0.0",
+  "leyyo.http.OidcClientAuth": "2.0.0",
+  "leyyo.http.OidcClientAuth#basic": "2.0.0",
+  "leyyo.http.OidcClientAuth#post": "2.0.0",
   "leyyo.http.OidcTokenRefusedError": "2.0.0",
   "leyyo.http.OidcUntrustedDiscoveryError": "2.0.0"
 }

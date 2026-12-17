@@ -6,6 +6,7 @@ import { HttpClientTimeoutError } from './errors/http-client-timeout.error.ts';
 import { OidcAnswerError } from './errors/oidc-answer.error.ts';
 import { OidcTokenRefusedError } from './errors/oidc-token-refused.error.ts';
 import { OidcUntrustedDiscoveryError } from './errors/oidc-untrusted-discovery.error.ts';
+import { OidcClientAuthItems, type OidcClientAuth } from './oidc-client-auth.ts';
 
 /** What every token provider of an OpenID Connect server is given. */
 export interface OidcEndpointOptions {
@@ -17,9 +18,16 @@ export interface OidcEndpointOptions {
   readonly issuer?: string;
   /** The token endpoint itself; it wins over `issuer`, nothing is discovered. */
   readonly tokenUrl?: string;
-  /** The client this service is at the server; it authenticates with HTTP Basic. */
+  /** The client this service is at the server; it authenticates as `clientAuth` says. */
   readonly clientId: string;
   readonly clientSecret: string;
+  /**
+   * How the client authenticates: `basic` (HTTP Basic, `client_secret_basic`) by default, `post`
+   * (`client_id` and `client_secret` in the form body, `client_secret_post`) for a server that
+   * takes the secret only there, such as Infobip's.
+   * @see RFC 6749 2.3.1
+   */
+  readonly clientAuth?: OidcClientAuth;
   /** The scopes asked for, separated by spaces. */
   readonly scope?: string;
   /** The audience asked for: the service the token is for. */
@@ -110,11 +118,22 @@ class OidcEndpointImpl implements OidcEndpoint {
         );
       }
     }
+    if (
+      options.clientAuth !== undefined &&
+      !(OidcClientAuthItems as readonly string[]).includes(options.clientAuth)
+    ) {
+      throw invalid(
+        'clientAuth',
+        `clientAuth must be one of ${OidcClientAuthItems.join(', ')}`,
+        'The client authenticates at the token endpoint by HTTP Basic (basic) or with the id and the secret in the form body (post).',
+        `Leave it out for HTTP Basic, or give the way the server takes: ${name}({ tokenUrl, clientId, clientSecret, clientAuth: 'post' }).`,
+      );
+    }
     if (options.clientId === '' || options.clientSecret === '') {
       throw invalid(
         'clientId',
         'clientId and clientSecret cannot be empty',
-        'The client authenticates at the token endpoint with clientId and clientSecret (HTTP Basic); an empty one is always refused.',
+        'The client authenticates at the token endpoint with clientId and clientSecret (HTTP Basic, or the form body with clientAuth: post); an empty one is always refused.',
         `Pass both from the config (a secret, never written in code): ${name}({ issuer, clientId: config.get(XConfig).clientId, clientSecret: config.get(XConfig).clientSecret }); check that the environment of this run sets them.`,
       );
     }
@@ -160,11 +179,18 @@ class OidcEndpointImpl implements OidcEndpoint {
     if (options.audience !== undefined) {
       form.set('audience', options.audience);
     }
-    const client = this._clientOf(tokenUrl, {
-      // RFC 6749 2.3.1: both are form encoded before they are joined, so a colon cannot clash.
-      user: this._formEncode(options.clientId),
-      password: this._formEncode(options.clientSecret),
-    });
+    let client: HttpClient;
+    if (options.clientAuth === 'post') {
+      form.set('client_id', options.clientId);
+      form.set('client_secret', options.clientSecret);
+      client = this._clientOf(tokenUrl);
+    } else {
+      client = this._clientOf(tokenUrl, {
+        // RFC 6749 2.3.1: both are form encoded before they are joined, so a colon cannot clash.
+        user: this._formEncode(options.clientId),
+        password: this._formEncode(options.clientSecret),
+      });
+    }
     let answer: Record<string, unknown> | undefined;
     try {
       const response = await client.post<Record<string, unknown> | undefined>('', form.toString(), {

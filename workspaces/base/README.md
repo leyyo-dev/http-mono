@@ -650,11 +650,13 @@ ids?: string[] }`.
 As every `HttpClient`: a bearer token through `tokenProvider`, or a header.
 
 - `oidcClientCredentials(options)` (`issuer` or `tokenUrl`, `clientId`, `clientSecret`, and
-  optionally `scope`, `audience`, `earlyRefreshMs`, `tokenOrigins`) is a `tokenProvider` of the OAuth 2.0
+  optionally `scope`, `audience`, `clientAuth`, `earlyRefreshMs`, `tokenOrigins`) is a `tokenProvider` of the OAuth 2.0
   client-credentials grant. It reads the token endpoint once from
   `{issuer}/.well-known/openid-configuration` (or takes `tokenUrl`), posts
   `grant_type=client_credentials` form encoded with the client authenticated by HTTP Basic
-  (`client_secret_basic`; a server that takes the secret only in the body is not supported), keeps
+  (`client_secret_basic`), or with `client_id` and `client_secret` in the form body when
+  `clientAuth` is `post` (`client_secret_post`, for a server that takes no other, such as
+  Infobip's `POST /auth/1/oauth2/token`), keeps
   the token until `expires_in` minus `earlyRefreshMs` (60 s by default; 5 minutes when the answer
   has no `expires_in`) and shares one request between concurrent callers. `expires_in` is taken
   between 30 seconds and 24 hours, and `earlyRefreshMs` is at most half of it. A discovered

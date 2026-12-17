@@ -653,6 +653,37 @@ describe('oidcClientCredentials', () => {
     );
   });
 
+  test('[http-t330] clientAuth post sends the id and the secret in the form body, never in Basic', async () => {
+    const fake = idp();
+    const token = oidcClientCredentials({
+      tokenUrl: TOKEN_URL,
+      clientId: 'svc:a',
+      clientSecret: 's e/c',
+      clientAuth: 'post',
+      scope: 'sms',
+    });
+    assert.equal(await token(), 't1');
+    const request = tokenCalls(fake)[0];
+    testMatch.same(Object.fromEntries(new URLSearchParams(textOf(request))), {
+      grant_type: 'client_credentials',
+      scope: 'sms',
+      client_id: 'svc:a',
+      client_secret: 's e/c',
+    });
+    assert.equal(request?.headers['Authorization'], undefined);
+    assert.equal(
+      testTool.codeOf(() =>
+        oidcClientCredentials({
+          tokenUrl: TOKEN_URL,
+          clientId: 'a',
+          clientSecret: 'b',
+          clientAuth: 'body' as 'post',
+        }),
+      ),
+      'leyyo.http.oidc.invalid-options',
+    );
+  });
+
   test('[http-t147] the token is cached, and renewed earlyRefreshMs before it expires', async () => {
     const fake = idp(60);
     const token = oidcClientCredentials({

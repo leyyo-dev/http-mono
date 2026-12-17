@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.60 (2026-12-17)
+
+clientAuth post (client_secret_post) for the OIDC token providers
+
 ## 2.0.59 (2026-12-17)
 
 Drop the body of 204/304 answers in the remote client, vitestConditions
