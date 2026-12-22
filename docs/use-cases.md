@@ -334,7 +334,7 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
 
 **http-e244** http-t174, http-t177, http-t193
 
-**http-d245** http-t178, http-t182
+**http-d245** http-t178, http-t182, http-t341, http-t342
 
 ## Event streams that reconnect, typed
 

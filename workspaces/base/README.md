@@ -519,6 +519,11 @@ params }`), is `HttpClientBodyError`, without connecting again.
 - A path value `.` or `..` is a `BadRequestError` (400), never sent: URL-encoding leaves dots as
   they are, and a URL reads such a segment as a step up (`/orders/../cancel` is `/cancel`), which
   would send the token to another route of the host (http-t182). Other values are URL-encoded.
+- A wildcard of the path (`*path`) is sent as the parts of its value, each URL-encoded and the
+  slashes between them kept (`'2026/photo one.jpg'` → `/2026/photo%20one.jpg`); a part `.`, `..`
+  or empty is the same `BadRequestError`. A value the pattern of its parameter refuses
+  (`:shelfId(\\d+)` and `'top'`) is one too: the service would answer through another route, or
+  none (http-t341, http-t342).
 - A route of `@Version(2)` (of `@leyyo/common-http`; its README has the rules) names its version
   in `Accept` and in the `Content-Type` of a JSON body (`application/json; version=2`), an event
   stream in `Accept: text/event-stream; version=2`; a route of version 1 names none, so it sends

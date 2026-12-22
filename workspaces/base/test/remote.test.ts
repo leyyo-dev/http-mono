@@ -577,7 +577,58 @@ describe('route options and errors', () => {
       ],
     );
   });
+
+  test('[http-t341] a wildcard is sent as the parts of its value, a parameter with a pattern as one part', async () => {
+    const fake = attach();
+    fake.replies = [reply(200, 'a'), reply(200, 'b')];
+    await new ShelfRemote().file({ shelfId: '12', path: '2026/photo one.jpg' });
+    await new ShelfRemote().file({ shelfId: '7', path: 'a?b/c#d' });
+    testMatch.same(
+      fake.sent.map((r) => r.url),
+      [
+        'https://gw/shelf-service/shelves/12/files/2026/photo%20one.jpg',
+        'https://gw/shelf-service/shelves/7/files/a%3Fb/c%23d',
+      ],
+    );
+  });
+
+  test('[http-t342] a value its pattern refuses, a step up or an empty part in a wildcard is a bad request, never sent', async () => {
+    const fake = attach();
+    for (const input of [
+      { shelfId: 'top', path: 'a' },
+      { shelfId: '12', path: 'a/../b' },
+      { shelfId: '12', path: 'a//b' },
+      { shelfId: '12', path: '/a' },
+    ]) {
+      const failed = await testTool.rejectionOf(() => new ShelfRemote().file(input));
+      assert.ok(failed instanceof BadRequestError, JSON.stringify(input));
+      assert.equal(failed.params['path'], '/shelves/:shelfId(\\d+)/files/*path');
+    }
+    assert.equal(fake.sent.length, 0);
+  });
 });
+
+class ShelfFileDto {
+  @Path()
+  @Field('leyyo.core.PlainText')
+  shelfId!: string;
+  @Path()
+  @Field('leyyo.core.PlainText')
+  path!: string;
+}
+
+@HttpApi('/shelves')
+class ShelfApi {
+  @Get('/:shelfId(\\d+)/files/*path')
+  @Input(ShelfFileDto)
+  @Output('string')
+  file(input: ShelfFileDto): Promise<string> {
+    return contract(input);
+  }
+}
+
+@Remote({ baseUrl: 'https://gw/shelf-service', timeoutMs: 1000 })
+class ShelfRemote extends ShelfApi {}
 
 class NoteDto {
   @Field('leyyo.core.Integer')

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.65 (2026-12-23)
+
+http: a remote fills a wildcard (*path) part by part and checks a parameter's pattern before sending (server-41)
+
 ## 2.0.64 (2026-12-18)
 
 Give back an error status with its body on request (http-10)

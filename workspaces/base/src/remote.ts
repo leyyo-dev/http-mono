@@ -21,6 +21,7 @@ import {
   routesOf,
   type HttpRoute,
   type HttpSource,
+  routePath,
 } from '@leyyo/common-http';
 import { retryTool } from '@leyyo/util-retry';
 import { remoteServices } from '@leyyo/util-remote';
@@ -601,38 +602,57 @@ function valueRequestOf(
 }
 
 /**
- * The route's path with its parameters filled in, each URL-encoded.
+ * The route's path with its parameters filled in, each URL-encoded: a parameter (`:id`,
+ * `:id(\\d+)`) as one part, a wildcard (`*path`) as its parts, the slashes between them kept.
  * @throws {DeveloperError} `leyyo.http.remote.missing-path-param`.
- * @throws {BadRequestError} for a value `.` or `..`, which would leave the route.
+ * @throws {BadRequestError} for a value `.` or `..`, which would leave the route, an empty part of
+ * a wildcard, and a value the pattern of its parameter does not take.
  */
 function pathOf(route: HttpRoute, params: Record<string, unknown>): string {
-  return route.path.replaceAll(/:([^/]+)/g, (_match, name: string) => {
-    const value = params[name];
-    if (value === undefined || value === null || value === '') {
-      throw new DeveloperError(
-        'leyyo.http.remote.missing-path-param',
-        `${route.method} ${route.path} needs ${name}`,
-        {
-          path: route.path,
-          param: name,
-          hint: `The path ${route.path} has :${name}, so the request cannot be built without its value.`,
-          fix: `Give ${name} in the input of the call (not undefined, null or ''), e.g. remote.${route.member}({ ${name}: ... }); the input DTO marks it with @Path.`,
-        },
-      );
-    }
-    const text = textOf(value);
-    if (text === '.' || text === '..') {
-      // `encodeURIComponent` leaves dots as they are, and every URL parser reads a segment `.` or
-      // `..` (also as `%2E`) as a step up: `/orders/../cancel` would go to `/cancel` with the
-      // service token. The value comes from the input of the call (often from a caller), so it is a
-      // bad request, never sent; the value itself stays out of the error.
-      throw new BadRequestError(`${route.method} ${route.path}: ${name} cannot be . or ..`, {
-        path: route.path,
-        param: name,
-      });
-    }
-    return encodeURIComponent(text);
-  });
+  return route.path
+    .split('/')
+    .map((segment) => {
+      const [part] = routePath.parse(segment);
+      if (part === undefined || (part.kind !== 'param' && part.kind !== 'wildcard')) {
+        return segment;
+      }
+      const { name } = part;
+      const value = params[name];
+      if (value === undefined || value === null || value === '') {
+        throw new DeveloperError(
+          'leyyo.http.remote.missing-path-param',
+          `${route.method} ${route.path} needs ${name}`,
+          {
+            path: route.path,
+            param: name,
+            hint: `The path ${route.path} has ${segment}, so the request cannot be built without its value.`,
+            fix: `Give ${name} in the input of the call (not undefined, null or ''), e.g. remote.${route.member}({ ${name}: ... }); the input DTO marks it with @Path.`,
+          },
+        );
+      }
+      const text = textOf(value);
+      // A wildcard is the rest of the path: its own slashes stay, its parts are encoded.
+      const texts = part.kind === 'wildcard' ? text.split('/') : [text];
+      if (texts.some((i) => i === '.' || i === '..' || i === '')) {
+        // `encodeURIComponent` leaves dots as they are, and every URL parser reads a segment `.` or
+        // `..` (also as `%2E`) as a step up: `/orders/../cancel` would go to `/cancel` with the
+        // service token. The value comes from the input of the call (often from a caller), so it is a
+        // bad request, never sent; the value itself stays out of the error.
+        throw new BadRequestError(
+          `${route.method} ${route.path}: ${name} cannot be . or .., nor have an empty part`,
+          { path: route.path, param: name },
+        );
+      }
+      if (routePath.patternOf(part)?.test(text) === false) {
+        // The server would answer through another route, or none: never sent.
+        throw new BadRequestError(
+          `${route.method} ${route.path}: ${name} does not match the pattern of its place`,
+          { path: route.path, param: name },
+        );
+      }
+      return texts.map((i) => encodeURIComponent(i)).join('/');
+    })
+    .join('/');
 }
 
 /**
