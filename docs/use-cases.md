@@ -607,7 +607,9 @@ without reading every code base.
 **What Leyyo offers.** The routes of every `@Remote` class are reported on the hub:
 `http.endpoint-declared` at bootstrap and `http.endpoint-observed` at the first call of each route,
 with the path the other service serves (`/order-service/orders/:orderId`) and the service it calls
-(`@Remote({ baseUrl, remote: 'order-service' })`, else the first path segment of `baseUrl`).
+(`@Remote({ baseUrl, remote: 'order-service' })`, else the first path segment of `baseUrl`). A hub
+attached after the bootstrap reads the declared remotes again from their classes; without a hub
+nothing is kept (2026-12-23).
 
 **What it brings.**
 

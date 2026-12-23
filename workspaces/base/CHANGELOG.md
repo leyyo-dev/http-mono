@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.68 (2026-12-23)
+
+a hub attached late reads the endpoints again from the package's own registry (prd.11)
+
 ## 2.0.67 (2026-12-23)
 
 Unbranded strips only the Format brands; a project's own brands stay (cli-884)

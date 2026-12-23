@@ -1,8 +1,10 @@
 import { strict as assert } from 'node:assert';
 import { afterEach, describe, test } from 'vitest';
 import {
+  callEndpointTool,
   config,
   hub,
+  logger,
   Output,
   provider,
   type HookTransport,
@@ -157,5 +159,104 @@ describe('call endpoints', () => {
       'bin%zz-service',
     );
     assert.equal(await new BinRemote().list(), 1);
+  });
+
+  test('[http-t359] a hub attached after the bootstrap learns the routes of the remotes from their classes, with no warning of early endpoints', async () => {
+    const lines = logger.$testCapture();
+    FakeProvider.create().attach();
+    await new HttpClientHost().attach();
+    assert.deepEqual(callEndpointTool.declared, []);
+    const sent = central();
+    const mine = sent.filter((s) => s.data['source'] === ItemRemote.name);
+    assert.deepEqual(
+      mine.map((s) => [
+        s.channel,
+        s.data['method'],
+        s.data['target'],
+        s.data['remote'],
+        s.data['tech'],
+      ]),
+      [['http.endpoint-declared', 'GET', '/item-service/items/:itemId', 'item-service', 'fake']],
+    );
+    assert.ok(
+      sent.every((s) => s.channel === 'http.endpoint-declared' && s.data['role'] === 'client'),
+    );
+    assert.deepEqual(
+      lines.filter((l) => l.error?.code === 'leyyo.core.hub.endpoints.early'),
+      [],
+    );
+    // A route declared before the hub is observed at its first call after it.
+    const before = sent.length;
+    assert.equal(await new ItemRemote().one(Object.assign(new ItemIdDto(), { itemId: 7 })), 1);
+    assert.deepEqual(
+      sent.slice(before).map((s) => [s.channel, s.data['source']]),
+      [['http.endpoint-observed', ItemRemote.name]],
+    );
+  });
+
+  test('[http-t360] only the remotes declared so far are read: one declared by its first call is, one whose address cannot be read yet is not', async () => {
+    const address: { url?: string } = {};
+    @HttpApi('/crates')
+    class CrateApi {
+      @Get()
+      @Output('leyyo.core.Integer')
+      list(): Promise<number> {
+        return contract();
+      }
+    }
+    @Remote({ baseUrl: () => address.url ?? 'not an address', timeoutMs: 1000 })
+    class CrateRemote extends CrateApi {}
+    const lines = logger.$testCapture();
+    FakeProvider.create().attach();
+    // No bootstrap: the first call declares its class.
+    assert.equal(await new ItemRemote().one(Object.assign(new ItemIdDto(), { itemId: 7 })), 1);
+    const sent = central();
+    assert.deepEqual(
+      sent.map((s) => [s.channel, s.data['source']]),
+      [['http.endpoint-declared', ItemRemote.name]],
+    );
+    assert.deepEqual(
+      lines.filter((l) => l.error?.code === 'leyyo.core.hub.endpoints.early'),
+      [],
+    );
+    // Once its address is there it declares itself, at the bootstrap or its first call.
+    address.url = 'https://gw/crate-service';
+    assert.equal(await new CrateRemote().list(), 1);
+    assert.deepEqual(
+      sent.filter((s) => s.data['source'] === CrateRemote.name).map((s) => s.channel),
+      ['http.endpoint-declared', 'http.endpoint-observed'],
+    );
+  });
+
+  test('[http-t361] without a transport of the hub nothing is kept and the remotes are never read again, also when the hub starts', async () => {
+    let reads = 0;
+    @HttpApi('/trays')
+    class TrayApi {
+      @Get()
+      @Output('leyyo.core.Integer')
+      list(): Promise<number> {
+        return contract();
+      }
+    }
+    @Remote({
+      baseUrl: () => {
+        reads += 1;
+        return 'https://gw/tray-service';
+      },
+      timeoutMs: 1000,
+    })
+    class TrayRemote extends TrayApi {}
+    const lines = logger.$testCapture();
+    FakeProvider.create().attach();
+    await new HttpClientHost().attach();
+    assert.equal(await new TrayRemote().list(), 1);
+    const before = reads;
+    await hub.start();
+    assert.equal(reads, before);
+    assert.deepEqual(callEndpointTool.declared, []);
+    assert.deepEqual(
+      lines.filter((l) => l.error?.code === 'leyyo.core.hub.endpoints.early'),
+      [],
+    );
   });
 });

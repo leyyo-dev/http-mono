@@ -48,6 +48,11 @@ const log = logger.named('leyyo.http.RemoteEndpoints');
 class RemoteEndpointsImpl implements RemoteEndpoints {
   private readonly _reports = new Map<AnyClass, RemoteReport>();
 
+  constructor() {
+    // A hub attached after the remotes were declared reads them again; without one nothing is read.
+    callEndpointTool.registerSource('http', 'client', () => this._declared());
+  }
+
   add(
     cls: AnyClass,
     routes: readonly HttpRoute[],
@@ -81,6 +86,37 @@ class RemoteEndpointsImpl implements RemoteEndpoints {
     if (report.observers !== undefined) {
       return report.observers;
     }
+    const endpoints = this._endpointsOf(report);
+    if (endpoints === undefined) {
+      return undefined;
+    }
+    const observers = new Map<string, () => void>();
+    for (const [member, endpoint] of endpoints) {
+      callEndpointTool.declare(endpoint);
+      observers.set(member, callEndpointTool.observer(endpoint));
+    }
+    report.observers = observers;
+    return observers;
+  }
+
+  /**
+   * The routes of the classes declared so far as call endpoints, read by `callEndpointTool` when
+   * the hub gets its transport after them (leyyo/common-mono `docs/hooks.md`, section 9): built
+   * again from the classes `@Remote` gave, never from a list of its own. A class not declared yet
+   * (its address could not be read) is left to its own declaration.
+   */
+  private _declared(): CallEndpointInput[] {
+    const declared: CallEndpointInput[] = [];
+    for (const report of this._reports.values()) {
+      if (report.observers !== undefined) {
+        declared.push(...(this._endpointsOf(report) ?? []).map(([, endpoint]) => endpoint));
+      }
+    }
+    return declared;
+  }
+
+  /** The routes of a class as call endpoints, by member; `undefined` while its address cannot be read. */
+  private _endpointsOf(report: RemoteReport): [string, CallEndpointInput][] | undefined {
     let basePath: string;
     try {
       const url = typeof report.baseUrl === 'function' ? report.baseUrl() : report.baseUrl;
@@ -94,9 +130,9 @@ class RemoteEndpointsImpl implements RemoteEndpoints {
     }
     const tech = provider.find(HttpClientProvider)?.tech ?? 'unknown';
     const remote = report.remote ?? this._remoteOf(basePath);
-    const observers = new Map<string, () => void>();
-    for (const route of report.routes) {
-      const endpoint: CallEndpointInput = {
+    return report.routes.map((route) => [
+      route.member,
+      {
         area: 'http',
         tech,
         role: 'client',
@@ -104,12 +140,8 @@ class RemoteEndpointsImpl implements RemoteEndpoints {
         target: joinPath(basePath, route.path),
         source: report.cls.name,
         ...(remote === undefined ? {} : { remote }),
-      };
-      callEndpointTool.declare(endpoint);
-      observers.set(route.member, callEndpointTool.observer(endpoint));
-    }
-    report.observers = observers;
-    return observers;
+      },
+    ]);
   }
 
   /**
