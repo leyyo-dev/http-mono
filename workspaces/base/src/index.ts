@@ -30,7 +30,8 @@ export {
   type RemoteContract,
   type RemoteContractClass,
 } from './remote-contract.ts';
-export type { Unbranded } from './unbranded.ts';
+// One definition, in the package that declares the brand of a format (cli-884).
+export type { Unbranded } from '@leyyo/rule-types';
 export type { RetryOptions } from './retry.ts';
 export { HttpClientAddressRefusedError } from './errors/http-client-address-refused.error.ts';
 export { HttpClientInsecureAddressError } from './errors/http-client-insecure-address.error.ts';

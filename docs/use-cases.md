@@ -348,8 +348,8 @@ a field is `string` on both sides, and nothing in the types says a value was che
 (nestjs-zod, ts-rest) a client takes `z.input` and the handler gets `z.output`.
 
 **What Leyyo offers.** `remoteContract.of(RentalApi)` types the contract for its callers: the
-inputs of every route are `Unbranded<...>` (a branded primitive is its plain primitive, deep),
-the outputs keep their brands, since the remote checks an answer against `@Output`. It is a type
+inputs of every route are `Unbranded<...>` (a primitive with the brand of a format of
+`@leyyo/rule-types` is its plain primitive, deep), the outputs keep their brands, since the remote checks an answer against `@Output`. It is a type
 only: the class is the contract itself, and the value goes out as written.
 
 ```ts
@@ -367,8 +367,13 @@ const rider: Email = rental.rider;
 - Wrong values are still compile errors (a number for an email, a literal outside its union);
   only the proof of a check is not asked for, because the service makes that check.
 - Inside B nothing changes: the controller still gets `NewRental` with its brands.
+- Only formats are taken off (decided by the user, 2026-12-23, todo cli-884): an id of the
+  project (`type BikeId = string & { readonly [bikeId]: true }`) says which thing a value names,
+  not that it was checked, and B cannot see a rider's id passed as a bike's. So `rent({ bike:
+'b-17' })` and `rent({ bike: riderId })` are compile errors at the caller, as they are inside B.
 
-**http-u351** http-t343, http-t344, http-t345, http-t346, http-t347, http-t348
+**http-u351** http-t343, http-t344, http-t345, http-t346, http-t347, http-t348, http-t353,
+http-t354, http-t355, http-t356
 
 ## Event streams that reconnect, typed
 

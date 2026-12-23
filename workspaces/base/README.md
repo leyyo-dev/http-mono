@@ -535,9 +535,9 @@ params }`), is `HttpClientBodyError`, without connecting again.
   fields), with the version from version 2 (http-t331).
 - A route the class really writes (not `return contract(input)`) runs as it is.
 
-### Plain values for branded inputs
+### Plain values for format inputs
 
-A contract may name a branded type in an input: `rider: Email` of `@leyyo/rule-types`, a value
+A contract may name a format in an input: `rider: Email` of `@leyyo/rule-types`, a value
 that was checked. A caller of the remote rarely holds one: it has a plain `string`, and the
 service checks what arrives whatever the caller's types say. `remoteContract.of` types the
 contract for its callers, so the cast (`'ada@velo.example' as Email`) is not needed:
@@ -553,11 +553,20 @@ const rental = await rentals.rent({ bikeId: 'b-17', rider: 'ada@velo.example', h
 const rider: Email = rental.rider; // the answer keeps its brands
 ```
 
-- Every method takes its arguments as `Unbranded<...>`: a branded primitive (`string & { ... }`,
-  a format of `@leyyo/rule-types` or a brand of the project) is its plain primitive, through
-  objects, arrays, tuples and unions, optional and `readonly` kept. Literal types (`'city' |
-'e-bike'`), `Date`, binary values, streams and functions stay as they are, so a wrong value is
-  still a compile error; only the brand is not asked for. A value that has its brand still fits.
+- Every method takes its arguments as `Unbranded<...>` of `@leyyo/rule-types` (a peer dependency,
+  types only; exported from here too): a primitive with the brand of a format (`Email`, `Uuid`,
+  an own `Format<'velo.IsTaxNumber'>`; `Format` and `Constrained`) is its plain primitive,
+  through objects, arrays, tuples and unions, optional and `readonly` kept. Literal types
+  (`'city' | 'e-bike'`), `Date`, binary values, streams, maps, sets and functions stay as they
+  are, so a wrong value is still a compile error; only the brand of a format is not asked for. A
+  value that has its brand still fits.
+- A brand of the project stays (decided by the user, 2026-12-23): `type BikeId = string & {
+readonly [bikeId]: true }` exists to keep two ids apart, and the service cannot tell a rider's
+  id sent as a bike's, so the caller's types must. A plain `string` and a `RiderId` are refused
+  where a `BikeId` is expected, nested, optional, in an array or a tuple, and a branded number
+  alike (http-t353, http-t354, http-t355). A value with both (`Email & { readonly [verified]:
+true }`) keeps both. A caller makes an id where it is checked or read (`row.id as BikeId` in
+  one place of the project), never at each call.
 - What a call answers keeps its brands: the remote checks the answer against `@Output` before it
   gives it back. It is the split of zod's `z.input` and `z.output`, by direction.
 - Nothing changes at runtime: `remoteContract.of(RentalApi)` is `RentalApi` itself, and the value

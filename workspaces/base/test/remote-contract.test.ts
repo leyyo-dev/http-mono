@@ -1,5 +1,6 @@
 // A contract typed for its callers (`remoteContract.of`, common-1338): the inputs of a remote
-// take plain values where the contract names a branded type, the outputs keep their brands.
+// take plain values where the contract names a format (`Email`), the outputs keep their brands.
+// A brand of the project (`BikeId`) is still asked for (cli-884).
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { Fqn, provider } from '@leyyo/core';
@@ -7,19 +8,50 @@ import { testMatch } from '@leyyo/core/testing';
 import { contract, Get, HttpApi, Post } from '@leyyo/common-http';
 import { Remote, remoteContract, Timeout, type RemoteCalls, type Unbranded } from '@leyyo/http';
 import { FakeHttpClientProvider } from '@leyyo/http/testing';
+import type {
+  Email,
+  Format,
+  Iban,
+  Integer,
+  leyyo,
+  Secret,
+  Unbranded as RuleUnbranded,
+} from '@leyyo/rule-types';
 
-// The shapes of `Format` and `Constrained` of @leyyo/rule-types, which this package does not
-// depend on: a required brand, and an optional one.
-declare const format: unique symbol;
-type Email = string & { readonly [format]: 'leyyo.core.Email' };
-type Iban = string & { readonly [format]: 'leyyo.rule.IsIban' };
-type Hours = number & { readonly [format]?: 'leyyo.core.Integer' };
+// A required brand (`Format`: Email, Iban) and an optional one (`Constrained`: Integer).
+type Hours = Integer<{ min: 1 }>;
 type Kind = 'city' | 'e-bike';
+
+// Brands of the project: each has a key of its own, so two ids never fit each other.
+declare const bikeId: unique symbol;
+declare const riderId: unique symbol;
+declare const slot: unique symbol;
+declare const verified: unique symbol;
+declare const signature: unique symbol;
+type BikeId = string & { readonly [bikeId]: true };
+type RiderId = string & { readonly [riderId]: true };
+/** A branded number of the project. */
+type Slot = number & { readonly [slot]: true };
+/** The brand of a format and one of the project on the same value. */
+type VerifiedEmail = Email & { readonly [verified]: true };
+/** A brand written with a string key, as some projects do. */
+type Sku = string & { readonly __brand: 'Sku' };
 
 /** A brand on an object, not on a primitive. */
 interface Signed {
-  readonly [format]: 'velo.Signed';
+  readonly [signature]: 'velo.Signed';
   text: string;
+}
+
+/** An input with ids of the project next to formats. */
+interface Booking {
+  bike: BikeId;
+  rider?: RiderId;
+  mail: Email;
+  slots: readonly Slot[];
+  swap?: { from: BikeId; to: BikeId; notify?: Email };
+  pair: [first: BikeId, second?: RiderId];
+  owner: BikeId | RiderId | null;
 }
 
 interface Payment {
@@ -57,6 +89,11 @@ class RentalApi {
 
   @Get('/:bikeId')
   current(input: BikeRef): Promise<Rental> {
+    return contract(input);
+  }
+
+  @Post('/bookings')
+  book(input: Booking): Promise<Booking> {
     return contract(input);
   }
 }
@@ -97,7 +134,7 @@ afterEach(() => {
 });
 
 describe('Unbranded', () => {
-  test('[http-t343] a branded primitive is its plain primitive, deep; the rest stays', () => {
+  test('[http-t343] a primitive with the brand of a format is its plain primitive, deep; the rest stays', () => {
     const same: [
       Same<Unbranded<Email>, string>,
       Same<Unbranded<Hours>, number>,
@@ -133,7 +170,7 @@ describe('Unbranded', () => {
       >,
     ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true];
     assert.ok(same.every(Boolean));
-    // An object with a brand of its own keeps it: only primitives are unbranded.
+    // An object with a brand of its own keeps it: only primitives lose a brand.
     const signed: Unbranded<Signed> = { text: 'x' } as Signed;
     // @ts-expect-error the brand of an object is still asked for
     const unsigned: Unbranded<Signed> = { text: 'x' };
@@ -166,6 +203,116 @@ describe('Unbranded', () => {
       return rider;
     }
     assert.equal(riderOf<{ rider: Email }>({ rider: 'a' }, { rider: 'b' as Email }), 'a');
+  });
+
+  test('[http-t353] only the brand of a format is taken off: a brand of the project stays, alone or next to one', () => {
+    const same: [
+      // Formats: required and optional brands, with options, tags and marks, on a number too.
+      Same<Unbranded<Email>, string>,
+      Same<Unbranded<Iban<{ countries: ['TR'] }>>, string>,
+      Same<Unbranded<Hours>, number>,
+      Same<Unbranded<Format<'velo.IsTaxNumber'>>, string>,
+      Same<Unbranded<Format<'velo.IsShelf', undefined, number>>, number>,
+      Same<Unbranded<Secret<Email>>, string>,
+      Same<Unbranded<Email & leyyo.MaxLength<200>>, string>,
+      // Brands of the project: a symbol key, a string key, a number.
+      Same<Unbranded<BikeId>, BikeId>,
+      Same<Unbranded<Sku>, Sku>,
+      Same<Unbranded<Slot>, Slot>,
+      Same<Unbranded<BikeId | undefined>, BikeId | undefined>,
+      Same<Unbranded<BikeId | Email>, BikeId | string>,
+      // Both on one value: nothing is taken off, or the project's brand would go with it.
+      Same<Unbranded<VerifiedEmail>, VerifiedEmail>,
+      Same<Unbranded<readonly Slot[]>, readonly Slot[]>,
+      Same<Unbranded<Map<BikeId, Email>>, Map<BikeId, Email>>,
+      Same<Unbranded<Set<Email>>, Set<Email>>,
+      Same<Unbranded<(mail: Email) => BikeId>, (mail: Email) => BikeId>,
+      Same<
+        Unbranded<Booking>,
+        {
+          bike: BikeId;
+          rider?: RiderId;
+          mail: string;
+          slots: readonly Slot[];
+          swap?: { from: BikeId; to: BikeId; notify?: string };
+          pair: [first: BikeId, second?: RiderId];
+          owner: BikeId | RiderId | null;
+        }
+      >,
+    ] = [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+    ];
+    assert.ok(same.every(Boolean));
+  });
+
+  test('[http-t354] a plain value and another id are refused where an id of the project is expected, nested and optional too', () => {
+    const bike = 'b-1' as BikeId;
+    const rider = 'r-1' as RiderId;
+    const first = 1 as Slot;
+    const base = { bike, mail: 'ada@velo.example', slots: [first], pair: [bike], owner: null };
+    const input: Unbranded<Booking> = {
+      ...base,
+      rider,
+      swap: { from: bike, to: bike, notify: 'grace@velo.example' },
+      pair: [bike, rider],
+      owner: rider,
+    };
+    // @ts-expect-error a plain string is no BikeId
+    const plain: Unbranded<Booking> = { ...base, bike: 'b-1' };
+    // @ts-expect-error a RiderId is no BikeId
+    const other: Unbranded<Booking> = { ...base, bike: rider };
+    // @ts-expect-error an optional id is still an id
+    const optional: Unbranded<Booking> = { ...base, rider: 'r-1' };
+    // @ts-expect-error a BikeId is no RiderId in an optional field either
+    const swapped: Unbranded<Booking> = { ...base, rider: bike };
+    // @ts-expect-error a plain number is no Slot, in an array too
+    const slots: Unbranded<Booking> = { ...base, slots: [1] };
+    // @ts-expect-error a nested id is asked for
+    const nested: Unbranded<Booking> = { ...base, swap: { from: bike, to: 'b-2' } };
+    // @ts-expect-error an item of a tuple is asked for
+    const pair: Unbranded<Booking> = { ...base, pair: ['b-1'] };
+    // @ts-expect-error a union of ids takes no plain string
+    const owner: Unbranded<Booking> = { ...base, owner: 'b-1' };
+    // @ts-expect-error a brand with a string key is asked for as well
+    const sku: Unbranded<{ sku: Sku }> = { sku: 'tire-28' };
+    // @ts-expect-error a value with both brands is asked for whole
+    const mail: Unbranded<{ mail: VerifiedEmail }> = { mail: 'ada@velo.example' };
+    assert.equal(input.owner, rider);
+    assert.equal(plain.bike, 'b-1');
+    assert.equal(other.bike, rider);
+    assert.equal(optional.rider, 'r-1');
+    assert.equal(swapped.rider, bike);
+    assert.equal(slots.slots[0], 1);
+    assert.equal(nested.swap?.to, 'b-2');
+    assert.equal(pair.pair[0], 'b-1');
+    assert.equal(owner.owner, 'b-1');
+    assert.equal(sku.sku, 'tire-28');
+    assert.equal(mail.mail, 'ada@velo.example');
+  });
+
+  test('[http-t356] Unbranded of this package is the one of @leyyo/rule-types', () => {
+    const same: [
+      Same<Unbranded<Booking>, RuleUnbranded<Booking>>,
+      Same<Unbranded<NewRental>, RuleUnbranded<NewRental>>,
+    ] = [true, true];
+    assert.ok(same.every(Boolean));
   });
 });
 
@@ -217,6 +364,38 @@ describe('remoteContract.of', () => {
       void branded.rent(PLAIN);
       // @ts-expect-error a number is no email for the caller's view either
       void plain.rent({ ...PLAIN, rider: 7 });
+    };
+    assert.equal(typed.length, 2);
+  });
+
+  test('[http-t355] a remote takes a format plain and asks for the ids of the project; the answer keeps both', async () => {
+    const fake = FakeHttpClientProvider.create().attach();
+    const bike = 'b-1' as BikeId;
+    const sent = {
+      bike,
+      mail: ' Ada@VELO.example ',
+      slots: [2 as Slot],
+      pair: [bike],
+      owner: bike,
+    };
+    fake.answer = () => FakeHttpClientProvider.reply(200, sent);
+    const remote = new RentalRemote();
+
+    const booking = await remote.book({ ...sent, pair: [bike] });
+
+    assert.equal(FakeHttpClientProvider.textOf(fake.sent[0]), JSON.stringify(sent));
+    const mail: Email = booking.mail;
+    const back: BikeId = booking.bike;
+    assert.equal(mail, sent.mail);
+    assert.equal(back, bike);
+    // Only compiled, never run: nothing is sent.
+    const typed = (plain: RentalRemote, rider: RiderId): void => {
+      // @ts-expect-error a plain string is no BikeId for a remote
+      void plain.book({ ...sent, pair: [bike], bike: 'b-1' });
+      // @ts-expect-error another id of the project is no BikeId for a remote
+      void plain.book({ ...sent, pair: [bike], bike: rider });
+      // @ts-expect-error a plain number is no Slot for a remote
+      void plain.book({ ...sent, pair: [bike], slots: [2] });
     };
     assert.equal(typed.length, 2);
   });

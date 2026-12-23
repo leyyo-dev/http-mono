@@ -95,6 +95,20 @@ standard TC39 decorators, `@leyyo/core` imported first.
   a service that calls others 30 to 40 MiB. The user kept fetch as the default with these numbers
   (2026-12-14).
 
+## Notes on `Unbranded` (2026-12-23, todo cli-884)
+
+- `remoteContract.of` takes off only the brands of formats (`Format` and `Constrained` of
+  `@leyyo/rule-types`); a brand of the project (`UserId`, `OrderId`) is still asked for, since it
+  keeps two ids apart (decided by the user, 2026-12-23). Before, every brand of a primitive went.
+- The type has one definition, in `@leyyo/rule-types` (`Unbranded`), re-exported here. It cannot
+  be written here without that package: the brand's key is a `unique symbol` declared there, and
+  no shape tells it from a project's own symbol. So `@leyyo/rule-types` is a peer dependency of
+  `@leyyo/http`, for its types only (`import type`; it has no dependency and nothing of it is
+  loaded at runtime). Living there, publishers and producers use the same type without
+  `@leyyo/http` (the agent's choice, 2026-12-23).
+- A value with the brand of a format and a brand of the project keeps both: a brand cannot be
+  taken out of an intersection of a primitive, and dropping both would drop the project's.
+
 ## Before committing
 
 `npm run check` must pass. Packages version on their own: every commit raises the version of each package it changes and leaves the others as they are. Stage the files (`git add`), then `leyyo commit "<message>"` raises the build number of the changed packages when needed (`leyyo bump minor -w <workspace>` and the like for a bigger step). The pre-commit hook (`leyyo guard`) refuses a commit that leaves a changed package at its version in `HEAD` or moves the version of a package that did not change.

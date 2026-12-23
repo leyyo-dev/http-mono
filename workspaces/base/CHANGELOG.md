@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.67 (2026-12-23)
+
+Unbranded strips only the Format brands; a project's own brands stay (cli-884)
+
 ## 2.0.66 (2026-12-23)
 
 http: a remote declared with remoteContract.of(Api) takes plain values where the contract has branded inputs (Unbranded), answers keep their brands (common-1338)
