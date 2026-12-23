@@ -24,6 +24,13 @@ export { OidcClientAuthItems, type OidcClientAuth } from './oidc-client-auth.ts'
 export { HttpMethodItems, type HttpMethod } from './http-method.ts';
 export { httpClients, type HttpClients } from './clients.ts';
 export { Duration, Remote, Retry, Timeout, type RemoteOptions } from './remote.ts';
+export {
+  remoteContract,
+  type RemoteCalls,
+  type RemoteContract,
+  type RemoteContractClass,
+} from './remote-contract.ts';
+export type { Unbranded } from './unbranded.ts';
 export type { RetryOptions } from './retry.ts';
 export { HttpClientAddressRefusedError } from './errors/http-client-address-refused.error.ts';
 export { HttpClientInsecureAddressError } from './errors/http-client-insecure-address.error.ts';

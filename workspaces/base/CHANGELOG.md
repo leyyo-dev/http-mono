@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.66 (2026-12-23)
+
+http: a remote declared with remoteContract.of(Api) takes plain values where the contract has branded inputs (Unbranded), answers keep their brands (common-1338)
+
 ## 2.0.65 (2026-12-23)
 
 http: a remote fills a wildcard (*path) part by part and checks a parameter's pattern before sending (server-41)

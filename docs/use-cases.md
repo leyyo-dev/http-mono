@@ -336,6 +336,40 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
 
 **http-d245** http-t178, http-t182, http-t341, http-t342
 
+## Plain values where a contract names a checked type: `remoteContract.of` (2026-12-23, todo common-1338)
+
+**Situation.** B's contract types the rider of a rental as `Email`, a branded string: inside B it
+proves the value passed the validator. Service A has a plain `string` (from its own database, a
+message, a test) and calls B through the remote, so every call needs `rider as Email`: a cast that
+claims a check nobody ran, written only to satisfy the compiler. B validates the body anyway.
+
+**In NestJS.** DTO classes of class-validator carry no brand, so the question does not come up:
+a field is `string` on both sides, and nothing in the types says a value was checked. With zod
+(nestjs-zod, ts-rest) a client takes `z.input` and the handler gets `z.output`.
+
+**What Leyyo offers.** `remoteContract.of(RentalApi)` types the contract for its callers: the
+inputs of every route are `Unbranded<...>` (a branded primitive is its plain primitive, deep),
+the outputs keep their brands, since the remote checks an answer against `@Output`. It is a type
+only: the class is the contract itself, and the value goes out as written.
+
+```ts
+@Remote(RentalService)
+export class RentalRemote extends remoteContract.of(RentalApi) {}
+
+const rental = await rentals.rent({ bikeId: 'b-17', rider: 'ada@velo.example', hours: 2 });
+const rider: Email = rental.rider;
+```
+
+**What it brings.**
+
+- No `as Email` at the call: a cast says "checked" where nothing was, and hides a real mistake
+  the day the field changes.
+- Wrong values are still compile errors (a number for an email, a literal outside its union);
+  only the proof of a check is not asked for, because the service makes that check.
+- Inside B nothing changes: the controller still gets `NewRental` with its brands.
+
+**http-u351** http-t343, http-t344, http-t345, http-t346, http-t347, http-t348
+
 ## Event streams that reconnect, typed
 
 **Situation.** Service A follows B's order feed over server-sent events. Connections break, pods
