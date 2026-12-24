@@ -96,7 +96,7 @@ const remoteDef = builtin('leyyo.http.Remote', () =>
 );
 
 const timeoutDef = builtin('leyyo.http.Timeout', () =>
-  registry.define<number>({
+  registry.define<number, 'method'>({
     fqn: 'leyyo.http.Timeout',
     targets: ['method'],
     contexts: CONTEXTS,
@@ -108,7 +108,7 @@ const timeoutDef = builtin('leyyo.http.Timeout', () =>
 );
 
 const durationDef = builtin('leyyo.http.Duration', () =>
-  registry.define<DurationThreshold>({
+  registry.define<DurationThreshold, 'method'>({
     fqn: 'leyyo.http.Duration',
     targets: ['method'],
     contexts: CONTEXTS,
@@ -120,7 +120,7 @@ const durationDef = builtin('leyyo.http.Duration', () =>
 );
 
 const retryDef = builtin('leyyo.http.Retry', () =>
-  registry.define<RetryOptions>({
+  registry.define<RetryOptions, 'method'>({
     fqn: 'leyyo.http.Retry',
     targets: ['method'],
     contexts: CONTEXTS,
