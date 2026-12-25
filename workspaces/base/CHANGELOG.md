@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.71 (2026-12-25)
+
+http: a token the server grants again after a 401 is kept, not asked for by every call (http-t378)
+
 ## 2.0.70 (2026-12-25)
 
 http: the token is renewed once and never used after a 401; time limits on the oidc helpers

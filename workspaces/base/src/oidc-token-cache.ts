@@ -47,7 +47,10 @@ export interface OidcTokenCaches {
   within<T>(timeoutMs: number, work: () => T): T;
   /** The token provider of `read`: it takes the limit of a call and hears of a refused token. */
   providerOf(read: () => string | Promise<string>): RefusableTokenProvider;
-  /** Remembers that a service refused `token` (401): no cache gives it again. */
+  /**
+   * Remembers that a service refused `token` (401): no cache gives it again, unless the token
+   * server grants it anew.
+   */
   refuse(token: string): void;
 }
 
@@ -87,6 +90,9 @@ class OidcTokenCacheImpl implements OidcTokenCache {
 
   private async _renew(key: string, grant: () => Promise<GrantedToken>): Promise<string> {
     const granted = await grant();
+    // A server may give the token it gave before while that is valid (PayPal does). Given again after
+    // the 401, it counts: kept as refused, every later call would ask for a token of its own.
+    refused.delete(hashOf(granted.value));
     if (this._kept.size >= this._max && !this._kept.has(key)) {
       this._dropOld();
     }

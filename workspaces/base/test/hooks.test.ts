@@ -1345,6 +1345,18 @@ describe('a token due for renewal that is still valid', () => {
     assert.equal(await token(), 't2');
   });
 
+  test('[http-t378] a token the server grants again after a 401 is kept: one more request, not one per call', async () => {
+    quiet();
+    const fake = idp(give('t1'), give('t1'), give('t1'), give('t1'));
+    const token = oidcClientCredentials(options);
+    assert.equal(await token(), 't1');
+    token.refuse('t1');
+    assert.equal(await token(), 't1');
+    assert.equal(await token(), 't1');
+    assert.equal(await token(), 't1');
+    assert.equal(asked(fake), 2);
+  });
+
   test('[http-t375] an exchanged token is kept too when its early renewal fails', async () => {
     quiet();
     const fake = idp(give('x1'), down);

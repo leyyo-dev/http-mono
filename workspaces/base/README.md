@@ -769,7 +769,8 @@ As every `HttpClient`: a bearer token through `tokenProvider`, or a header.
   is used until it expires, with a warning and a new try after 30 s (http-t372, http-t373). A token the called
   service refused with a 401 is never sent again; the call itself fails as before, and the next one
   asks for a new token (http-t374), so a service that answers every token with a 401 costs a token
-  request per call.
+  request per call. A token the server grants again (PayPal gives the same one while it is valid)
+  counts as new (http-t378).
   The provider is a `RefusableTokenProvider`: it can be called with `{ timeoutMs }` of the call, and
   `refuse(token)` tells it of a refused token. `HttpClient` does both for every `tokenProvider` that
   has `refuse` (your own, `bearerOf` of `@leyyo/cloud-azure` and `@leyyo/cloud-gcp`), other clients (gRPC) for
