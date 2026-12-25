@@ -37,6 +37,7 @@ import { chunkReader } from './chunk-reader.ts';
 import { droppedStreams } from './dropped-streams.ts';
 import type { DurationKind } from './duration-kind.ts';
 import type { HttpMethod } from './http-method.ts';
+import { oidcTokenCaches } from './oidc-token-cache.ts';
 import { httpClients } from './clients.ts';
 import { httpClientMetrics } from './metrics.ts';
 import {
@@ -54,6 +55,7 @@ import {
 import { circuits, type Circuit, type CircuitOptions } from '@leyyo/util-circuit';
 import { remoteServices, type TokenProvider } from '@leyyo/util-remote';
 
+import type { RefusableTokenProvider } from './refusable-token-provider.ts';
 export type { TokenProvider };
 import { httpRetry, type RetryOptions } from './retry.ts';
 
@@ -96,6 +98,8 @@ export interface SignableRequest {
   readonly body?: Uint8Array;
   /** Whether the body is a stream, sent as it comes and not known to the signer. */
   readonly isStreamBody: boolean;
+  /** The time limit of the request, for a signer that reads its credentials first. */
+  readonly timeoutMs?: number;
 }
 
 /**
@@ -331,6 +335,13 @@ export interface HttpStreamResponse {
   readonly headers: Readonly<Record<string, string>>;
   /** The chunks of the body as they come; breaking off the loop ends the request. */
   readonly body: AsyncIterable<Uint8Array>;
+}
+
+/** What ends the work done before a request is sent. */
+interface PrepareLimit {
+  readonly call: { readonly method: HttpMethod; readonly url: string };
+  readonly timeoutMs: number;
+  readonly signal: AbortSignal | undefined;
 }
 
 /** A request ready for the provider, with what measures it. */
@@ -728,6 +739,7 @@ export class HttpClient {
     };
     const params = { ...call, status: reply.status, ...duration };
     if (reply.status >= 400) {
+      this._noteRefusal(reply.status, request);
       const error = httpRetry.mark(statusError(this, reply, params), reply.headers);
       if (options.shouldReturnErrorStatus ?? this._config.shouldReturnErrorStatus ?? false) {
         // A body that cannot be decoded is given as its bytes: the caller reads the answer.
@@ -804,6 +816,7 @@ export class HttpClient {
     }
     const duration = measure(String(reply.status));
     if (reply.status >= 400) {
+      this._noteRefusal(reply.status, request);
       const body = await errorBodyOf(reply.body, request.timeoutMs, () => {
         ended.abort();
       });
@@ -950,10 +963,16 @@ export class HttpClient {
       this._config.durationThreshold ??
       sender.durationThreshold ??
       this._envThreshold(env);
-    const headers = await this._headers(options, timeoutMs);
+    const limit: PrepareLimit = {
+      call: { method, url: target },
+      timeoutMs,
+      signal: options.signal,
+    };
+    this._checkEnded(limit);
+    const headers = await this._headers(options, limit);
     const body = await encodeBody(options.body, headers);
     const url = withQuery(target, options.query);
-    await this._sign(method, url, headers, body, options);
+    await this._sign(method, url, headers, body, options, limit);
     // The headers as sent, with the context, the authorization and the signer's: a value any of
     // them gives that a library would refuse is a bad request here, the same for every provider.
     checkHeaderFields(headers, method, target);
@@ -1095,7 +1114,7 @@ export class HttpClient {
    */
   private async _headers(
     options: HttpRequestOptions,
-    timeoutMs: number,
+    limit: PrepareLimit,
   ): Promise<Record<string, string>> {
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -1109,12 +1128,12 @@ export class HttpClient {
     if (this._config.shouldPropagate ?? this._config.shouldSendCorrelationId ?? isInternal) {
       propagation.toHeaders(headers);
       // The service waits `timeoutMs` at most, so the one it calls need not work longer.
-      callDeadline.toHeaders(headers, timeoutMs);
+      callDeadline.toHeaders(headers, limit.timeoutMs);
       viaHeader.toHeaders(headers);
     }
     const shouldSendToken = options.shouldSendToken ?? this._config.shouldSendToken ?? true;
     if (shouldSendToken) {
-      const authorization = await this._authorization();
+      const authorization = await this._authorization(limit);
       if (authorization !== undefined) {
         headers['Authorization'] = authorization;
       }
@@ -1133,6 +1152,7 @@ export class HttpClient {
     headers: Record<string, string>,
     body: Uint8Array | AsyncIterable<Uint8Array> | undefined,
     options: HttpRequestOptions,
+    limit: PrepareLimit,
   ): Promise<void> {
     const { signer } = this._config;
     const shouldSendToken = options.shouldSendToken ?? this._config.shouldSendToken ?? true;
@@ -1140,13 +1160,16 @@ export class HttpClient {
       return;
     }
     const isStreamBody = body !== undefined && !(body instanceof Uint8Array);
-    const signed = await signer({
-      method,
-      url,
-      headers: { ...headers },
-      ...(body instanceof Uint8Array ? { body } : {}),
-      isStreamBody,
-    });
+    const signed = await this._within(limit, () =>
+      signer({
+        method,
+        url,
+        headers: { ...headers },
+        ...(body instanceof Uint8Array ? { body } : {}),
+        isStreamBody,
+        timeoutMs: limit.timeoutMs,
+      }),
+    );
     const correlationName = correlation.header?.toLowerCase();
     for (const [name, value] of Object.entries(signed)) {
       const lower = name.toLowerCase();
@@ -1170,19 +1193,92 @@ export class HttpClient {
     }
   }
 
+  /**
+   * What a function of the application gives before the request is sent (a token, credentials, a
+   * signature), no later than the request's time limit and its cancel; the work itself goes on,
+   * since other requests may wait for it (one token request serves them all).
+   * @throws {HttpClientTimeoutError}, {HttpClientCanceledError}.
+   */
+  private async _within<T>(limit: PrepareLimit, work: () => T | Promise<T>): Promise<T> {
+    this._checkEnded(limit);
+    const given = work();
+    if (!(given instanceof Promise)) {
+      return given;
+    }
+    const { call, timeoutMs, signal } = limit;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    const ended = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new HttpClientTimeoutError(callParams.of({ ...call, timeoutMs })));
+      }, timeoutMs);
+      onAbort = () => {
+        reject(this._endedError(limit));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      return await Promise.race([given, ended]);
+    } finally {
+      clearTimeout(timer);
+      if (onAbort !== undefined) {
+        signal?.removeEventListener('abort', onAbort);
+      }
+    }
+  }
+
+  /** Refuses to go on with a request whose signal aborted: nothing is asked or sent for it. */
+  private _checkEnded(limit: PrepareLimit): void {
+    if (limit.signal?.aborted === true) {
+      throw this._endedError(limit);
+    }
+  }
+
+  /** The error of an aborted signal: a time limit when the deadline of the call passed. */
+  private _endedError({ call, timeoutMs, signal }: PrepareLimit): BaseError {
+    return signal?.reason instanceof CallDeadlineError
+      ? HttpClientTimeoutError.from(signal.reason, callParams.of({ ...call, timeoutMs }))
+      : new HttpClientCanceledError(callParams.of(call));
+  }
+
+  /** Tells the token caches that the service refused the token of a request (401). */
+  private _noteRefusal(status: number, request: HttpClientRequest): void {
+    const value = request.headers['Authorization'];
+    if (status === 401 && this._config.tokenProvider !== undefined && value !== undefined) {
+      const token = value.slice('Bearer '.length);
+      // A driver may wrap a provider: the caches of this package hear of the token either way.
+      oidcTokenCaches.refuse(token);
+      if (isRefusable(this._config.tokenProvider)) {
+        this._config.tokenProvider.refuse(token);
+      }
+    }
+  }
+
   /** The value of `Authorization`: `Bearer` of the token or `Basic` of the credentials. */
-  private async _authorization(): Promise<string | undefined> {
+  private async _authorization(limit: PrepareLimit): Promise<string | undefined> {
     const { tokenProvider, basicAuth } = this._config;
     if (tokenProvider !== undefined) {
-      const token = await tokenProvider();
+      const token = await this._within(limit, () =>
+        oidcTokenCaches.within(limit.timeoutMs, () =>
+          isRefusable(tokenProvider)
+            ? tokenProvider({ timeoutMs: limit.timeoutMs })
+            : tokenProvider(),
+        ),
+      );
       return token === undefined || token === '' ? undefined : `Bearer ${token}`;
     }
     if (basicAuth !== undefined) {
-      const credentials = typeof basicAuth === 'function' ? await basicAuth() : basicAuth;
+      const credentials =
+        typeof basicAuth === 'function' ? await this._within(limit, basicAuth) : basicAuth;
       return credentials === undefined ? undefined : basicHeader(credentials, this.baseUrl);
     }
     return undefined;
   }
+}
+
+/** Whether a token provider can be told of the call and of a refused token. */
+function isRefusable(provide: TokenProvider): provide is RefusableTokenProvider {
+  return 'refuse' in provide && typeof provide.refuse === 'function';
 }
 
 /**

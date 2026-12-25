@@ -1503,3 +1503,46 @@ describe('transport policy (common-1660)', () => {
     assert.equal(new HttpClient(given).baseUrl, 'http://gw');
   });
 });
+
+describe('a request whose signal is aborted already', () => {
+  test('[http-t365] asks for no token, credentials or signature, and sends nothing', async () => {
+    const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
+    const asked: string[] = [];
+    const signal = AbortSignal.abort();
+    const clients = [
+      new HttpClient({
+        baseUrl: 'https://gw',
+        tokenProvider: () => {
+          asked.push('token');
+          return 't';
+        },
+      }),
+      new HttpClient({
+        baseUrl: 'https://gw',
+        basicAuth: () => {
+          asked.push('basic');
+          return { user: 'u', password: 'p' };
+        },
+      }),
+      new HttpClient({
+        baseUrl: 'https://gw',
+        signer: () => {
+          asked.push('signature');
+          return {};
+        },
+      }),
+    ];
+    for (const client of clients) {
+      await assert.rejects(client.get('/a', { signal }), HttpClientCanceledError);
+      await assert.rejects(client.stream('GET', '/a', { signal }), HttpClientCanceledError);
+    }
+    testMatch.same(asked, []);
+    assert.equal(fake.sent.length, 0);
+    // Canceled because the deadline of the call passed: a time limit, not a cancel.
+    const late = AbortSignal.abort(new CallDeadlineError({ timeoutMs: 5 }));
+    await assert.rejects(
+      new HttpClient({ baseUrl: 'https://gw' }).get('/a', { signal: late }),
+      HttpClientTimeoutError,
+    );
+  });
+});

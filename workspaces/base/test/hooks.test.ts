@@ -7,7 +7,10 @@ import {
   backgroundWork,
   isolateBackgroundWorkHost,
   BaseError,
+  callDeadline,
   callScope,
+  callSignal,
+  config,
   DeveloperError,
   runInScope,
   ConflictError,
@@ -22,6 +25,8 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import * as http from '@leyyo/http';
 import {
   HttpClient,
+  HttpClientCanceledError,
+  HttpClientTimeoutError,
   HttpClientUpstreamError,
   httpHookTransport,
   OidcAnswerError,
@@ -1107,5 +1112,272 @@ describe('oidcTokenExchange', () => {
     idp();
     const token = oidcTokenExchange({ ...options, subjectToken: () => 'user-c' });
     assert.equal(await token(), 'user-c@velo.stock#1');
+  });
+});
+
+describe('the token request and the calls that wait for it', () => {
+  const options = { tokenUrl: 'https://idp/token', clientId: 'orders', clientSecret: 's3cret' };
+  const isToken = (r: HttpClientRequest): boolean => r.url.startsWith('https://idp/');
+  /** A server whose token endpoint answers after `ms`, and stops when its request is canceled. */
+  const slowIdp = (ms: number, timeoutMs?: number): FakeHttpClientProvider => {
+    const fake = FakeHttpClientProvider.create()
+      .client(timeoutMs === undefined ? {} : { timeoutMs })
+      .attach();
+    fake.answer = (r) =>
+      isToken(r)
+        ? new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+              resolve(json(200, { access_token: 't1', expires_in: 300 }));
+            }, ms);
+            r.signal?.addEventListener('abort', () => {
+              clearTimeout(timer);
+              reject(new HttpClientCanceledError({ method: r.method, url: r.url }));
+            });
+          })
+        : json(200, { ok: true });
+    return fake;
+  };
+
+  test('[http-t366] a call that is canceled, or whose deadline passes, never ends the token request others wait for', async () => {
+    for (const provide of [
+      () => oidcClientCredentials(options),
+      () => oidcTokenExchange({ ...options, audience: 'velo.stock', subjectToken: () => 'user' }),
+    ]) {
+      for (const end of ['cancel', 'deadline'] as const) {
+        const fake = slowIdp(120, 1000);
+        const client = new HttpClient({ baseUrl: 'https://stock', tokenProvider: provide() });
+        const first = asl.$test({}, async () => {
+          if (end === 'cancel') {
+            const caller = new AbortController();
+            callSignal.set(caller.signal);
+            setTimeout(() => {
+              caller.abort();
+            }, 20);
+          } else {
+            callDeadline.set(30);
+          }
+          return client.get('/items');
+        });
+        const others = Array.from({ length: 5 }, () => asl.$test({}, () => client.get('/items')));
+        const at = performance.now();
+        await assert.rejects(
+          first,
+          end === 'cancel' ? HttpClientCanceledError : HttpClientTimeoutError,
+        );
+        // The one that ended does not wait for the token either.
+        assert.ok(performance.now() - at < 110);
+        const answers = await Promise.all(others);
+        testMatch.same(
+          answers.map((r) => r.status),
+          [200, 200, 200, 200, 200],
+        );
+        assert.equal(fake.sent.filter(isToken).length, 1);
+        provider.$testClear('http-client');
+      }
+    }
+  });
+
+  test('[http-t367] timeoutMs of the token provider, 10 s when nothing gives one', async () => {
+    const fake = slowIdp(0);
+    const sentWith = async (timeoutMs?: number): Promise<number | undefined> => {
+      const client = new HttpClient({
+        baseUrl: 'https://stock',
+        timeoutMs: 5000,
+        tokenProvider: oidcClientCredentials({
+          ...options,
+          ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        }),
+      });
+      await client.get('/items');
+      return fake.sent.filter(isToken).at(-1)?.timeoutMs;
+    };
+    assert.equal(await sentWith(), 10_000);
+    assert.equal(await sentWith(700), 700);
+    // The default of the area still counts before the 10 s.
+    provider.$testClear('http-client');
+    const area = slowIdp(0, 2500);
+    const client = new HttpClient({
+      baseUrl: 'https://stock',
+      tokenProvider: oidcClientCredentials(options),
+    });
+    await client.get('/items');
+    assert.equal(area.sent.find(isToken)?.timeoutMs, 2500);
+    assert.equal(config.isLoaded, false);
+    for (const wrong of [0, -5, 1.5, 3_000_000_000]) {
+      assert.equal(
+        testTool.codeOf(() => oidcClientCredentials({ ...options, timeoutMs: wrong })),
+        'leyyo.http.oidc.invalid-options',
+      );
+    }
+  });
+
+  test('[http-t368] the time limit of a request holds while its token is asked for', async () => {
+    const fake = slowIdp(400, 5000);
+    const client = new HttpClient({
+      baseUrl: 'https://stock',
+      tokenProvider: oidcClientCredentials(options),
+    });
+    const at = performance.now();
+    await assert.rejects(client.get('/items', { timeoutMs: 50 }), HttpClientTimeoutError);
+    assert.ok(performance.now() - at < 300);
+    assert.equal(fake.sent.filter((r) => !isToken(r)).length, 0);
+    // The token request went on: the next call has its token.
+    assert.equal((await client.get('/items')).status, 200);
+    assert.equal(fake.sent.filter(isToken).length, 1);
+  });
+});
+
+describe('a token due for renewal that is still valid', () => {
+  const options = { tokenUrl: 'https://idp/token', clientId: 'orders', clientSecret: 's3cret' };
+  const isToken = (r: HttpClientRequest): boolean => r.url === options.tokenUrl;
+  const asked = (fake: FakeHttpClientProvider): number => fake.sent.filter(isToken).length;
+  /** A token endpoint whose nth answer is `answers[n]`, the last one from then on. */
+  const idp = (
+    ...answers: readonly (() => HttpClientReply | Promise<HttpClientReply>)[]
+  ): FakeHttpClientProvider => {
+    const fake = server();
+    let count = 0;
+    fake.answer = async (r) => {
+      if (!isToken(r)) {
+        return json(200, { ok: true });
+      }
+      count += 1;
+      return answers[Math.min(count, answers.length) - 1]?.() ?? json(500);
+    };
+    return fake;
+  };
+  /** A token for five minutes, due for renewal after four. */
+  const give = (value: string) => (): HttpClientReply =>
+    json(200, { access_token: value, expires_in: 300 });
+  const down = (): HttpClientReply => json(503);
+  /** Collects the warnings in place of the log. */
+  const quiet = (): unknown[][] => {
+    const warnings: unknown[][] = [];
+    const proto = Logger.prototype as unknown as { readonly warn: unknown };
+    vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
+      warnings.push(args);
+    });
+    return warnings;
+  };
+
+  test('[http-t372] a failed early renewal keeps the valid token, warns, asks again after 30 s; past its end the call fails', async () => {
+    const warned = quiet();
+    const fake = idp(give('t1'), down);
+    const token = oidcClientCredentials(options);
+    assert.equal(await token(), 't1');
+    later(241_000);
+    assert.equal(await token(), 't1');
+    assert.equal(await token(), 't1');
+    assert.equal(asked(fake), 2);
+    assert.equal(warned.length, 1);
+    later(30_000);
+    assert.equal(await token(), 't1');
+    assert.equal(asked(fake), 3);
+    later(30_000);
+    await assert.rejects(async () => token(), ServiceUnavailableError);
+  });
+
+  test('[http-t373] a slow early renewal holds a call for a part of its own time limit only, and its token is used once it comes', async () => {
+    quiet();
+    const fake = idp(give('t1'), () => testTool.settle(300).then(give('t2')));
+    const client = new HttpClient({
+      baseUrl: 'https://stock',
+      tokenProvider: oidcClientCredentials(options),
+    });
+    await client.get('/items');
+    later(241_000);
+    await client.get('/items', { timeoutMs: 200 });
+    assert.equal(fake.sent.at(-1)?.headers['Authorization'], 'Bearer t1');
+    await testTool.settle(350);
+    await client.get('/items');
+    assert.equal(fake.sent.at(-1)?.headers['Authorization'], 'Bearer t2');
+    assert.equal(asked(fake), 2);
+  });
+
+  test('[http-t374] a token the called service refused with 401 is never sent again, also when no new one can be had', async () => {
+    quiet();
+    const fake = idp(give('t1'), down, give('t2'));
+    const grant = fake.answer;
+    fake.answer = (r) => (r.headers['Authorization'] === 'Bearer t1' ? json(401) : grant(r));
+    const read = oidcClientCredentials(options);
+    // A driver may wrap the provider; the refusal reaches the token all the same.
+    const client = new HttpClient({ baseUrl: 'https://stock', tokenProvider: () => read() });
+    await assert.rejects(client.get('/items'), UnauthorizedError);
+    await assert.rejects(client.get('/items'), ServiceUnavailableError);
+    assert.equal((await client.get('/items')).status, 200);
+    await client.get('/items');
+    assert.equal(asked(fake), 3);
+    // Also a stream, and only a token that was sent.
+    fake.answer = (r) => (isToken(r) ? give('t3')() : json(401));
+    await assert.rejects(client.get('/items', { shouldSendToken: false }), UnauthorizedError);
+    assert.equal(await read(), 't2');
+    await assert.rejects(client.stream('GET', '/items'), UnauthorizedError);
+    assert.equal(await read(), 't3');
+  });
+
+  test('[http-t377] a provider that can be told gets the time of the call and the token a service refused', async () => {
+    quiet();
+    const told: unknown[] = [];
+    const own = Object.assign(
+      (call?: unknown) => {
+        told.push(call);
+        return 'c1';
+      },
+      { refuse: (token: string) => void told.push(token) },
+    );
+    const fake = idp(give('t1'), give('t2'));
+    const grant = fake.answer;
+    fake.answer = (r) => (isToken(r) ? grant(r) : json(401));
+    const client = new HttpClient({ baseUrl: 'https://stock', tokenProvider: own });
+    await assert.rejects(client.get('/items', { timeoutMs: 800 }), UnauthorizedError);
+    assert.deepEqual(told, [{ timeoutMs: 800 }, 'c1']);
+    // Another function gets nothing: its parameters are its own.
+    const plain = new HttpClient({
+      baseUrl: 'https://stock',
+      tokenProvider: (...args: unknown[]) => `n${String(args.length)}`,
+    });
+    await assert.rejects(plain.get('/items'), UnauthorizedError);
+    assert.equal(fake.sent.at(-1)?.headers['Authorization'], 'Bearer n0');
+    // The providers of this package can be told by other clients (gRPC).
+    const token = oidcClientCredentials(options);
+    assert.equal(await token({ timeoutMs: 500 }), 't1');
+    token.refuse('t1');
+    assert.equal(await token(), 't2');
+  });
+
+  test('[http-t375] an exchanged token is kept too when its early renewal fails', async () => {
+    quiet();
+    const fake = idp(give('x1'), down);
+    const token = oidcTokenExchange({
+      ...options,
+      audience: 'velo.stock',
+      subjectToken: () => 'user-a',
+    });
+    assert.equal(await token(), 'x1');
+    later(241_000);
+    assert.equal(await token(), 'x1');
+    assert.equal(await token(), 'x1');
+    assert.equal(asked(fake), 2);
+    later(60_000);
+    await assert.rejects(async () => token(), ServiceUnavailableError);
+  });
+
+  test("[http-t376] a refused exchange ends the use of the kept token: the caller's own is no longer good", async () => {
+    quiet();
+    const refused = (): HttpClientReply => json(400, { error: 'invalid_grant' });
+    const tooMany = (): HttpClientReply => json(429);
+    idp(give('x1'), tooMany, refused);
+    const token = oidcTokenExchange({
+      ...options,
+      audience: 'velo.stock',
+      subjectToken: () => 'user-a',
+    });
+    assert.equal(await token(), 'x1');
+    later(241_000);
+    // Too many requests say nothing about the caller.
+    assert.equal(await token(), 'x1');
+    later(30_000);
+    await assert.rejects(async () => token(), OidcTokenRefusedError);
+    await assert.rejects(async () => token(), OidcTokenRefusedError);
   });
 });

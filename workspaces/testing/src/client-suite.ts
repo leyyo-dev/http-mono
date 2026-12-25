@@ -65,6 +65,9 @@ const redirects = { target: '', hits: 0 };
 /** Whether the endless large answer of the suite was closed after the client stopped reading it. */
 const larges = { isClosed: false };
 
+/** How many requests the pay endpoint got whole: those a service would have carried out. */
+const payments = { count: 0 };
+
 /** How many requests reached the server of the suite. */
 const arrivals = { count: 0 };
 
@@ -225,6 +228,15 @@ async function answer(request: IncomingMessage, response: ServerResponse): Promi
       response.writeHead(204);
       response.end();
       return;
+    case '/api/pay':
+      await readBody(request);
+      payments.count++;
+      json(200, {});
+      return;
+    case '/api/login':
+      response.writeHead(204, { 'Set-Cookie': 'SESSION=first-user; Path=/' });
+      response.end();
+      return;
     case '/api/redirect':
       response.writeHead(302, { Location: redirects.target });
       response.end();
@@ -343,6 +355,15 @@ export function httpClientSuite(
   });
 
   describe(`answers`, () => {
+    test(`[http-t362] a cookie of an answer never goes out with a later request`, async () => {
+      const another = new HttpClient({ baseUrl: `${origin}/api` });
+      await client.post('/login');
+      const later = await client.get<Echo>('/echo');
+      assert.equal(later.body.headers['cookie'], undefined);
+      const own = await another.get<Echo>('/echo', { headers: { Cookie: 'SESSION=second-user' } });
+      assert.equal(own.body.headers['cookie'], 'SESSION=second-user');
+    });
+
     test(`[http-t43] reads JSON, text and bytes by the content type; empty is undefined`, async () => {
       assert.equal((await client.get('/text')).body, 'plain');
       testMatch.same([...(await client.get<Uint8Array>('/bytes')).body], [1, 2, 3]);
@@ -528,6 +549,47 @@ export function httpClientSuite(
         controller.abort();
       }, 20);
       await assert.rejects(pending, HttpClientCanceledError);
+    });
+
+    test(`[http-t363] a request whose signal aborted before is HttpClientCanceledError and never sent`, async () => {
+      const signal = AbortSignal.abort();
+      const before = arrivals.count;
+      const text = (): AsyncIterable<Uint8Array> =>
+        ReadableStream.from([new TextEncoder().encode('a')]);
+      for (const send of [
+        () => client.post('/pay', { amount: 1 }, { signal }),
+        () => client.post('/pay', text(), { signal }),
+        () => client.stream('POST', '/pay', { body: { amount: 1 }, signal }),
+      ]) {
+        const failed = await testTool.rejectionOf(send);
+        assert.ok(failed instanceof HttpClientCanceledError, String(failed));
+      }
+      await testTool.settle(100);
+      assert.equal(arrivals.count, before);
+    });
+
+    test(`[http-t364] an upload canceled or out of time while its source is read is never completed`, async () => {
+      async function* slow(): AsyncGenerator<Uint8Array> {
+        for (let index = 0; index < 4; index++) {
+          yield new TextEncoder().encode('a');
+          await testTool.settle(50);
+        }
+      }
+      payments.count = 0;
+      for (const isStream of [false, true]) {
+        const send = (given: { signal?: AbortSignal; timeoutMs?: number }): Promise<unknown> =>
+          isStream
+            ? client.stream('POST', '/pay', { body: slow(), ...given })
+            : client.post('/pay', slow(), given);
+        const started = performance.now();
+        const canceled = await testTool.rejectionOf(send({ signal: AbortSignal.timeout(80) }));
+        assert.ok(canceled instanceof HttpClientCanceledError, String(canceled));
+        const late = await testTool.rejectionOf(send({ timeoutMs: 80 }));
+        assert.ok(late instanceof HttpClientTimeoutError, String(late));
+        assert.ok(performance.now() - started < 350, 'waited for the source');
+      }
+      await testTool.settle(300);
+      assert.equal(payments.count, 0);
     });
 
     test(`[http-t57] the services of the answer stay with the revived error`, async () => {

@@ -1,5 +1,6 @@
-import type { TokenProvider } from './client.ts';
-import { oidcEndpoint, type GrantedToken, type OidcEndpointOptions } from './oidc-endpoint.ts';
+import { oidcEndpoint, type OidcEndpointOptions } from './oidc-endpoint.ts';
+import { oidcTokenCaches } from './oidc-token-cache.ts';
+import type { RefusableTokenProvider } from './refusable-token-provider.ts';
 
 /** Options of `oidcClientCredentials`. */
 export interface OidcClientCredentialsOptions extends OidcEndpointOptions {
@@ -19,6 +20,10 @@ export interface OidcClientCredentialsOptions extends OidcEndpointOptions {
  * `earlyRefreshMs` is at most half of it, so a broken answer can neither keep a token for ever nor
  * make every call ask for a new one.
  *
+ * While the token is valid, a renewal that fails or takes longer than 2 seconds fails no call: the
+ * token is used until it expires, with a warning and a new try after 30 seconds. A token the
+ * called service refused with a 401 is not used again: the next call asks for a new one.
+ *
  * A discovered token endpoint is trusted only when the document's `issuer` is the configured one
  * (RFC 8414, section 3.3) and the endpoint is on the issuer's origin (or one of `tokenOrigins`);
  * else the call fails with `OidcUntrustedDiscoveryError` and the secret is not sent. The issuer,
@@ -30,24 +35,20 @@ export interface OidcClientCredentialsOptions extends OidcEndpointOptions {
  * @see RFC 6749 4.4
  * @see RFC 8414 3.3
  */
-export function oidcClientCredentials(options: OidcClientCredentialsOptions): TokenProvider {
+export function oidcClientCredentials(
+  options: OidcClientCredentialsOptions,
+): RefusableTokenProvider {
   oidcEndpoint.check(options, 'oidcClientCredentials');
-  let cached: GrantedToken | undefined;
-  let pending: Promise<string> | undefined;
-
-  const fetchToken = async (): Promise<string> => {
-    const tokenUrl = await oidcEndpoint.tokenUrlOf(options);
-    cached = await oidcEndpoint.grant(tokenUrl, options, { grant_type: 'client_credentials' });
-    return cached.value;
-  };
-
-  return () => {
-    if (cached !== undefined && Date.now() < cached.renewAt) {
-      return cached.value;
-    }
-    pending ??= fetchToken().finally(() => {
-      pending = undefined;
-    });
-    return pending;
-  };
+  const { clientId, audience } = options;
+  const cache = oidcTokenCaches.create(
+    { provider: 'oidcClientCredentials', clientId, audience },
+    1,
+  );
+  return oidcTokenCaches.providerOf(() =>
+    cache.tokenOf('', async () =>
+      oidcEndpoint.grant(await oidcEndpoint.tokenUrlOf(options), options, {
+        grant_type: 'client_credentials',
+      }),
+    ),
+  );
 }

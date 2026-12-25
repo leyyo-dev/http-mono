@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.70 (2026-12-25)
+
+http: the token is renewed once and never used after a 401; time limits on the oidc helpers
+
 ## 2.0.68 (2026-12-23)
 
 a hub attached late reads the endpoints again from the package's own registry (prd.11)

@@ -178,7 +178,7 @@ Only the application attaches; a second client with a taken name is
   It is called before every try (a retry is signed again, with a fresh timestamp) with the
   method, the full URL with its query, the headers as sent (without `Authorization`,
   `Content-Type` already set) and the encoded body (`undefined` for a stream, with
-  `isStreamBody`), and gives back the headers to add, `Authorization` among them; a header it
+  `isStreamBody`, `timeoutMs`), and gives back the headers to add, `Authorization` among them; a header it
   gives replaces one of the same name in any case. A client has one of `tokenProvider`,
   `basicAuth` and `signer` (a developer error otherwise); `shouldSendToken: false` leaves the
   signature out, and a signer cannot give the correlation header.
@@ -741,7 +741,7 @@ ids?: string[] }`.
 As every `HttpClient`: a bearer token through `tokenProvider`, or a header.
 
 - `oidcClientCredentials(options)` (`issuer` or `tokenUrl`, `clientId`, `clientSecret`, and
-  optionally `scope`, `audience`, `clientAuth`, `earlyRefreshMs`, `tokenOrigins`) is a `tokenProvider` of the OAuth 2.0
+  optionally `scope`, `audience`, `clientAuth`, `earlyRefreshMs`, `timeoutMs`, `tokenOrigins`) is a `tokenProvider` of the OAuth 2.0
   client-credentials grant. It reads the token endpoint once from
   `{issuer}/.well-known/openid-configuration` (or takes `tokenUrl`), posts
   `grant_type=client_credentials` form encoded with the client authenticated by HTTP Basic
@@ -764,6 +764,18 @@ As every `HttpClient`: a bearer token through `tokenProvider`, or a header.
   its status (`ServiceUnavailableError`, `BadGatewayError`, `GatewayTimeoutError`; a 500 is
   `InternalServerError`, which `retry` never tries again; http-t155, http-t320), and one that cannot be reached or does
   not answer in time is `HttpClientNetworkError` / `HttpClientTimeoutError`. A failed request is not kept; the next call tries again.
+  **Behaviour change (2026-12-25):** while the token is valid, a renewal that fails or is slow fails
+  no call: the call waits at most 2 s (and a quarter of its own `timeoutMs`), then the current token
+  is used until it expires, with a warning and a new try after 30 s (http-t372, http-t373). A token the called
+  service refused with a 401 is never sent again; the call itself fails as before, and the next one
+  asks for a new token (http-t374), so a service that answers every token with a 401 costs a token
+  request per call.
+  The provider is a `RefusableTokenProvider`: it can be called with `{ timeoutMs }` of the call, and
+  `refuse(token)` tells it of a refused token. `HttpClient` does both for every `tokenProvider` that
+  has `refuse` (your own, `bearerOf` of `@leyyo/cloud-azure` and `@leyyo/cloud-gcp`), other clients (gRPC) for
+  this one; a function without `refuse` is called without an argument (http-t377).
+  `timeoutMs` limits a request to the server; left out, it is the default of the area (the
+  provider, `HTTP_CLIENT_TIMEOUT_MS`), else 10 s (http-t367).
 - `oidcTokenExchange(options)` (the options of `oidcClientCredentials`, a required `audience`,
   and optionally `actorToken`, `subjectToken`, `maxCachedTokens`) is a `tokenProvider` of the
   OAuth 2.0 token exchange (RFC 8693): the token of the caller (`AUTH_TOKEN` of the active call,
@@ -775,9 +787,16 @@ As every `HttpClient`: a bearer token through `tokenProvider`, or a header.
   the lifetimes and the errors are those of `oidcClientCredentials`. Exchanged tokens are kept by
   a hash of the caller's token, never shared between callers (http-t162), until `expires_in` minus
   `earlyRefreshMs`; at most `maxCachedTokens` (10 000), the expired and then the oldest dropped
-  first. A refused exchange is `OidcTokenRefusedError`; there is never a fallback to a token of the
+  first. A failed renewal leaves the valid token in use here too (http-t375), but a refused exchange (400, 401, 403) ends it: the caller's token is no longer good (http-t376). A refused exchange is `OidcTokenRefusedError`; there is never a fallback to a token of the
   service alone (http-t163). Without a caller's token the call is a developer error
   (`leyyo.http.oidc.no-subject-token`): work without a caller uses a client with its own token.
   Per service it goes into `@RemoteService({ token: oidcTokenExchange({ ... }) })`; a service that
   takes no token gets none.
+- **Behaviour change (2026-12-24):** a token request belongs to no call. It runs in a
+  context of its own (`oidc-token`), also when a call loaded the package first (http-t370), with its own `timeoutMs`, so a call that is canceled or
+  whose deadline passes no longer fails the other calls that wait for the same token (http-t366);
+  a context OpenTelemetry keeps itself is the one of the call that started it. Each call waits for a token, credentials or a
+  signature no longer than its own `timeoutMs` and signal (http-t368), and one whose signal is
+  aborted already asks for none and sends nothing (http-t365). A `timeoutMs` given only to the
+  client no longer makes the token request fail with `leyyo.http.client.missing-timeout`.
 - An API key is a header of the client, no code: `headers: { 'Api-Key': key }` (no `X-` prefix).

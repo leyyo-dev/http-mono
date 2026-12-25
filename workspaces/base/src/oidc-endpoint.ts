@@ -1,5 +1,14 @@
-import { CommonConfig, config, DeveloperError, HTTP_ERROR_CLASSES, HttpError } from '@leyyo/core';
+import {
+  asl,
+  CommonConfig,
+  config,
+  DeveloperError,
+  HTTP_ERROR_CLASSES,
+  HttpError,
+  provider,
+} from '@leyyo/core';
 import { HTTP_URL_PATTERN, HttpClient } from './client.ts';
+import { HttpClientDefaultConfig } from './config/http-client-default.config.ts';
 import { HttpClientBodyError } from './errors/http-client-body.error.ts';
 import { HttpClientNetworkError } from './errors/http-client-network.error.ts';
 import { HttpClientTimeoutError } from './errors/http-client-timeout.error.ts';
@@ -7,6 +16,7 @@ import { OidcAnswerError } from './errors/oidc-answer.error.ts';
 import { OidcTokenRefusedError } from './errors/oidc-token-refused.error.ts';
 import { OidcUntrustedDiscoveryError } from './errors/oidc-untrusted-discovery.error.ts';
 import { OidcClientAuthItems, type OidcClientAuth } from './oidc-client-auth.ts';
+import { HttpClientProvider, MAX_TIMER_MS } from './provider.ts';
 
 /** What every token provider of an OpenID Connect server is given. */
 export interface OidcEndpointOptions {
@@ -38,6 +48,12 @@ export interface OidcEndpointOptions {
    */
   readonly earlyRefreshMs?: number;
   /**
+   * How long a request to the server (the discovery, the token) may take. Left out, it is the
+   * default of the `http-client` area (its provider, then `HTTP_CLIENT_TIMEOUT_MS`), else 10 000
+   * ms. The `timeoutMs` of the client that uses the token is not known here.
+   */
+  readonly timeoutMs?: number;
+  /**
    * Origins (`https://oauth2.example.com`) where the discovered `token_endpoint` may be besides
    * the issuer's own, for a provider whose token endpoint is on another host. None by default:
    * the client secret goes only to the issuer's origin.
@@ -45,13 +61,22 @@ export interface OidcEndpointOptions {
   readonly tokenOrigins?: readonly string[];
 }
 
-/** A token the server gave and when it must be renewed (epoch milliseconds). */
+/** A token the server gave, when it is due for renewal and when it ends (epoch milliseconds). */
 export interface GrantedToken {
   readonly value: string;
   readonly renewAt: number;
+  /** The end the server gave, counted from before the request. */
+  readonly expiresAt: number;
 }
 
 const DEFAULT_EARLY_REFRESH_MS = 60_000;
+/** The time limit of a token request when neither the options nor the area give one. */
+const DEFAULT_TIMEOUT_MS = 10_000;
+/**
+ * The kind of the context a token request runs in. It is shared, so it never ends with the cancel
+ * or the deadline of the one call that happened to start it, nor of the one that loaded this module.
+ */
+const TOKEN_CONTEXT = 'oidc-token';
 /** How long a token is kept when its answer has no `expires_in`. */
 const DEFAULT_LIFETIME_MS = 300_000;
 /**
@@ -147,7 +172,18 @@ class OidcEndpointImpl implements OidcEndpoint {
         );
       }
     }
-    const { earlyRefreshMs } = options;
+    const { earlyRefreshMs, timeoutMs } = options;
+    if (
+      timeoutMs !== undefined &&
+      (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMER_MS)
+    ) {
+      throw invalid(
+        'timeoutMs',
+        'timeoutMs must be a positive integer of milliseconds',
+        'timeoutMs limits a request for the discovery document or a token, in whole milliseconds, at most 2147483647.',
+        'Give a whole number of milliseconds, e.g. timeoutMs: 5_000, or leave it out for the default of the http-client area, else 10 000.',
+      );
+    }
     if (earlyRefreshMs !== undefined && (!Number.isInteger(earlyRefreshMs) || earlyRefreshMs < 0)) {
       throw invalid(
         'earlyRefreshMs',
@@ -164,7 +200,7 @@ class OidcEndpointImpl implements OidcEndpoint {
       return options.tokenUrl;
     }
     this._checkSecure(options.issuer ?? '', 'issuer');
-    return this._discover(options.issuer ?? '', options.tokenOrigins ?? []);
+    return this._discover(options.issuer ?? '', options);
   }
 
   async grant(
@@ -183,19 +219,22 @@ class OidcEndpointImpl implements OidcEndpoint {
     if (options.clientAuth === 'post') {
       form.set('client_id', options.clientId);
       form.set('client_secret', options.clientSecret);
-      client = this._clientOf(tokenUrl);
+      client = this._clientOf(tokenUrl, options);
     } else {
-      client = this._clientOf(tokenUrl, {
+      client = this._clientOf(tokenUrl, options, {
         // RFC 6749 2.3.1: both are form encoded before they are joined, so a colon cannot clash.
         user: this._formEncode(options.clientId),
         password: this._formEncode(options.clientSecret),
       });
     }
+    const askedAt = Date.now();
     let answer: Record<string, unknown> | undefined;
     try {
-      const response = await client.post<Record<string, unknown> | undefined>('', form.toString(), {
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      });
+      const response = await asl.run(TOKEN_CONTEXT, () =>
+        client.post<Record<string, unknown> | undefined>('', form.toString(), {
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        }),
+      );
       answer = response.body;
     } catch (e) {
       // Only a 4xx of the token endpoint is a refusal. A 5xx is the endpoint being unavailable and
@@ -216,14 +255,16 @@ class OidcEndpointImpl implements OidcEndpoint {
       throw new OidcAnswerError({ url: tokenUrl, field: 'access_token' });
     }
     const expiresIn = answer?.['expires_in'];
-    const lifetimeMs =
+    const givenMs =
       typeof expiresIn === 'number' && Number.isFinite(expiresIn)
-        ? Math.min(Math.max(expiresIn * 1000, MIN_LIFETIME_MS), MAX_LIFETIME_MS)
+        ? Math.min(expiresIn * 1000, MAX_LIFETIME_MS)
         : DEFAULT_LIFETIME_MS;
+    const lifetimeMs = Math.max(givenMs, MIN_LIFETIME_MS);
     const earlyRefreshMs = options.earlyRefreshMs ?? DEFAULT_EARLY_REFRESH_MS;
     return {
       value,
       renewAt: Date.now() + lifetimeMs - Math.min(earlyRefreshMs, lifetimeMs / 2),
+      expiresAt: askedAt + givenMs,
     };
   }
 
@@ -234,10 +275,13 @@ class OidcEndpointImpl implements OidcEndpoint {
    * @see OpenID Connect Discovery 4
    * @see RFC 8414 3.3
    */
-  private async _discover(issuer: string, tokenOrigins: readonly string[]): Promise<string> {
+  private async _discover(issuer: string, options: OidcEndpointOptions): Promise<string> {
+    const { tokenOrigins = [] } = options;
     const base = issuer.replace(/\/+$/, '');
     const url = `${base}/.well-known/openid-configuration`;
-    const response = await this._clientOf(url).get<Record<string, unknown> | undefined>('');
+    const response = await asl.run(TOKEN_CONTEXT, () =>
+      this._clientOf(url, options).get<Record<string, unknown> | undefined>(''),
+    );
     const endpoint = response.body?.['token_endpoint'];
     if (typeof endpoint !== 'string' || !HTTP_URL_PATTERN.test(endpoint)) {
       throw new OidcAnswerError({ url, field: 'token_endpoint' });
@@ -302,14 +346,29 @@ class OidcEndpointImpl implements OidcEndpoint {
   }
 
   /** A client of one address, which sends nothing of the context. */
-  private _clientOf(url: string, basicAuth?: { user: string; password: string }): HttpClient {
+  private _clientOf(
+    url: string,
+    options: OidcEndpointOptions,
+    basicAuth?: { user: string; password: string },
+  ): HttpClient {
     return new HttpClient({
       name: 'oidc',
       baseUrl: url,
+      timeoutMs: this._timeoutOf(options),
       shouldSendCorrelationId: false,
       shouldPropagate: false,
       ...(basicAuth === undefined ? {} : { basicAuth }),
     });
+  }
+
+  /** The time limit of a request: the option, the default of the area, else 10 seconds. */
+  private _timeoutOf(options: OidcEndpointOptions): number {
+    return (
+      options.timeoutMs ??
+      provider.get(HttpClientProvider).timeoutMs ??
+      (config.isLoaded ? config.get(HttpClientDefaultConfig).timeoutMs : undefined) ??
+      DEFAULT_TIMEOUT_MS
+    );
   }
 
   /** `application/x-www-form-urlencoded` of one value. */

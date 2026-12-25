@@ -13,7 +13,7 @@ import {
   type HttpClientSetupOptions,
   type HttpClientStreamReply,
 } from '@leyyo/http';
-import { PassThrough } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import superagent, { type Response, type SuperAgentRequest } from 'superagent';
 
 /** The agent of superagent: its cookies, TLS options and defaults are shared by the requests. */
@@ -28,12 +28,24 @@ export interface SuperagentSetupOptions extends HttpClientSetupOptions {
 export class SuperagentSetup extends HttpClientSetup<SuperagentProvider, SuperagentSetupOptions> {
   /**
    * The agent the requests go through, prepared by the application
-   * (`superagent.agent().ca(cert)`); a new one by default. Its `redirects` setting is overridden:
+   * (`superagent.agent().ca(cert)`); a new one by default, which keeps no cookies. An agent given
+   * here keeps the cookies of every answer and sends them with the requests of every `HttpClient`,
+   * whoever they are made for: only for a target the application calls as one user. Its `redirects` setting is overridden:
    * redirects are never followed.
    */
   agent(agent: SuperagentAgent): this {
     return this.set('agent', agent);
   }
+}
+
+/**
+ * An agent whose cookie jar takes nothing in: the provider sends the requests of the whole process,
+ * and one user's session must not go out with the request of another.
+ */
+function agentWithoutCookies(): SuperagentAgent {
+  const agent = superagent.agent();
+  agent.jar.setCookies = () => [];
+  return agent;
 }
 
 /** Codes of a superagent timeout. */
@@ -60,23 +72,25 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
 
   protected constructor(name: string | undefined, options: Readonly<SuperagentSetupOptions>) {
     super('superagent', name, options.client);
-    this.native = options.agent ?? superagent.agent();
+    this.native = options.agent ?? agentWithoutCookies();
   }
 
   /** Sends the request; superagent sends no stream, so a stream body is read whole first. */
   async send(given: HttpClientRequest): Promise<HttpClientReply> {
     const agent = this._agentOf(given);
-    const request = await this.wholeBody(given);
-    const req = this._request(request);
-    if (agent !== undefined) {
-      req.agent(agent);
-    }
-    const onAbort = (): void => {
-      req.abort();
-    };
-    request.signal?.addEventListener('abort', onAbort, { once: true });
-    const aborted = this._aborted(request);
+    const { signal } = given;
+    const aborted = this._aborted(signal, (e) => this._failure(e, given));
+    let onAbort: (() => void) | undefined;
     try {
+      const request = await this._readBefore(given, signal, aborted.promise);
+      const req = this._request(request);
+      if (agent !== undefined) {
+        req.agent(agent);
+      }
+      onAbort = (): void => {
+        req.abort();
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
       // An aborted request never settles in superagent; the signal ends the wait instead.
       const res = await Promise.race([req.then((r) => r), aborted.promise]);
       return {
@@ -85,21 +99,24 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
         body: this._bodyOf(res),
       };
     } catch (e) {
-      throw this._failure(e, request);
+      throw this._failure(e, given);
     } finally {
-      request.signal?.removeEventListener('abort', onAbort);
+      if (onAbort !== undefined) {
+        signal?.removeEventListener('abort', onAbort);
+      }
       aborted.dispose();
     }
   }
+
   /**
    * Gives the answer once its headers came, its body as it comes; the time limit runs until the
    * headers.
    */
   override async stream(given: HttpClientRequest): Promise<HttpClientStreamReply> {
     const agent = this._agentOf(given);
-    const request = await this.wholeBody(given);
-    const limit = this.streamLimit(request);
-    const fallback = (e: unknown): Error => this._failure(e, request);
+    const limit = this.streamLimit(given);
+    const fallback = (e: unknown): Error => this._failure(e, given);
+    const request = await this._readForStream(given, limit, fallback);
     let req = this.native[this._methodOf(request)](request.url)
       .set({ ...request.headers })
       .redirects(0);
@@ -239,22 +256,89 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
     return request.method.toLowerCase() as 'get';
   }
 
+  /** `_readBefore` of a streamed answer, within its time limit. */
+  private async _readForStream(
+    given: HttpClientRequest,
+    limit: ReturnType<SuperagentProvider['streamLimit']>,
+    fallback: (e: unknown) => Error,
+  ): Promise<HttpClientRequest & { readonly body?: Uint8Array }> {
+    const aborted = this._aborted(limit.signal, (e) => limit.failure(e, fallback));
+    try {
+      return await this._readBefore(given, limit.signal, aborted.promise);
+    } catch (e) {
+      throw limit.failure(e, fallback);
+    } finally {
+      aborted.dispose();
+    }
+  }
+
   /**
-   * A promise that rejects when the caller's signal aborts and never settles without one;
+   * The request with its body read whole, unless `signal` aborts first: `aborted` ends the wait
+   * and the source is read no further. superagent never looks at a signal, so a request that was
+   * canceled before it is made must not be made at all.
+   */
+  private async _readBefore(
+    given: HttpClientRequest,
+    signal: AbortSignal | undefined,
+    aborted: Promise<never>,
+  ): Promise<HttpClientRequest & { readonly body?: Uint8Array }> {
+    const { body, ...rest } = given;
+    const source =
+      body === undefined || body instanceof Uint8Array ? body : this._until(body, signal);
+    const reading = this.wholeBody({ ...rest, ...(source === undefined ? {} : { body: source }) });
+    const request = await Promise.race([reading, aborted]);
+    return signal?.aborted === true ? aborted : request;
+  }
+
+  /**
+   * The chunks of a body until `signal` aborts. A stream is destroyed then, so it holds its file or
+   * socket no longer; another source can only be left at its next chunk.
+   * @yields {Uint8Array} A chunk of the body.
+   */
+  private async *_until(
+    body: AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
+    signal: AbortSignal | undefined,
+  ): AsyncIterable<Uint8Array> {
+    const source = body instanceof ReadableStream ? Readable.fromWeb(body) : body;
+    const stop = (): void => {
+      if (source instanceof Readable) {
+        source.destroy();
+      }
+    };
+    signal?.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted === true) {
+      stop();
+    }
+    try {
+      for await (const chunk of source) {
+        if (signal?.aborted === true) {
+          return;
+        }
+        yield chunk as Uint8Array;
+      }
+    } finally {
+      signal?.removeEventListener('abort', stop);
+    }
+  }
+
+  /**
+   * A promise that rejects with `failure` when `signal` aborts and never settles without one;
    * `dispose` removes its listener, so a signal shared by many requests keeps none of them.
    */
-  private _aborted(request: HttpClientRequest): {
+  private _aborted(
+    signal: AbortSignal | undefined,
+    failure: (e: unknown) => Error,
+  ): {
     readonly promise: Promise<never>;
     readonly dispose: () => void;
   } {
-    const signal = request.signal;
     let fail: (() => void) | undefined;
     const promise = new Promise<never>((_resolve, reject) => {
       if (signal === undefined) {
         return;
       }
       fail = (): void => {
-        reject(this._failure(signal.reason, request));
+        reject(failure(signal.reason));
       };
       if (signal.aborted) {
         fail();
@@ -262,6 +346,8 @@ export class SuperagentProvider extends HttpClientProvider<SuperagentAgent> {
         signal.addEventListener('abort', fail, { once: true });
       }
     });
+    // It may reject while nothing waits for it.
+    promise.catch(() => undefined);
     return {
       promise,
       dispose: () => {

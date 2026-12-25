@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { AUTH_TOKEN, callScope, DeveloperError } from '@leyyo/core';
 import type { TokenProvider } from './client.ts';
+import { OidcTokenRefusedError } from './errors/oidc-token-refused.error.ts';
 import { oidcEndpoint, type GrantedToken, type OidcEndpointOptions } from './oidc-endpoint.ts';
+import { oidcTokenCaches } from './oidc-token-cache.ts';
+import type { RefusableTokenProvider } from './refusable-token-provider.ts';
 
 /** Options of `oidcTokenExchange`. */
 export interface OidcTokenExchangeOptions extends OidcEndpointOptions {
@@ -29,6 +32,8 @@ export interface OidcTokenExchangeOptions extends OidcEndpointOptions {
 const ACCESS_TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:access_token';
 const GRANT_TYPE = 'urn:ietf:params:oauth:grant-type:token-exchange';
 const DEFAULT_MAX_CACHED_TOKENS = 10_000;
+/** The statuses that refuse an exchange itself; another 4xx (408, 429) says nothing about it. */
+const REFUSALS: readonly number[] = [400, 401, 403];
 
 /**
  * A `tokenProvider` that exchanges the caller's token for one meant for the target service, by
@@ -40,7 +45,8 @@ const DEFAULT_MAX_CACHED_TOKENS = 10_000;
  *
  * An exchanged token is kept by the caller's token (a hash of it), never shared between callers,
  * until its `expires_in` minus `earlyRefreshMs`; concurrent calls of one caller share one
- * request. A server that refuses the exchange (this service may not exchange, or the caller's
+ * request. A renewal that fails or is slow leaves the valid token in use, as in
+ * `oidcClientCredentials`, but not one the server refused. A server that refuses the exchange (this service may not exchange, or the caller's
  * token is no longer good) fails the call with `OidcTokenRefusedError`; the provider never falls
  * back to a token of this service alone.
  * ```ts
@@ -54,34 +60,39 @@ const DEFAULT_MAX_CACHED_TOKENS = 10_000;
  * `leyyo.http.oidc.no-subject-token` outside a call with a verified caller.
  * @see RFC 8693
  */
-export function oidcTokenExchange(options: OidcTokenExchangeOptions): TokenProvider {
+export function oidcTokenExchange(options: OidcTokenExchangeOptions): RefusableTokenProvider {
   oidcEndpoint.check(options, 'oidcTokenExchange');
   checkExchangeOptions(options);
   const maxCached = options.maxCachedTokens ?? DEFAULT_MAX_CACHED_TOKENS;
-  const cached = new Map<string, GrantedToken>();
-  const pending = new Map<string, Promise<string>>();
+  const cache = oidcTokenCaches.create(
+    { provider: 'oidcTokenExchange', clientId: options.clientId, audience: options.audience },
+    maxCached,
+  );
   let tokenUrl: string | undefined;
 
-  const exchange = async (key: string, subject: string): Promise<string> => {
+  const exchange = async (key: string, subject: string): Promise<GrantedToken> => {
     tokenUrl ??= await oidcEndpoint.tokenUrlOf(options);
     const actor = await options.actorToken?.();
-    const granted = await oidcEndpoint.grant(tokenUrl, options, {
-      grant_type: GRANT_TYPE,
-      subject_token: subject,
-      subject_token_type: ACCESS_TOKEN_TYPE,
-      requested_token_type: ACCESS_TOKEN_TYPE,
-      ...(actor === undefined || actor === ''
-        ? {}
-        : { actor_token: actor, actor_token_type: ACCESS_TOKEN_TYPE }),
-    });
-    if (cached.size >= maxCached) {
-      dropOld(cached, maxCached);
+    try {
+      return await oidcEndpoint.grant(tokenUrl, options, {
+        grant_type: GRANT_TYPE,
+        subject_token: subject,
+        subject_token_type: ACCESS_TOKEN_TYPE,
+        requested_token_type: ACCESS_TOKEN_TYPE,
+        ...(actor === undefined || actor === ''
+          ? {}
+          : { actor_token: actor, actor_token_type: ACCESS_TOKEN_TYPE }),
+      });
+    } catch (e) {
+      // The server no longer lets this service act for the caller: the kept token ends too.
+      if (e instanceof OidcTokenRefusedError && REFUSALS.includes(Number(e.params['status']))) {
+        cache.drop(key);
+      }
+      throw e;
     }
-    cached.set(key, granted);
-    return granted.value;
   };
 
-  return () => {
+  return oidcTokenCaches.providerOf(() => {
     const subject = (options.subjectToken ?? activeToken)();
     if (subject === undefined || subject === '') {
       throw new DeveloperError(
@@ -95,41 +106,13 @@ export function oidcTokenExchange(options: OidcTokenExchangeOptions): TokenProvi
       );
     }
     const key = createHash('sha256').update(subject).digest('base64url');
-    const token = cached.get(key);
-    if (token !== undefined && Date.now() < token.renewAt) {
-      return token.value;
-    }
-    let request = pending.get(key);
-    if (request === undefined) {
-      request = exchange(key, subject).finally(() => {
-        pending.delete(key);
-      });
-      pending.set(key, request);
-    }
-    return request;
-  };
+    return cache.tokenOf(key, () => exchange(key, subject));
+  });
 }
 
 /** The `AUTH_TOKEN` of the active call. */
 function activeToken(): string | undefined {
   return callScope()?.find(AUTH_TOKEN);
-}
-
-/** Drops the expired tokens, then the oldest ones, until a tenth of the room is free. */
-function dropOld(cached: Map<string, GrantedToken>, max: number): void {
-  const now = Date.now();
-  for (const [key, token] of cached) {
-    if (token.renewAt <= now) {
-      cached.delete(key);
-    }
-  }
-  const keep = max - Math.max(1, Math.floor(max / 10));
-  for (const key of cached.keys()) {
-    if (cached.size <= keep) {
-      break;
-    }
-    cached.delete(key);
-  }
 }
 
 /**

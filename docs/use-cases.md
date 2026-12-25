@@ -440,6 +440,8 @@ const registry = new HttpClient({
   never sent.
 - `https` is required except on a local run or a loopback host.
 - A refusal (`OidcTokenRefusedError`) is not retried; an unavailable endpoint is, like any call.
+- A renewal that fails while the token is still valid fails no call; the token is used until it
+  expires.
 
 **Why it is shaped this way.** Only `client_secret_basic` is supported; a server that takes the
 secret only in the body is not.
