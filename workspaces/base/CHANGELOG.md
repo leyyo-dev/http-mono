@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.72 (2026-12-25)
+
+http: a remote without a time limit or with a wrong address stops the start (http-t379, http-t380, http-t381; nvl-1076)
+
 ## 2.0.71 (2026-12-25)
 
 http: a token the server grants again after a 401 is kept, not asked for by every call (http-t378)

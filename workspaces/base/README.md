@@ -482,7 +482,15 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   (`../../admin`), is `BadRequestError`, never sent; a `?` or `#` in a value stays in its segment
   (http-t182, http-t298). A `@Header` field whose value cannot be sent is `BadRequestError` too
   (http-t300).
-- `baseUrl` may be a function, read on the first call, after the config is loaded.
+- `baseUrl` may be a function, read once after the config is loaded: at the end of the start, or on
+  the first call.
+- A wrong remote stops the start instead of failing at each call (http-t379): the verify hook builds
+  the client of every `@Remote` class defined by then, so a wrong address or option is told there,
+  and a route without a time limit at any level (`@Timeout`, `@Remote`, the provider,
+  `HTTP_CLIENT_TIMEOUT_MS`) is `leyyo.http.remote.missing-timeout`, which names them all. A route
+  the class writes itself is left out, and so is everything while no provider is attached. A
+  remote of a lazy unit loaded later, and a bare `HttpClient`, whose requests may bring their own
+  `timeoutMs`, are checked by the call.
 - `@Remote(CatalogService)` takes a service defined once with `@RemoteService` of
   `@leyyo/util-remote`: its `baseUrl`, token, `timeoutMs`, `retry`, circuit and `remote` name;
   `@Remote({ service: CatalogService, timeoutMs: 1000 })` gives some of its own over them.

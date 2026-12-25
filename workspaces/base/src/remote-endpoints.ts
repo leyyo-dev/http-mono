@@ -2,6 +2,7 @@ import {
   type AnyClass,
   callEndpointTool,
   type CallEndpointInput,
+  DeveloperError,
   logger,
   provider,
   testResets,
@@ -17,6 +18,11 @@ interface RemoteReport {
   readonly baseUrl: string | (() => string);
   /** The service it calls, when the remote names it. */
   readonly remote: string | undefined;
+  /**
+   * Builds the client of the class, which checks its options, and answers the routes that have no
+   * time limit at any level.
+   */
+  readonly withoutTimeout: () => readonly string[];
   /** The observer of each route by its member, once declared. */
   observers?: Map<string, () => void>;
 }
@@ -29,12 +35,15 @@ interface RemoteReport {
  */
 export interface RemoteEndpoints {
   /** Remembers the routes of a `@Remote` class; `@Remote` calls it. */
-  add(
-    cls: AnyClass,
-    routes: readonly HttpRoute[],
-    baseUrl: string | (() => string),
-    remote?: string,
-  ): void;
+  add(report: Omit<RemoteReport, 'observers'>): void;
+  /**
+   * Checks every `@Remote` class before the application serves, since a wrong one fails at each of
+   * its calls: its options and its address, and a time limit for every route. Nothing without a
+   * provider of the area. A class defined later (a lazy unit) is checked by its first call.
+   * @throws {DeveloperError} `leyyo.http.remote.missing-timeout` with every such route, and the
+   * errors of `new HttpClient` (`leyyo.http.client.invalid-base-url`, ...).
+   */
+  verify(): void;
   /** Declares the routes of every `@Remote` class not declared yet; the host does it at bootstrap. */
   declareAll(): void;
   /** Marks a route used: declares its class first when needed. */
@@ -53,13 +62,29 @@ class RemoteEndpointsImpl implements RemoteEndpoints {
     callEndpointTool.registerSource('http', 'client', () => this._declared());
   }
 
-  add(
-    cls: AnyClass,
-    routes: readonly HttpRoute[],
-    baseUrl: string | (() => string),
-    remote?: string,
-  ): void {
-    this._reports.set(cls, { cls, routes, baseUrl, remote });
+  add(report: Omit<RemoteReport, 'observers'>): void {
+    this._reports.set(report.cls, { ...report });
+  }
+
+  verify(): void {
+    if (provider.find(HttpClientProvider) === undefined) {
+      return;
+    }
+    const routes: string[] = [];
+    for (const { cls, withoutTimeout } of this._reports.values()) {
+      routes.push(...withoutTimeout().map((member) => `${cls.name}.${member}`));
+    }
+    if (routes.length > 0) {
+      throw new DeveloperError(
+        'leyyo.http.remote.missing-timeout',
+        `Remote routes without a time limit: ${routes.join(', ')}`,
+        {
+          routes,
+          hint: 'A request without a time limit can hang forever, so each call of these routes would fail; the limit is taken from @Timeout of the route, then @Remote, then the provider, then the environment.',
+          fix: 'Give it at one of the levels:\n@Remote({ baseUrl, timeoutMs: 3_000 })\n@Timeout(3_000) on the route\nAxiosProvider.create().client({ timeoutMs: 3_000 }) (the default of every client)\nHTTP_CLIENT_TIMEOUT_MS=3000 (the default from the environment)',
+        },
+      );
+    }
   }
 
   declareAll(): void {

@@ -1,4 +1,4 @@
-import { Injectable, logger, OnBootstrap, OnShutdown, provider } from '@leyyo/core';
+import { Injectable, logger, OnBootstrap, OnShutdown, OnVerify, provider } from '@leyyo/core';
 import { HttpClientProvider } from './provider.ts';
 import { remoteEndpoints } from './remote-endpoints.ts';
 
@@ -6,7 +6,8 @@ const log = logger.named('leyyo.http.HttpClientHost');
 
 /**
  * Puts the HTTP clients into the lifecycle: at bootstrap the routes of the remotes go up as client
- * call endpoints; at shutdown the provider closes what it opened (`HttpClientProvider.close`).
+ * call endpoints, at the end of the start each remote is checked, and at shutdown the provider
+ * closes what it opened (`HttpClientProvider.close`).
  * The metrics of the outgoing requests (`httpClientMetrics`) need no host: they are created
  * through `metricFactory` of `@leyyo/core`. Joins the application when the package is imported;
  * never call it yourself.
@@ -17,6 +18,18 @@ export class HttpClientHost {
   @OnBootstrap()
   attach(): Promise<void> {
     remoteEndpoints.declareAll();
+    return Promise.resolve();
+  }
+
+  /**
+   * Checks the remotes after every ready hook, when the config and the provider are there: a wrong
+   * one stops the start instead of failing at each call.
+   * @throws {DeveloperError} `leyyo.http.remote.missing-timeout` and the errors of a client's
+   * options.
+   */
+  @OnVerify()
+  verify(): Promise<void> {
+    remoteEndpoints.verify();
     return Promise.resolve();
   }
 

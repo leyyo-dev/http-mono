@@ -57,8 +57,9 @@ const EVENT_STREAM_MAX_RETRY_MS = 60_000;
  */
 export interface RemoteOptions extends Omit<HttpClientConfig, 'baseUrl'> {
   /**
-   * The address of the target service. A function is read on the first call, after the config
-   * is loaded: `() => config.get(OrdersConfig).baseUrl`. Required unless `service` gives it.
+   * The address of the target service. A function is read once, after the config
+   * is loaded (at the end of the start, or on the first call):
+   * `() => config.get(OrdersConfig).baseUrl`. Required unless `service` gives it.
    */
   readonly baseUrl?: string | (() => string);
   /**
@@ -234,7 +235,6 @@ function install(cls: AnyClass, options: RemoteOptions): void {
       );
     }
   }
-  remoteEndpoints.add(cls, routes, baseUrl, options.remote ?? service?.remote);
   let client: HttpClient | undefined;
   const clientOf = (): HttpClient => {
     // `remote` stays in `rest`: the client has no use for it and leaves it.
@@ -250,6 +250,20 @@ function install(cls: AnyClass, options: RemoteOptions): void {
     });
     return client;
   };
+  // A route the class writes itself may never go out through the client.
+  const sent = routes.filter((r) => !Object.hasOwn(cls.prototype as object, r.member));
+  remoteEndpoints.add({
+    cls,
+    routes,
+    baseUrl,
+    remote: options.remote ?? service?.remote,
+    withoutTimeout: () => {
+      const own = clientOf();
+      return sent
+        .map((r) => r.member)
+        .filter((m) => own.timeoutOf(optionOf(cls, m, timeoutDef)) === undefined);
+    },
+  });
   for (const route of routes) {
     const retry = optionOf(cls, route.member, retryDef);
     if (retry !== undefined && !httpRetry.allows(retry, route.method)) {

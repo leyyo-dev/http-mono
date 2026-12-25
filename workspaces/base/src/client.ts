@@ -542,6 +542,21 @@ export class HttpClient {
     return this;
   }
 
+  /**
+   * The time limit of a request in milliseconds: its own `timeoutMs`, else the client's, else the
+   * provider's, else `HTTP_CLIENT_TIMEOUT_MS`; `undefined` when none gives it, and such a request
+   * is `leyyo.http.client.missing-timeout`.
+   * @throws {DeveloperError} `leyyo.core.provider.missing` without a provider.
+   */
+  timeoutOf(timeoutMs?: number): number | undefined {
+    return (
+      timeoutMs ??
+      this._config.timeoutMs ??
+      provider.get(HttpClientProvider).timeoutMs ??
+      this._env()?.timeoutMs
+    );
+  }
+
   /** `GET` of `path`, below `baseUrl`. */
   get<T = unknown>(path: string, options?: HttpBodilessOptions): Promise<HttpResponse<T>> {
     return this.request<T>('GET', path, options);
@@ -937,8 +952,7 @@ export class HttpClient {
     const sender = provider.get(HttpClientProvider);
     const target = this._target(path);
     const env = this._env();
-    const ownTimeoutMs =
-      options.timeoutMs ?? this._config.timeoutMs ?? sender.timeoutMs ?? env?.timeoutMs;
+    const ownTimeoutMs = this.timeoutOf(options.timeoutMs);
     if (ownTimeoutMs === undefined) {
       throw new DeveloperError(
         'leyyo.http.client.missing-timeout',
