@@ -697,6 +697,23 @@ sqls.hook(httpHookTransport(registry), { digestKey });
 | `request(channel, data?)`              | `POST {path}/{channel}/request`; gives back the answer's body |
 | `consume(channel, handler, { mode? })` | polls `GET {path}/{channel}?mode=&group=&instance=[&after=]`  |
 
+The other side, a central application such as an admin panel, serves these routes with a controller
+of its own namespace that extends the contract `HookServerApi` (`@leyyo/server` 2.0.160 or later):
+
+```ts
+@Fqn('velo.panel.HookController')
+@Controller()
+@PanelAuth() // the application's own: whoever reaches these routes can command the services
+class HookController extends HookServerApi {
+  override async send({ channel, data }: HookMessageInput): Promise<void> { ... }
+  override async request({ channel, data }: HookMessageInput): Promise<unknown> { ... }
+  // A log level changed in the panel: an item of `logger.levels-changed`, for every pod.
+  override async poll({ channel, mode, group, after }: HookPollInput): Promise<HookPollResponse> { ... }
+}
+```
+
+`ack` is called only for a poll answered with `ids`; leave it out without acknowledgement.
+
 - `path` is `/leyyo/hooks` below the client's `baseUrl` unless `{ path }` says otherwise;
   `pollMs` is 5000 by default. A channel is `{area}.{event}` in kebab-case (`sql.opened`);
   another one is a developer error.

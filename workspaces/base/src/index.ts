@@ -46,6 +46,7 @@ export { HttpClientUpstreamError } from './errors/http-client-upstream.error.ts'
 export { OidcAnswerError } from './errors/oidc-answer.error.ts';
 export { OidcTokenRefusedError } from './errors/oidc-token-refused.error.ts';
 export { OidcUntrustedDiscoveryError } from './errors/oidc-untrusted-discovery.error.ts';
+export { HookAckInput, HookMessageInput, HookPollInput, HookServerApi } from './hook-server-api.ts';
 export {
   httpHookTransport,
   type HookAckRequest,

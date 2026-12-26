@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.73 (2026-12-26)
+
+The contract of a hook server, so a panel of any namespace serves /leyyo/hooks (http-t384, http-t385)
+
 ## 2.0.72 (2026-12-25)
 
 http: a remote without a time limit or with a wrong address stops the start (http-t379, http-t380, http-t381; nvl-1076)
