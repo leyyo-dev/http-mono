@@ -40,6 +40,7 @@ import { publicErrorGuard } from './public-error-guard.ts';
 import { remoteEndpoints } from './remote-endpoints.ts';
 import { eventStreamReader } from './event-stream-reader.ts';
 import { httpRetry, type RetryOptions } from './retry.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** Tries of an event stream to connect again in a row, without `@Retry`. */
 const EVENT_STREAM_RETRIES = 5;
@@ -88,17 +89,17 @@ if (!stereotypes.has('remote')) {
   stereotypes.define('remote', { description: 'A client of a service contract', suffix: 'remote' });
 }
 
-const remoteDef = builtin('leyyo.http.Remote', () =>
+const remoteDef = builtin(FQN.of('Remote'), () =>
   defineHost<RemoteOptions>({
-    fqn: 'leyyo.http.Remote',
+    fqn: FQN.of('Remote'),
     context: 'http-client',
     stereotype: 'remote',
   }),
 );
 
-const timeoutDef = builtin('leyyo.http.Timeout', () =>
+const timeoutDef = builtin(FQN.of('Timeout'), () =>
   registry.define<number, 'method'>({
-    fqn: 'leyyo.http.Timeout',
+    fqn: FQN.of('Timeout'),
     targets: ['method'],
     contexts: CONTEXTS,
     tags: ['http'],
@@ -108,9 +109,9 @@ const timeoutDef = builtin('leyyo.http.Timeout', () =>
   }),
 );
 
-const durationDef = builtin('leyyo.http.Duration', () =>
+const durationDef = builtin(FQN.of('Duration'), () =>
   registry.define<DurationThreshold, 'method'>({
-    fqn: 'leyyo.http.Duration',
+    fqn: FQN.of('Duration'),
     targets: ['method'],
     contexts: CONTEXTS,
     tags: ['http'],
@@ -120,9 +121,9 @@ const durationDef = builtin('leyyo.http.Duration', () =>
   }),
 );
 
-const retryDef = builtin('leyyo.http.Retry', () =>
+const retryDef = builtin(FQN.of('Retry'), () =>
   registry.define<RetryOptions, 'method'>({
-    fqn: 'leyyo.http.Retry',
+    fqn: FQN.of('Retry'),
     targets: ['method'],
     contexts: CONTEXTS,
     tags: ['http'],
@@ -171,7 +172,7 @@ export const Retry = retryDef.factory((options: RetryOptions) => retryDef.decora
  * `leyyo.http.remote.body-not-allowed` when a `HEAD` or `OPTIONS` call has body fields.
  */
 export const Remote = remoteDef.factory(
-  (given: RemoteOptions | AnyClass): UniversalDecorator =>
+  (given: RemoteOptions | AnyClass): UniversalDecorator<'class'> =>
     (value, context) => {
       const options: RemoteOptions = typeof given === 'function' ? { service: given } : given;
       remoteDef.decorate(options)(value, context);

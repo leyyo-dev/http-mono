@@ -1,5 +1,5 @@
 import { BadGatewayError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The server answered with a body that does not match its content type, e.g. broken JSON. */
 @ErrorDef(FQN, {

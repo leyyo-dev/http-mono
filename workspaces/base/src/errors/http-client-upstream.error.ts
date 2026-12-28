@@ -1,5 +1,5 @@
 import { BadGatewayError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * The remote service answered an error that is not passed on to this service's caller: a 401 or

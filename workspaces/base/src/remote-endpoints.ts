@@ -9,6 +9,7 @@ import {
 } from '@leyyo/core';
 import { joinPath, type HttpRoute } from '@leyyo/common-http';
 import { HttpClientProvider } from './provider.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The routes of one `@Remote` class, reported as client call endpoints. */
 interface RemoteReport {
@@ -52,7 +53,7 @@ export interface RemoteEndpoints {
   $testReset(): void;
 }
 
-const log = logger.named('leyyo.http.RemoteEndpoints');
+const log = logger.named(FQN.of('RemoteEndpoints'));
 
 class RemoteEndpointsImpl implements RemoteEndpoints {
   private readonly _reports = new Map<AnyClass, RemoteReport>();

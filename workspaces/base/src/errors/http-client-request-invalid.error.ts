@@ -1,5 +1,5 @@
 import { ErrorDef, InternalServerError } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * The HTTP library refused to build the request before anything was sent (an argument, a header

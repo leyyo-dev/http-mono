@@ -1,5 +1,5 @@
 import { BadGatewayError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * The server answered more than the client takes (`maxResponseBytes`), or an event stream sent a

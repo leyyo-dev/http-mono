@@ -11,8 +11,9 @@ import { HttpClientRequestInvalidError } from './errors/http-client-request-inva
 import { HttpClientResponseTooLargeError } from './errors/http-client-response-too-large.error.ts';
 import { HttpClientTimeoutError } from './errors/http-client-timeout.error.ts';
 import type { HttpMethod } from './http-method.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.http.HttpClientProvider');
+const log = logger.named(FQN.of('HttpClientProvider'));
 
 /** Thresholds a request's duration is compared to; a request at or above one is that kind. */
 export interface DurationThreshold {

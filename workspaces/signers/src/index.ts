@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 
 export { alibabaCloudSigner, type AlibabaCloudSignerOptions } from './alibaba-cloud.ts';
 export { awsSigV4Signer, type AwsSigV4SignerOptions } from './aws-sigv4.ts';

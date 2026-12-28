@@ -4,11 +4,10 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
+  ConflictError,
   asl,
   BadRequestError,
-  ConflictError,
   correlation,
-  ErrorDef,
   errorServices,
   InternalServerError,
   NotFoundError,
@@ -31,15 +30,12 @@ import {
   type HttpClientProvider,
 } from '@leyyo/http';
 import { droppedStreams } from '@leyyo/http/testing';
-import { FQN } from './namespace.ts';
+import { SuiteLockedError } from './suite-locked.error.ts';
 
 /**
  * The behaviour every HTTP client provider must have, against a local server:
  * `httpClientSuite(1, (client) => AxiosProvider.create().client(client).attach())`.
  */
-
-@ErrorDef(FQN, { message: 'Order {{orderId}} is locked' })
-class SuiteLockedError extends ConflictError {}
 
 interface Echo {
   readonly method: string;

@@ -72,7 +72,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Every provider runs `httpClientSuite` against a local server; no test reaches the network.
 - Shared helpers come from `@leyyo/core/testing` (`testTool`: config sources, `errorOf`, `codeOf`,
   `settle`, ...), also in `httpClientSuite`; never copy them into a test file.
-- Every package has `src/guard.ts` as the first import of its entry point and runs `guardSuite`.
+- Every package has `src/leyyo/guard.ts` as the first import of its entry point and runs `guardSuite`.
 - Tests of the base use `FakeHttpClientProvider` of `@leyyo/http/testing` when they need a
   provider that records the requests; no test file declares its own.
 - Test runs are quiet: console output shows only for failing tests, and test workers write

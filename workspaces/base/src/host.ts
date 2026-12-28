@@ -1,8 +1,9 @@
 import { Injectable, logger, OnBootstrap, OnShutdown, OnVerify, provider } from '@leyyo/core';
 import { HttpClientProvider } from './provider.ts';
 import { remoteEndpoints } from './remote-endpoints.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.http.HttpClientHost');
+const log = logger.named(FQN.of('HttpClientHost'));
 
 /**
  * Puts the HTTP clients into the lifecycle: at bootstrap the routes of the remotes go up as client

@@ -6,13 +6,14 @@ import {
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
 } from '../provider.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * Defaults of every `HttpClient` from the environment (`HTTP_CLIENT_*`), the last level after the
  * request, the client and the provider's `.client({ ... })`: a value given in code always wins.
  * Invalid values fail the config load.
  */
-@Config('leyyo.http.HttpClientDefaultConfig', {
+@Config(FQN, {
   prefix: 'HTTP_CLIENT',
   validate: (values) => {
     const warnMs = values['warnMs'] as number | undefined;

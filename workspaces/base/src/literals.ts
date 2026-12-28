@@ -5,8 +5,9 @@ import { DurationKindItems } from './duration-kind.ts';
 import { HttpAudienceItems } from './http-audience.ts';
 import { HttpMethodItems } from './http-method.ts';
 import { OidcClientAuthItems } from './oidc-client-auth.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-defineLiteral(HttpMethodItems, 'leyyo.http.HttpMethod');
-defineLiteral(DurationKindItems, 'leyyo.http.DurationKind');
-defineLiteral(HttpAudienceItems, 'leyyo.http.HttpAudience');
-defineLiteral(OidcClientAuthItems, 'leyyo.http.OidcClientAuth');
+defineLiteral(HttpMethodItems, FQN.of('HttpMethod'));
+defineLiteral(DurationKindItems, FQN.of('DurationKind'));
+defineLiteral(HttpAudienceItems, FQN.of('HttpAudience'));
+defineLiteral(OidcClientAuthItems, FQN.of('OidcClientAuth'));

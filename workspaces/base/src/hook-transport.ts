@@ -11,6 +11,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { retryTool } from '@leyyo/util-retry';
 import type { HttpClient } from './client.ts';
 import { MAX_TIMER_MS } from './provider.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * The answer of `GET {path}/{channel}?mode=...&group=...&instance=...[&after=<cursor>][&ack=on]`,
@@ -89,7 +90,7 @@ const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 /** The modes of `HookConsumeOptions` (a type of `@leyyo/core`), to check a mode given at runtime. */
 const MODES: readonly NonNullable<HookConsumeOptions['mode']>[] = ['shared', 'broadcast'];
 
-const log = logger.named('leyyo.http.HttpHookTransport');
+const log = logger.named(FQN.of('HttpHookTransport'));
 
 /** The consume whose handler runs in this async context: a stop from it cannot wait for itself. */
 const handlerScope = new AsyncLocalStorage<symbol>();

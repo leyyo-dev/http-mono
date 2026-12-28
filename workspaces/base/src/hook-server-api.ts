@@ -1,7 +1,7 @@
 import { Field, Fqn, Input, Output } from '@leyyo/core';
 import { Body, contract, Get, HttpApi, Path, Post, Query, Status } from '@leyyo/common-http';
 import type { HookAckRequest, HookPollResponse } from './hook-transport.ts';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** An event or a request of a channel. */
 export class HookMessageInput {

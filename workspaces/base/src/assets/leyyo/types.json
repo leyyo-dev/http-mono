@@ -33,5 +33,18 @@
       }
     }
   },
-  "handlers": {}
+  "handlers": {
+    "leyyo.http.HookServerApi.ack": {
+      "output": "undefined"
+    },
+    "leyyo.http.HookServerApi.poll": {
+      "output": "leyyo.http.HookPollResponse"
+    },
+    "leyyo.http.HookServerApi.request": {
+      "output": "unknown"
+    },
+    "leyyo.http.HookServerApi.send": {
+      "output": "undefined"
+    }
+  }
 }

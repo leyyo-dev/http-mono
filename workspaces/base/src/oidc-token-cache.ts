@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { logger, ServiceUnavailableError, timeLimits } from '@leyyo/core';
 import type { GrantedToken } from './oidc-endpoint.ts';
 import type { RefusableTokenProvider, TokenCall } from './refusable-token-provider.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** How long a call waits for an early renewal while the current token is still valid. */
 const EARLY_WAIT_MS = 2000;
@@ -13,7 +14,7 @@ const EARLY_RETRY_MS = 30_000;
 /** The most refused tokens remembered; the oldest go first. */
 const MAX_REFUSED = 10_000;
 
-const log = logger.named('leyyo.http.OidcTokenCache');
+const log = logger.named(FQN.of('OidcTokenCache'));
 
 /** The time limit of the call that asks for a token. Only the client sets it. */
 const callLimit = new AsyncLocalStorage<number>();
