@@ -9,6 +9,9 @@ import {
   config,
   correlation,
   DeveloperError,
+  type DurationKind,
+  type DurationLimits,
+  durationLimits,
   type ErrorParams,
   HttpError,
   httpErrorRegistry,
@@ -35,7 +38,6 @@ import { HttpClientUpstreamError } from './errors/http-client-upstream.error.ts'
 import { HttpAudienceItems, type HttpAudience } from './http-audience.ts';
 import { chunkReader } from './chunk-reader.ts';
 import { droppedStreams } from './dropped-streams.ts';
-import type { DurationKind } from './duration-kind.ts';
 import type { HttpMethod } from './http-method.ts';
 import { oidcTokenCaches } from './oidc-token-cache.ts';
 import { httpClients } from './clients.ts';
@@ -48,7 +50,6 @@ import {
   isLocalFailure,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   HttpClientProvider,
-  type DurationThreshold,
   type HttpClientReply,
   type HttpClientRequest,
 } from './provider.ts';
@@ -205,8 +206,8 @@ export interface HttpClientConfig {
    * service of the same system that judges the caller's own token), `false` for `external`.
    */
   readonly shouldPassAuthErrors?: boolean;
-  /** Thresholds of every request of this client; the provider's by default. */
-  readonly durationThreshold?: DurationThreshold;
+  /** The duration limits of every request of this client; the provider's by default. */
+  readonly durationLimits?: DurationLimits;
   /**
    * Gives back an answer of an error status (400 or more) with its body, as `HttpResponse`,
    * instead of throwing its `HttpError`: for a driver that maps the target's own error answers (a
@@ -287,7 +288,7 @@ export interface HttpRequestOptions {
    * (http-324).
    */
   readonly signal?: AbortSignal;
-  readonly durationThreshold?: DurationThreshold;
+  readonly durationLimits?: DurationLimits;
   /**
    * Sends the `Authorization` header (token or Basic credentials) for this request; the client's
    * setting by default.
@@ -497,7 +498,7 @@ export class HttpClient {
     // Every client that leaves the machine goes over https, whatever the environment
     // (common-1660): the core decides; a plain address on loopback needs nothing.
     this._checkTransport(config);
-    checkOptions(config.timeoutMs, config.durationThreshold);
+    checkOptions(config.timeoutMs, config.durationLimits);
     checkMaxResponseBytes(config.maxResponseBytes);
     checkStreamIdleTimeout(config.streamIdleTimeoutMs);
     checkHeaders(config.headers);
@@ -945,7 +946,7 @@ export class HttpClient {
     path: string,
     options: HttpRequestOptions,
   ): Promise<PreparedRequest> {
-    checkOptions(options.timeoutMs, options.durationThreshold);
+    checkOptions(options.timeoutMs, options.durationLimits);
     checkMaxResponseBytes(options.maxResponseBytes);
     checkStreamIdleTimeout(options.streamIdleTimeoutMs);
     checkHeaders(options.headers);
@@ -972,11 +973,11 @@ export class HttpClient {
       throw BaseErrorClass.cast(passed);
     }
     const timeoutMs = left === undefined ? ownTimeoutMs : Math.min(ownTimeoutMs, left);
-    const threshold =
-      options.durationThreshold ??
-      this._config.durationThreshold ??
-      sender.durationThreshold ??
-      this._envThreshold(env);
+    const limits =
+      options.durationLimits ??
+      this._config.durationLimits ??
+      sender.durationLimits ??
+      this._envLimits(env);
     const limit: PrepareLimit = {
       call: { method, url: target },
       timeoutMs,
@@ -1013,7 +1014,7 @@ export class HttpClient {
         const elapsedMs = performance.now() - startedAt;
         httpClientMetrics.requested(this.name, method, status, elapsedMs / 1000);
         const durationMs = Math.round(elapsedMs);
-        return { durationMs, durationKind: kindOf(durationMs, threshold) };
+        return { durationMs, durationKind: durationLimits.classify(durationMs, limits ?? {}) };
       },
     };
   }
@@ -1067,8 +1068,8 @@ export class HttpClient {
     return config.isLoaded ? config.get(HttpClientDefaultConfig) : undefined;
   }
 
-  /** The thresholds of `HTTP_CLIENT_WARN_MS` and `HTTP_CLIENT_ERROR_MS`; none when neither is set. */
-  private _envThreshold(env: HttpClientDefaultConfig | undefined): DurationThreshold | undefined {
+  /** The duration limits of `HTTP_CLIENT_WARN_MS` and `HTTP_CLIENT_ERROR_MS`; none when neither is set. */
+  private _envLimits(env: HttpClientDefaultConfig | undefined): DurationLimits | undefined {
     if (env === undefined || (env.warnMs === undefined && env.errorMs === undefined)) {
       return undefined;
     }
@@ -1453,16 +1454,6 @@ function withQuery(url: string, query: Readonly<Record<string, QueryValue>> | un
   }
   const text = search.toString();
   return text === '' ? url : `${url}?${text}`;
-}
-
-function kindOf(durationMs: number, threshold: DurationThreshold | undefined): DurationKind {
-  if (threshold?.errorMs !== undefined && durationMs >= threshold.errorMs) {
-    return 'error';
-  }
-  if (threshold?.warnMs !== undefined && durationMs >= threshold.warnMs) {
-    return 'warn';
-  }
-  return 'expected';
 }
 
 /** The body as its content type says; `undefined` when empty. */

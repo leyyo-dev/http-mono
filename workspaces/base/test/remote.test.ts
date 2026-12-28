@@ -20,6 +20,9 @@ import {
   defineCheck,
   defineInterceptor,
   ForbiddenError,
+  Duration,
+  Skip,
+  Timeout,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { retryTool } from '@leyyo/util-retry';
@@ -49,15 +52,14 @@ import {
   type HttpFile,
 } from '@leyyo/common-http';
 import {
-  Duration,
   HttpClient,
   HttpClientBodyError,
   HttpClientNetworkError,
   HttpClientResponseTooLargeError,
+  HttpClientTimeoutError,
   HttpClientUpstreamError,
   Remote,
   Retry,
-  Timeout,
   type HttpClientReply,
   type HttpClientRequest,
 } from '@leyyo/http';
@@ -402,6 +404,71 @@ describe('route options and errors', () => {
     fake.replies = [reply(201, { id: 1, title: 'a' })];
     await new OrderRemote().create({ title: 'a' });
     assert.equal(fake.sent[1]?.timeoutMs, 1000);
+  });
+
+  test('[http-t386] on a class they are for every route; the method wins, @Skip(Timeout) goes back to the client', async () => {
+    @Remote({ baseUrl: () => 'https://gw', timeoutMs: 1000 })
+    @Timeout(70)
+    @Duration({ warnMs: 1 })
+    class LimitedRemote extends OrderApi {
+      @Timeout(30)
+      @Duration({ errorMs: 2 })
+      override one(input: OrderIdDto): Promise<OrderDto> {
+        return contract(input);
+      }
+      @Skip(Timeout)
+      override remove(input: OrderIdDto): Promise<void> {
+        return contract(input);
+      }
+    }
+    const fake = attach();
+    // Both limits hold on `one`: 1 ms of the class, 2 ms of the method.
+    fake.answer = () =>
+      new Promise<HttpClientReply>((resolve) => {
+        setTimeout(() => {
+          resolve(reply(404));
+        }, 20);
+      });
+    const kindOf = async (call: Promise<unknown>): Promise<unknown> => {
+      const failed = await testTool.rejectionOf(() => call);
+      return (failed as { params: { $internal: Record<string, unknown> } }).params.$internal[
+        'durationKind'
+      ];
+    };
+    const remote = new LimitedRemote();
+    assert.equal(await kindOf(remote.one({ orderId: 1 })), 'error');
+    assert.equal(await kindOf(remote.create({ title: 'a' })), 'warn');
+    assert.equal(await kindOf(remote.remove({ orderId: 1 })), 'warn');
+    testMatch.same(
+      fake.sent.map((r) => r.timeoutMs),
+      [30, 70, 1000],
+    );
+  });
+
+  test('[http-t387] a call over @Timeout fails with the error of the client, not of the core', async () => {
+    @Remote({ baseUrl: () => 'https://gw' })
+    @Timeout(5)
+    class SlowRemote extends OrderApi {}
+    const fake = attach();
+    fake.answer = (request) =>
+      new Promise<HttpClientReply>((_, reject) => {
+        setTimeout(() => {
+          reject(new HttpClientTimeoutError({ timeoutMs: request.timeoutMs }));
+        }, 10);
+      });
+    await assert.rejects(new SlowRemote().remove({ orderId: 1 }), HttpClientTimeoutError);
+  });
+
+  test('[http-t388] a timeout with a part of a millisecond stops where the remote is declared', () => {
+    assert.equal(
+      testTool.codeOf(() => {
+        @Remote({ baseUrl: () => 'https://gw' })
+        @Timeout(1.5)
+        class PartRemote extends OrderApi {}
+        return PartRemote;
+      }),
+      'leyyo.http.client.invalid-options',
+    );
   });
 
   test('[http-t176] @Retry tries a route again on 502, 503, 504 and failures', async () => {

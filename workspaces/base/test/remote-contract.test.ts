@@ -3,10 +3,10 @@
 // A brand of the project (`BikeId`) is still asked for (cli-884).
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Fqn, provider } from '@leyyo/core';
+import { Fqn, provider, Timeout } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
 import { contract, Get, HttpApi, Post } from '@leyyo/common-http';
-import { Remote, remoteContract, Timeout, type RemoteCalls, type Unbranded } from '@leyyo/http';
+import { Remote, remoteContract, type RemoteCalls, type Unbranded } from '@leyyo/http';
 import { FakeHttpClientProvider } from '@leyyo/http/testing';
 import type {
   Email,

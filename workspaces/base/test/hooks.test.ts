@@ -1020,7 +1020,6 @@ describe('texts', () => {
     ) as Record<string, Record<string, string>>;
     const literals: [string, readonly string[]][] = [
       ['leyyo.http.HttpMethod', http.HttpMethodItems],
-      ['leyyo.http.DurationKind', http.DurationKindItems],
     ];
     for (const [fqn, items] of literals) {
       assert.equal(resolveType(fqn).name, fqn, fqn);

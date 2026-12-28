@@ -52,7 +52,7 @@ export class OrdersClient {
     baseUrl: config.get(OrdersConfig).baseUrl,
     timeoutMs: config.get(OrdersConfig).timeoutMs,
     tokenProvider: () => tokenCache.getToken(),
-    durationThreshold: { warnMs: 300, errorMs: 2000 },
+    durationLimits: { warnMs: 300, errorMs: 2000 },
   });
 }
 
@@ -207,19 +207,19 @@ Only the application attaches; a second client with a taken name is
   must outlive the call).
 - Answers are read by their content type: JSON parsed, text as a string, bytes otherwise; an empty
   body is `undefined`. Headers are lowercase, with `DURATION_HEADER_KEY` and
-  `DURATION_KIND_HEADER_KEY` (a `DurationKind`: `expected`, `warn`, `error` against `durationThreshold`) added.
-  `durationThreshold` writes no log: it sets these two headers and the `durationMs` and
+  `DURATION_KIND_HEADER_KEY` (the `DurationKind` of `@leyyo/core`: `expected`, `info`, `warn` or `error` against `durationLimits`) added.
+  `durationLimits` writes no log: it sets these two headers and the `durationMs` and
   `durationKind` of an error (under `$internal`), and nothing more; log a slow answer from the header where
   needed.
 - `HttpClientDefaultConfig` (`HTTP_CLIENT_*`) gives these defaults from the environment, as the
   last level after the request, the client and the provider; a value in code always wins, and an
   invalid one fails the config load (http-t108):
-  | Key                                           | Default                        |
-  | --------------------------------------------- | ------------------------------ |
-  | `HTTP_CLIENT_TIMEOUT_MS`                      | none                           |
-  | `HTTP_CLIENT_MAX_RESPONSE_BYTES`              | 10 MiB                         |
-  | `HTTP_CLIENT_STREAM_IDLE_TIMEOUT_MS`          | 60 000 (`0`: no limit)         |
-  | `HTTP_CLIENT_WARN_MS`, `HTTP_CLIENT_ERROR_MS` | none (the `durationThreshold`) |
+  | Key                                           | Default                     |
+  | --------------------------------------------- | --------------------------- |
+  | `HTTP_CLIENT_TIMEOUT_MS`                      | none                        |
+  | `HTTP_CLIENT_MAX_RESPONSE_BYTES`              | 10 MiB                      |
+  | `HTTP_CLIENT_STREAM_IDLE_TIMEOUT_MS`          | 60 000 (`0`: no limit)      |
+  | `HTTP_CLIENT_WARN_MS`, `HTTP_CLIENT_ERROR_MS` | none (the `durationLimits`) |
 - `client.stream(method, path, options)` gives the answer once its headers came, its body as it
   comes (`for await (const chunk of answer.body)`): the timeout runs until the headers, the
   duration is the time until them, and breaking off the loop ends the request. An error status is
@@ -432,9 +432,9 @@ reverse of a controller: `@Remote` makes a class that extends the contract send 
 request and answer its `@Output` type. The server (`@leyyo/server`) serves the same contract.
 
 ```ts
-import { config } from '@leyyo/core';
+import { config, Timeout } from '@leyyo/core';
 import { contract } from '@leyyo/common-http';
-import { Remote, Retry, Timeout } from '@leyyo/http';
+import { Remote, Retry } from '@leyyo/http';
 
 @Remote({ baseUrl: () => config.get(OrdersConfig).baseUrl, timeoutMs: 3000, tokenProvider })
 export class OrderRemote extends OrderApi {
@@ -455,7 +455,7 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   the typescript-eslint rule `no-unsafe-class-instance-assignment` where a project turns it on
   ("This object literal is used where an instance of class `OrderIdDto` is expected"). Such a
   project builds the instance field by field (`const input = new OrderIdDto(); input.orderId = 7;`),
-  or writes the contract's DTOs as interfaces (`leyyo gen` records them), which a literal fits.
+  or writes the contract's DTOs as interfaces (`leyyo extract` records them), which a literal fits.
 - Fields go where their sources say (`sourcesOf`): path, query, headers, a JSON body, and a
   multipart form when the input has `@Upload` fields. `@Cookie` fields go together as one `Cookie`
   header (`name=value; ...`, values URL-encoded); a route that also has a `@Header('Cookie')`
@@ -498,8 +498,15 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
   the client win, its own `tokenProvider` or `basicAuth` drops the service's token, and every
   client of the service shares one circuit, named after the FQN of the class. Without `baseUrl`
   from either side the client is a developer error (`leyyo.http.client.missing-base-url`).
-- `@Timeout(ms)` and `@Duration({ warnMs, errorMs })` of a route win over the client.
-  `@Retry({ times, delayMs, maxDelayMs, jitter, methods })` of a route wins over the `retry` of `@Remote`;
+- `@Timeout(ms)` and `@Duration({ expectedMs, warnMs, errorMs })` are the ones of `@leyyo/core`. On the class of
+  a remote they are for all its routes, on a method for that route (http-t175, http-t386): the
+  method's wins over the class's, the class's over the client's; the duration limits are merged key
+  by key. `@Skip(Timeout)` on a method leaves the class's out, so the client's applies. The core's
+  own interceptor does not run on a remote: a call that is too slow throws
+  `HttpClientTimeoutError`, as everywhere in the client (http-t387), and an app-wide
+  `pipeline.use(Timeout)` does not limit it. The timeout of a remote is whole milliseconds
+  (http-t388).
+- `@Retry({ times, delayMs, maxDelayMs, jitter, methods })` of a route wins over the `retry` of `@Remote`;
   both are the `retry` of `HttpClient` (see Requests): a `GET`, `PUT` or `DELETE` is tried again
   on 502, 503, 504, a timeout or a network failure. `@Retry` on a `POST` or `PATCH` is a developer
   error (`leyyo.http.remote.unsafe-retry`) unless its `methods` name it.

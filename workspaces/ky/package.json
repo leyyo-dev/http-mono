@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/http-ky",
-  "version": "2.0.30",
+  "version": "2.0.31",
   "description": "The ky provider of the Leyyo http-client area; the only package that installs ky",
   "keywords": [
     "leyyo",
@@ -57,11 +57,11 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/http": "^2.0.29"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/http": "*",
     "@leyyo/http-testing": "*"
   },

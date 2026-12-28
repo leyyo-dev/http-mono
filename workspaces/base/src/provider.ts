@@ -1,6 +1,14 @@
 import type { LookupFunction } from 'node:net';
 import { Readable } from 'node:stream';
-import { DeveloperError, logger, provider, Provider, ProviderSetup } from '@leyyo/core';
+import {
+  DeveloperError,
+  durationLimits,
+  logger,
+  provider,
+  Provider,
+  ProviderSetup,
+  type DurationLimits,
+} from '@leyyo/core';
 import { callParams } from './call-params.ts';
 import { addressGuard, type AddressGuardOptions } from './address-guard.ts';
 import { chunkReader } from './chunk-reader.ts';
@@ -14,12 +22,6 @@ import type { HttpMethod } from './http-method.ts';
 import { FQN } from './leyyo/namespace.ts';
 
 const log = logger.named(FQN.of('HttpClientProvider'));
-
-/** Thresholds a request's duration is compared to; a request at or above one is that kind. */
-export interface DurationThreshold {
-  readonly warnMs?: number;
-  readonly errorMs?: number;
-}
 
 /** The most bytes of an answer's body a request reads by default: 10 MiB. */
 export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
@@ -54,8 +56,8 @@ export interface HttpClientOptions {
    * none; `DEFAULT_STREAM_IDLE_TIMEOUT_MS` (60 seconds) by default, `0` waits without a limit.
    */
   readonly streamIdleTimeoutMs?: number;
-  /** Thresholds of a request that gives none and whose client gives none. */
-  readonly durationThreshold?: DurationThreshold;
+  /** The duration limits of a request that gives none and whose client gives none. */
+  readonly durationLimits?: DurationLimits;
 }
 
 /** Options a provider setup collects, by setup method. */
@@ -154,7 +156,7 @@ export interface FailureKind {
 export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
   readonly area = 'http-client';
   readonly timeoutMs: number | undefined;
-  readonly durationThreshold: DurationThreshold | undefined;
+  readonly durationLimits: DurationLimits | undefined;
   readonly maxResponseBytes: number | undefined;
   readonly streamIdleTimeoutMs: number | undefined;
   /**
@@ -170,11 +172,11 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
    */
   protected constructor(tech: string, name: string | undefined, options: HttpClientOptions = {}) {
     super(tech, name);
-    checkOptions(options.timeoutMs, options.durationThreshold);
+    checkOptions(options.timeoutMs, options.durationLimits);
     checkMaxResponseBytes(options.maxResponseBytes);
     checkStreamIdleTimeout(options.streamIdleTimeoutMs);
     this.timeoutMs = options.timeoutMs;
-    this.durationThreshold = options.durationThreshold;
+    this.durationLimits = options.durationLimits;
     this.maxResponseBytes = options.maxResponseBytes;
     this.streamIdleTimeoutMs = options.streamIdleTimeoutMs;
   }
@@ -486,30 +488,30 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
 }
 
 /**
- * Checks a timeout and thresholds given in code: positive integers.
- * @throws {DeveloperError} `leyyo.http.client.invalid-options`.
+ * Checks a timeout (a positive integer) and duration limits (positive and ascending) given in code.
+ * @throws {DeveloperError} `leyyo.http.client.invalid-options`, `leyyo.core.duration.invalid-limits`.
  */
 export function checkOptions(
   timeoutMs: number | undefined,
-  threshold: DurationThreshold | undefined,
+  limits: DurationLimits | undefined,
 ): void {
-  const values = { timeoutMs, warnMs: threshold?.warnMs, errorMs: threshold?.errorMs };
-  for (const [option, value] of Object.entries(values)) {
-    if (
-      value !== undefined &&
-      (!Number.isInteger(value) || value <= 0 || (option === 'timeoutMs' && value > MAX_TIMER_MS))
-    ) {
-      throw new DeveloperError(
-        'leyyo.http.client.invalid-options',
-        `${option} must be a positive integer of milliseconds`,
-        {
-          option,
-          value,
-          hint: 'Timeouts and duration thresholds are whole milliseconds above zero, a timeout at most 2147483647 (the longest timer of Node.js; a longer one fires at once); 0, a negative number or a fraction cannot limit or grade a request.',
-          fix: `Give ${option} as a positive integer, e.g. ${option}: 5_000, on the request, on new HttpClient({ ... }) or on the provider's .client({ ... }); leave it out to use the next level's value.`,
-        },
-      );
-    }
+  if (
+    timeoutMs !== undefined &&
+    (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMER_MS)
+  ) {
+    throw new DeveloperError(
+      'leyyo.http.client.invalid-options',
+      'timeoutMs must be a positive integer of milliseconds',
+      {
+        option: 'timeoutMs',
+        value: timeoutMs,
+        hint: 'A timeout is whole milliseconds above zero, at most 2147483647 (the longest timer of Node.js; a longer one fires at once); 0, a negative number or a fraction cannot limit a request.',
+        fix: "Give timeoutMs as a positive integer, e.g. timeoutMs: 5_000, on the request, on @Timeout of a remote, on new HttpClient({ ... }) or on the provider's .client({ ... }); leave it out to use the next level's value.",
+      },
+    );
+  }
+  if (limits !== undefined) {
+    durationLimits.validate(limits);
   }
 }
 

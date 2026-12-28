@@ -35,7 +35,7 @@ The code rules of leyyo/common-mono's `CONTRIBUTING.md` apply here as they are: 
 every export, `.ts` extensions in relative imports, `import type`, full strictness, no `any`,
 standard TC39 decorators, `@leyyo/core` imported first.
 
-- Literals (`HttpMethod`, `DurationKind`) have a file of their own and are registered in
+- Literals (`HttpMethod`) have a file of their own and are registered in
   `src/literals.ts` under `leyyo.http.*`; their texts are in `src/assets/i18n/en.json`, checked
   by a test.
 - What every provider does the same way (ignored library options, the error of a failure, the

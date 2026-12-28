@@ -1,5 +1,5 @@
 // Contract routes typed by an interface: their fields are known only from types.json
-// (`leyyo gen`), so the remote reads them as the server does (`inputShapes` of
+// (`leyyo extract`), so the remote reads them as the server does (`inputShapes` of
 // @leyyo/common-http, http-259).
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -55,7 +55,7 @@ class RentalApi {
 @Remote({ baseUrl: 'https://gw/rental-service', timeoutMs: 100 })
 class RentalRemote extends RentalApi {}
 
-/** Writes the types.json `leyyo gen` would write for `RentalApi`, as the application's. */
+/** Writes the types.json `leyyo extract` would write for `RentalApi`, as the application's. */
 function recordTypes(): void {
   const dir = mkdtempSync(join(tmpdir(), 'leyyo-remote-interface-'));
   onTestFinished(() => {

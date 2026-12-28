@@ -304,7 +304,7 @@ nestia's generated SDK tie the two sides from outside Nest.
 **What Leyyo offers.** `@Remote` on a class that extends B's `@HttpApi` contract (from
 `@leyyo/common-http`) turns every route into a request. Fields go where their sources say, the
 answer is cast to the route's `@Output` type, and `@Timeout`, `@Retry` and `@Duration` of a route
-win over the client.
+(or of the class, for all its routes) win over the client.
 
 ```ts
 @Remote({ baseUrl: () => config.get(OrdersConfig).baseUrl, timeoutMs: 3000, tokenProvider })
@@ -581,8 +581,8 @@ only learns it from users. They want slow calls marked where they happen and cou
 **In NestJS.** An axios interceptor that times requests, plus nestjs-prometheus metrics written by
 hand.
 
-**What Leyyo offers.** `durationThreshold: { warnMs, errorMs }` on a client (or `@Duration` on a
-route) classifies every answer as `expected`, `warn` or `error`; the duration and its kind are in
+**What Leyyo offers.** `durationLimits: { expectedMs, warnMs, errorMs }` on a client (or `@Duration` on a
+route) classifies every answer as `expected`, `info`, `warn` or `error`; the duration and its kind are in
 the answer's headers (`DURATION_HEADER_KEY`, `DURATION_KIND_HEADER_KEY`) and in the params of every
 error. The kind writes no log: a caller that wants a slow call logged reads the header, and an
 error carries the kind to wherever it is logged. `httpClientMetrics` counts

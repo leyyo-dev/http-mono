@@ -370,7 +370,7 @@ export function httpClientSuite(
     });
 
     test(`[http-t44] adds the duration and its kind to the headers`, async () => {
-      const res = await client.get('/slow', { durationThreshold: { warnMs: 50, errorMs: 5000 } });
+      const res = await client.get('/slow', { durationLimits: { warnMs: 50, errorMs: 5000 } });
       assert.ok(Number(res.headers[DURATION_HEADER_KEY]) >= 100);
       assert.equal(res.headers[DURATION_KIND_HEADER_KEY], 'warn');
       assert.equal(res.headers['content-type'], 'application/json');

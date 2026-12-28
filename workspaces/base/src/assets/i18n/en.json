@@ -8,11 +8,6 @@
     "DELETE": "DELETE",
     "OPTIONS": "OPTIONS"
   },
-  "leyyo.http.DurationKind": {
-    "expected": "Expected",
-    "warn": "Slow",
-    "error": "Too slow"
-  },
   "leyyo.http.HttpAudience": {
     "internal": "Internal",
     "external": "External"

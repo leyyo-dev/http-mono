@@ -3,16 +3,22 @@ import {
   builtin,
   defineHost,
   DeveloperError,
+  Duration,
+  durationLimits,
   middlewareChains,
   parseInput,
   registry,
   RuleViolationError,
+  Skip,
   stereotypes,
+  Timeout,
   TypeMismatchError,
   ValidationError,
   type AnyClass,
   type DecoratorDef,
+  type DurationLimits,
   type MiddlewareChain,
+  type SkipOptions,
   type UniversalDecorator,
 } from '@leyyo/core';
 import {
@@ -35,7 +41,7 @@ import {
   upstreamEventError,
 } from './client.ts';
 import { HttpClientBodyError } from './errors/http-client-body.error.ts';
-import { checkOptions, type DurationThreshold } from './provider.ts';
+import { checkOptions } from './provider.ts';
 import { publicErrorGuard } from './public-error-guard.ts';
 import { remoteEndpoints } from './remote-endpoints.ts';
 import { eventStreamReader } from './event-stream-reader.ts';
@@ -97,30 +103,6 @@ const remoteDef = builtin(FQN.of('Remote'), () =>
   }),
 );
 
-const timeoutDef = builtin(FQN.of('Timeout'), () =>
-  registry.define<number, 'method'>({
-    fqn: FQN.of('Timeout'),
-    targets: ['method'],
-    contexts: CONTEXTS,
-    tags: ['http'],
-    validate: (timeoutMs) => {
-      checkOptions(timeoutMs, undefined);
-    },
-  }),
-);
-
-const durationDef = builtin(FQN.of('Duration'), () =>
-  registry.define<DurationThreshold, 'method'>({
-    fqn: FQN.of('Duration'),
-    targets: ['method'],
-    contexts: CONTEXTS,
-    tags: ['http'],
-    validate: (threshold) => {
-      checkOptions(undefined, threshold);
-    },
-  }),
-);
-
 const retryDef = builtin(FQN.of('Retry'), () =>
   registry.define<RetryOptions, 'method'>({
     fqn: FQN.of('Retry'),
@@ -131,14 +113,6 @@ const retryDef = builtin(FQN.of('Retry'), () =>
       httpRetry.check(options);
     },
   }),
-);
-
-/** The timeout of one route of a remote, over the client's: `@Timeout(10000)`. */
-export const Timeout = timeoutDef.factory((timeoutMs: number) => timeoutDef.decorate(timeoutMs));
-
-/** The duration thresholds of one route of a remote: `@Duration({ warnMs: 300 })`. */
-export const Duration = durationDef.factory((threshold: DurationThreshold) =>
-  durationDef.decorate(threshold),
 );
 
 /**
@@ -186,6 +160,36 @@ export const Remote = remoteDef.factory(
 function optionOf<O>(cls: AnyClass, member: string, def: DecoratorDef<O>): O | undefined {
   const [entry] = registry.decoratorsOf(cls, { def, member });
   return entry?.options as O | undefined;
+}
+
+/**
+ * The time limit of a route: the `@Timeout` of the core on the method, else on the class (unless
+ * the method leaves it out with `@Skip(Timeout)`); the client's when neither has one. The
+ * interceptor of `@Timeout` does not run here, so a slow call throws `HttpClientTimeoutError`.
+ */
+function timeoutOf(cls: AnyClass, member: string): number | undefined {
+  const uses = registry.decoratorsOf(cls, { def: Timeout });
+  const own = uses.findLast((e) => e.member === member);
+  if (own !== undefined) {
+    return own.options as number;
+  }
+  const isSkipped = registry
+    .decoratorsOf(cls, { def: Skip, member })
+    .some((e) => (e.options as SkipOptions).middleware.some((m) => m === Timeout));
+  return isSkipped
+    ? undefined
+    : (uses.findLast((e) => e.member === undefined)?.options as number | undefined);
+}
+
+/** The duration limits of a route: `@Duration` of the class, then of the method, key by key. */
+function limitsOf(cls: AnyClass, member: string): DurationLimits | undefined {
+  const uses = registry.decoratorsOf(cls, { def: Duration });
+  const of = (m: string | undefined): DurationLimits | undefined =>
+    uses.findLast((e) => e.member === m)?.options as DurationLimits | undefined;
+  const [ofClass, ofMethod] = [of(undefined), of(member)];
+  return ofClass === undefined && ofMethod === undefined
+    ? undefined
+    : durationLimits.merge(ofClass, ofMethod);
 }
 
 /**
@@ -262,7 +266,7 @@ function install(cls: AnyClass, options: RemoteOptions): void {
       const own = clientOf();
       return sent
         .map((r) => r.member)
-        .filter((m) => own.timeoutOf(optionOf(cls, m, timeoutDef)) === undefined);
+        .filter((m) => own.timeoutOf(timeoutOf(cls, m)) === undefined);
     },
   });
   for (const route of routes) {
@@ -282,10 +286,12 @@ function install(cls: AnyClass, options: RemoteOptions): void {
     }
     const call: RemoteCall = {
       route,
-      timeoutMs: optionOf(cls, route.member, timeoutDef),
-      durationThreshold: optionOf(cls, route.member, durationDef),
+      timeoutMs: timeoutOf(cls, route.member),
+      durationLimits: limitsOf(cls, route.member),
       retry,
     };
+    // The core takes a part of a millisecond, the client whole ones: told here, not at the call.
+    checkOptions(call.timeoutMs, undefined);
     // A method the class writes again only to decorate it still returns `contract(input)`, which
     // throws `leyyo.http.not-implemented`; that call goes out. Any other own method stays.
     const proto = cls.prototype as Record<string, unknown>;
@@ -326,7 +332,7 @@ function install(cls: AnyClass, options: RemoteOptions): void {
 interface RemoteCall {
   readonly route: HttpRoute;
   readonly timeoutMs: number | undefined;
-  readonly durationThreshold: DurationThreshold | undefined;
+  readonly durationLimits: DurationLimits | undefined;
   readonly retry: RetryOptions | undefined;
 }
 
@@ -346,7 +352,7 @@ async function send(
     ...request,
     headers: { ...mediaHeaders(route, request.body), ...request.headers },
     ...(call.timeoutMs === undefined ? {} : { timeoutMs: call.timeoutMs }),
-    ...(call.durationThreshold === undefined ? {} : { durationThreshold: call.durationThreshold }),
+    ...(call.durationLimits === undefined ? {} : { durationLimits: call.durationLimits }),
     ...(call.retry === undefined ? {} : { retry: call.retry }),
     // The signal of the middleware's context: an interceptor that ends the call aborts it.
     ...(signal === undefined ? {} : { signal }),
@@ -433,9 +439,7 @@ async function* events(client: HttpClient, call: RemoteCall, input: unknown): As
         // The loop below connects again; the client's retry would try a second time inside it.
         retry: false,
         ...(call.timeoutMs === undefined ? {} : { timeoutMs: call.timeoutMs }),
-        ...(call.durationThreshold === undefined
-          ? {}
-          : { durationThreshold: call.durationThreshold }),
+        ...(call.durationLimits === undefined ? {} : { durationLimits: call.durationLimits }),
       });
       const read = eventStreamReader.read(
         answer.body,

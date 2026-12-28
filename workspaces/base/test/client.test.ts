@@ -66,7 +66,7 @@ describe('client options', () => {
     assert.equal(new HttpClient({ baseUrl: 'https://gw/orders/' }).baseUrl, 'https://gw/orders');
   });
 
-  test('[http-t73] timeouts and thresholds are positive integers', () => {
+  test('[http-t73] a timeout is a positive integer, duration limits are positive and ascending', () => {
     assert.equal(
       testTool.codeOf(() => new HttpClient({ baseUrl: 'https://gw', timeoutMs: 0 })),
       'leyyo.http.client.invalid-options',
@@ -74,10 +74,10 @@ describe('client options', () => {
     assert.equal(
       testTool.codeOf(() =>
         FakeHttpClientProvider.create()
-          .client({ durationThreshold: { warnMs: 1.5 } })
+          .client({ durationLimits: { warnMs: 0 } })
           .attach(),
       ),
-      'leyyo.http.client.invalid-options',
+      'leyyo.core.duration.invalid-limits',
     );
   });
 
@@ -922,7 +922,7 @@ describe('error answers', () => {
     testMatch.like(other.sensitive['body'], { name: 'NotFoundError', params: { orderId: 7 } });
   });
 
-  test('[http-t279] durationThreshold writes no log; the duration and its kind go to the headers and the error params', async () => {
+  test('[http-t279] durationLimits writes no log; the duration and its kind go to the headers and the error params', async () => {
     const lines = logger.$testCapture();
     try {
       const fake = FakeHttpClientProvider.create().client({ timeoutMs: 1000 }).attach();
@@ -935,7 +935,7 @@ describe('error answers', () => {
         });
       const client = new HttpClient({
         baseUrl: 'https://a',
-        durationThreshold: { warnMs: 1, errorMs: 2 },
+        durationLimits: { warnMs: 1, errorMs: 2 },
       });
       const res = await client.get('/x');
       assert.equal(res.headers[DURATION_KIND_HEADER_KEY], 'error');

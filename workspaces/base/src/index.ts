@@ -18,13 +18,12 @@ export {
   type TokenProvider,
 } from './client.ts';
 export { HttpClientDefaultConfig } from './config/http-client-default.config.ts';
-export { DurationKindItems, type DurationKind } from './duration-kind.ts';
 export { HttpAudienceItems, type HttpAudience } from './http-audience.ts';
 export { OidcClientAuthItems, type OidcClientAuth } from './oidc-client-auth.ts';
 export type { RefusableTokenProvider, TokenCall } from './refusable-token-provider.ts';
 export { HttpMethodItems, type HttpMethod } from './http-method.ts';
 export { httpClients, type HttpClients } from './clients.ts';
-export { Duration, Remote, Retry, Timeout, type RemoteOptions } from './remote.ts';
+export { Remote, Retry, type RemoteOptions } from './remote.ts';
 export {
   remoteContract,
   type RemoteCalls,
@@ -66,7 +65,6 @@ export {
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   HttpClientProvider,
   HttpClientSetup,
-  type DurationThreshold,
   type FailureKind,
   type HttpClientOptions,
   type HttpClientReply,

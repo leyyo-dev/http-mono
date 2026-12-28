@@ -46,10 +46,10 @@ export class HttpClientDefaultConfig {
    */
   @Field('leyyo.core.Integer')
   streamIdleTimeoutMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS;
-  /** A request at or above it is graded `warn` (`HTTP_CLIENT_WARN_MS`); left out: never. */
+  /** A request above it is graded `warn` (`HTTP_CLIENT_WARN_MS`); left out: never. */
   @Field('leyyo.core.Integer | undefined')
   warnMs: number | undefined;
-  /** A request at or above it is graded `error` (`HTTP_CLIENT_ERROR_MS`); left out: never. */
+  /** A request above it is graded `error` (`HTTP_CLIENT_ERROR_MS`); left out: never. */
   @Field('leyyo.core.Integer | undefined')
   errorMs: number | undefined;
 }
