@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.20 (2026-12-29)
+
+@leyyo/http-node: the HTTP client over node:http, with no dependency
+
 ## 0.1.19 (2026-12-28)
 
 missing texts; leyyo build and leyyo extract in place of the build chain and leyyo gen (cli-1087)

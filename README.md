@@ -45,6 +45,7 @@ versions on its own.
 | ky         | `workspaces/ky`         | `@leyyo/http-ky`         | sends through ky; the only package that installs it                            |
 | superagent | `workspaces/superagent` | `@leyyo/http-superagent` | sends through superagent; the only package that installs it                    |
 | fetch      | `workspaces/fetch`      | `@leyyo/http-fetch`      | sends through the `fetch` of Node.js, without a library                        |
+| node       | `workspaces/node`       | `@leyyo/http-node`       | sends through `node:http` and `node:https`, without a library                  |
 
 ## Commands
 

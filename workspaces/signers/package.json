@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/http-signers",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "description": "Request signers of the Leyyo http-client area: Tencent Cloud TC3, Azure HMAC, Alibaba Cloud ACS3, Huawei Cloud AK/SK and WSSE, AWS SigV4, with node:crypto only",
   "keywords": [
     "leyyo",
@@ -42,7 +42,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "leyyo build",
+    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -58,11 +58,11 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.322",
+    "@leyyo/core": "^2.0.323",
     "@leyyo/http": "^2.0.50"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.322",
+    "@leyyo/core": "^2.0.323",
     "@leyyo/http": "*",
     "@leyyo/http-testing": "*"
   }

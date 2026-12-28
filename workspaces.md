@@ -8,3 +8,4 @@
 - @leyyo/http-ky - npm > ky
 - @leyyo/http-superagent - npm > superagent
 - @leyyo/http-fetch - the fetch of Node.js (in place of node-fetch, decided 2026-11-09)
+- @leyyo/http-node - `node:http` and `node:https`, the least memory without a library

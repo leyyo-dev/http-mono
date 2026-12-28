@@ -86,7 +86,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   tier and keeps that code. 30 successful calls grow a process by about 55 MiB on Node 24.22 and
   about 20 MiB on Node 26.12 (the heap 1 to 5 MiB); a provider over `node:http` about 2 to 6 MiB;
   `--liftoff-only` about 23 MiB on Node 24 and 4 on Node 26. Every process using `fetch` or undici
-  pays it, NestJS too; it was the gap of the hung-downstream sample of leyyo/nest-vs-leyyo-mono
+  pays it, NestJS too; it was the gap of the hung-downstream sample of leyyo/vs-nest-mono
   (todo server-534 of leyyo/common-mono). The `## Memory` sections of the fetch and undici READMEs
   tell applications how to avoid it.
 - Re-measured with Leyyo rows on `@leyyo/http-axios` (vs-nestjs, 2026-12-14): on the same stack
