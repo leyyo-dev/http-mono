@@ -1,0 +1,5 @@
+{
+  "leyyo.http.testing.error": {
+    "SuiteLockedError": "Order {{orderId}} is locked"
+  }
+}

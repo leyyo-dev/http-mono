@@ -3,4 +3,4 @@
 // Symbol.metadata polyfill the decorators of the package need.
 import { packageGuard } from '@leyyo/core';
 
-packageGuard.register('@leyyo/http-testing');
+packageGuard.register('@leyyo/http-testing', import.meta.url);

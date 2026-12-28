@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.76 (2026-12-28)
+
+missing texts; leyyo build and leyyo extract in place of the build chain and leyyo gen (cli-1087)
+
 ## 2.0.75 (2026-12-28)
 
 Timeout, Duration and DurationLimits come from the core (common-2286); leyyo extract in the hints (cli-1087)
