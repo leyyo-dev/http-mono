@@ -503,7 +503,7 @@ describe('route options and errors', () => {
     assert.ok(!JSON.stringify(error.params).includes('secret title'));
   });
 
-  test('[http-t178] a missing path value, retry on a POST and a class without routes are refused', async () => {
+  test('[http-t178] a missing path value and a class without routes are refused', async () => {
     attach();
     await assert.rejects(
       new OrderRemote().one({} as OrderIdDto),
@@ -511,17 +511,6 @@ describe('route options and errors', () => {
         code: 'leyyo.http.remote.missing-path-param',
       }),
     );
-    const unsafe = (): unknown => {
-      @Remote({ baseUrl: 'https://gw' })
-      class Unsafe extends OrderApi {
-        @Retry({ times: 1 })
-        override create(input: NewOrderDto): Promise<OrderDto> {
-          return contract(input);
-        }
-      }
-      return Unsafe;
-    };
-    assert.throws(unsafe, DeveloperError);
     const empty = (): unknown => {
       @Remote({ baseUrl: 'https://gw' })
       class Empty {}

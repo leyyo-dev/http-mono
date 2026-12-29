@@ -61,7 +61,7 @@ Node.js's `fetch` is undici, and undici parses HTTP with llhttp compiled to WebA
 first calls warm the parser up, V8 compiles it again with its optimizing tier and keeps that code:
 30 successful calls grow the process by about 55 MiB on Node 24.22 and about 20 MiB on Node 26.12
 (measured 2026-12-14), while the heap grows 1 to 5 MiB; a provider over `node:http`
-(`@leyyo/http-axios`, `-got`, `-superagent`) grows about 2 to 6 MiB. It is paid once per process, by every application that uses
+(`@leyyo/http-node`, `-axios`, `-got`, `-superagent`) has its parser built in; measured with axios, it grows about 2 to 6 MiB. It is paid once per process, by every application that uses
 `fetch` or undici, and buys the faster parser. Where memory matters more than parsing speed, start
 Node with `--liftoff-only` (about 23 MiB then on Node 24, 4 on Node 26; it keeps every WebAssembly module on the baseline
-compiler, and Node does not take the flag in `NODE_OPTIONS`) or use a provider over `node:http`.
+compiler, and Node does not take the flag in `NODE_OPTIONS`) or use a provider over `node:http`: `@leyyo/http-node` is the one without a library.

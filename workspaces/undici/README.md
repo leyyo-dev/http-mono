@@ -64,4 +64,4 @@ undici parses HTTP with llhttp compiled to WebAssembly, as Node.js's `fetch` doe
 calls warm the parser up, V8 compiles it again with its optimizing tier and keeps that code, about
 55 MiB of the process's memory after 30 successful calls on Node 24.22 and about 20 MiB on Node
 26.12 (2026-12-14; the heap grows 1 to 5 MiB). See the same section of `@leyyo/http-fetch` for `--liftoff-only` and the providers
-over `node:http`.
+over `node:http` (`@leyyo/http-node` is the one without a library).

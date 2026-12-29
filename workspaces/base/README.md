@@ -31,7 +31,7 @@ Stability: stable — follows semantic versioning from 1.0.
 
 The `http-client` area of the Leyyo platform for Node.js: `HttpClient`, one per target service,
 its errors and the base of the providers that send its requests. An application attaches one
-provider (`@leyyo/http-axios`, `-undici`, `-got`, `-ky`, `-superagent` or `-fetch`) and creates the
+provider (`@leyyo/http-fetch`, `-node`, `-axios`, `-undici`, `-got`, `-ky` or `-superagent`) and creates the
 clients. A client carries the settings of one service (its `baseUrl`, token, timeout, retry and
 circuit), and its circuit and its metrics are named after it: one client per target lets a failing
 service open only its own circuit and keeps each target apart in the metrics.
@@ -63,6 +63,17 @@ const res = await orders.http.get<Order>(`/orders/${encodeURIComponent(orderId)}
 res.status; // 200
 res.body; // the parsed JSON
 ```
+
+### Which provider
+
+`@leyyo/http-fetch` is the default: `leyyo new` attaches it. It needs no library, and its price is
+memory: Node.js's `fetch` is undici, whose HTTP parser is WebAssembly, and V8 keeps its compiled
+code once calls go out. That is about 27 MiB more per process than a provider over `node:http`
+(measured with `@leyyo/http-axios` on Node.js 24, 2026-12-27), paid once whatever the number of
+clients; a process that sends nothing doesn't pay it. `@leyyo/http-undici` and `@leyyo/http-ky`
+use the same parser; `@leyyo/http-node`, `-axios`, `-got` and `-superagent` don't load it. Where
+memory is short, attach `@leyyo/http-node`, which has no library either; no call site changes. The
+README of `@leyyo/http-fetch` has the details (`Memory`).
 
 ## Clients by name
 
@@ -222,7 +233,8 @@ Only the application attaches; a second client with a taken name is
   | `HTTP_CLIENT_WARN_MS`, `HTTP_CLIENT_ERROR_MS` | none (the `durationLimits`) |
 - `client.stream(method, path, options)` gives the answer once its headers came, its body as it
   comes (`for await (const chunk of answer.body)`): the timeout runs until the headers, the
-  duration is the time until them, and breaking off the loop ends the request. An error status is
+  duration is the time until them, and breaking off the loop ends the request. A body read late is
+  whole, whatever the garbage collector did in between (http-t397). An error status is
   read whole and thrown like a request's; a connection that breaks while reading is
   `HttpClientNetworkError`. `streamIdleTimeoutMs` of the request, else of the client, else of the
   provider, else `HTTP_CLIENT_STREAM_IDLE_TIMEOUT_MS`, else `DEFAULT_STREAM_IDLE_TIMEOUT_MS` (60
@@ -311,7 +323,7 @@ const internal = new HttpClient({ baseUrl, addressGuard: { allowHosts: ['hooks.i
 - A guarded request never goes through a proxy: the axios provider turns off `HTTP(S)_PROXY` and its
   `proxy` option for it, since through a proxy the guard would check the proxy's address, not the
   target's (http-t274). The other providers use no proxy of the environment.
-- The provider must support it: undici, axios, got and superagent do (`supportsAddressGuard`); fetch
+- The provider must support it: node, undici, axios, got and superagent do (`supportsAddressGuard`); fetch
   and ky give no lookup, so a guarded request through them is the developer error
   `leyyo.http.client.address-guard-unsupported`. undici refuses a connector function in
   `.undici({ connect })` for guarded requests (`leyyo.http.undici.address-guard-connector`).
@@ -487,10 +499,13 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
 - A wrong remote stops the start instead of failing at each call (http-t379): the verify hook builds
   the client of every `@Remote` class defined by then, so a wrong address or option is told there,
   and a route without a time limit at any level (`@Timeout`, `@Remote`, the provider,
-  `HTTP_CLIENT_TIMEOUT_MS`) is `leyyo.http.remote.missing-timeout`, which names them all. A route
-  the class writes itself is left out, and so is everything while no provider is attached. A
-  remote of a lazy unit loaded later, and a bare `HttpClient`, whose requests may bring their own
-  `timeoutMs`, are checked by the call.
+  `HTTP_CLIENT_TIMEOUT_MS`) is `leyyo.http.remote.missing-timeout`, which names them all. So is a
+  `@Retry` on a `POST` or `PATCH` that does not name the method (`leyyo.http.remote.unsafe-retry`).
+  Several of these problems come together as one `MultipleError`, one item each (http-t398). A
+  route the class writes itself is left out of the time limits, unless it has `@Retry`; while no
+  provider is attached only the retries are checked. A remote of a lazy unit loaded later is
+  checked by the call, before anything is sent (http-t399), and so is a bare `HttpClient`: its
+  requests may bring their own `timeoutMs` and `retry`, which nobody knows before the call.
 - `@Remote(CatalogService)` takes a service defined once with `@RemoteService` of
   `@leyyo/util-remote`: its `baseUrl`, token, `timeoutMs`, `retry`, circuit and `remote` name;
   `@Remote({ service: CatalogService, timeoutMs: 1000 })` gives some of its own over them.
@@ -509,7 +524,7 @@ const order = await orders.one({ orderId: 7 }); // GET {baseUrl}/orders/7, an Or
 - `@Retry({ times, delayMs, maxDelayMs, jitter, methods })` of a route wins over the `retry` of `@Remote`;
   both are the `retry` of `HttpClient` (see Requests): a `GET`, `PUT` or `DELETE` is tried again
   on 502, 503, 504, a timeout or a network failure. `@Retry` on a `POST` or `PATCH` is a developer
-  error (`leyyo.http.remote.unsafe-retry`) unless its `methods` name it.
+  error at the start (`leyyo.http.remote.unsafe-retry`) unless its `methods` name it.
 - A contract route whose path has a part like `:name.ext` or `:from-:to` (`route.partialParams` of
   `@leyyo/common-http`) is a developer error at `@Remote` (`leyyo.http.partial-path-param`): the
   server closes such a route, so the remote could never reach it (http-t326).

@@ -25,8 +25,8 @@ export class HttpClientHost {
   /**
    * Checks the remotes after every ready hook, when the config and the provider are there: a wrong
    * one stops the start instead of failing at each call.
-   * @throws {DeveloperError} `leyyo.http.remote.missing-timeout` and the errors of a client's
-   * options.
+   * @throws {DeveloperError} `leyyo.http.remote.unsafe-retry`, `leyyo.http.remote.missing-timeout`
+   * and the errors of a client's options; a `MultipleError` of them when there are several.
    */
   @OnVerify()
   verify(): Promise<void> {

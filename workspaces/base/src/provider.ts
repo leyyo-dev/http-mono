@@ -263,7 +263,7 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
         {
           tech: this.tech,
           hint: 'A client with addressGuard must connect only to public addresses; this library gives Leyyo no way to check the address a host name resolves to, so the request is not sent.',
-          fix: 'Use a provider that guards addresses (undici, axios, got, superagent) for the clients with addressGuard.',
+          fix: 'Use a provider that guards addresses (node, undici, axios, got, superagent) for the clients with addressGuard.',
         },
       );
     }
@@ -334,9 +334,28 @@ export abstract class HttpClientProvider<N = unknown> extends Provider<N> {
   /**
    * The chunks of a library's body as bytes: an error while reading is `failure(e)`, and a loop
    * broken off before the end calls `stop` (the request ends).
+   *
+   * The body of a `fetch` is taken at once, not at the first read: Node.js cancels a body nobody
+   * holds a reader of when its `Response` is collected, and one read later would end cleanly with
+   * its chunks lost (http-t397).
+   */
+  protected bodyOf(
+    source: AsyncIterable<unknown> | Iterable<unknown>,
+    failure: (e: unknown) => Error,
+    stop: () => void,
+  ): AsyncGenerator<Uint8Array> {
+    if (!(source instanceof ReadableStream)) {
+      return this._chunksOf(source, failure, stop);
+    }
+    const reader = source[Symbol.asyncIterator]();
+    return this._chunksOf({ [Symbol.asyncIterator]: () => reader }, failure, stop);
+  }
+
+  /**
+   * The chunks of `bodyOf`.
    * @yields {Uint8Array} Each chunk as it comes.
    */
-  protected async *bodyOf(
+  private async *_chunksOf(
     source: AsyncIterable<unknown> | Iterable<unknown>,
     failure: (e: unknown) => Error,
     stop: () => void,

@@ -78,6 +78,14 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Test runs are quiet: console output shows only for failing tests, and test workers write
   nothing to stdout (`vitest.setup.ts`).
 
+## Notes on streamed bodies of `fetch` (2026-12-29, http-393)
+
+- Node.js cancels the body of a `Response` that was collected while nobody held a reader of it, so
+  a stream read a moment later ended cleanly and empty, broken or not. It showed as http-t328
+  failing now and then on ky, and hit `@leyyo/http-fetch` the same way. `bodyOf` of
+  `HttpClientProvider` takes the reader at once; a provider that gives back a `ReadableStream`
+  passes it through `bodyOf`. A body nobody reads still ends its request (`droppedStreams`).
+
 ## Notes on the default provider (2026-12-14)
 
 - The `leyyo` runner and the applications `leyyo new` makes attach `@leyyo/http-fetch`, and it stays
@@ -94,6 +102,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
   MiB on axios, 204.1 on fetch, 182.2 NestJS; with the breaker 145.0, 171.5 and 182.2); fetch costs
   a service that calls others 30 to 40 MiB. The user kept fetch as the default with these numbers
   (2026-12-14).
+- It stays the default now that `@leyyo/http-node` exists too (2026-12-29, http-396): the price is
+  fixed, about 27 MiB once per process, while `fetch` is what developers know, and memory is one
+  attached provider away. The base README says the price where the provider is chosen.
+  `@leyyo/http-node` itself is not measured yet.
 
 ## Notes on `Unbranded` (2026-12-23, todo cli-884)
 

@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { getEventListeners } from 'node:events';
 import type { AddressInfo } from 'node:net';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
@@ -42,6 +44,12 @@ interface Echo {
   readonly url: string;
   readonly headers: Record<string, string | string[] | undefined>;
   readonly body: string;
+}
+
+/** Collects the garbage of the process, whatever flags it was started with. */
+function collectGarbage(): void {
+  setFlagsFromString('--expose-gc');
+  (runInNewContext('gc') as () => void)();
 }
 
 async function readBody(request: IncomingMessage): Promise<string> {
@@ -443,6 +451,19 @@ export function httpClientSuite(
       }
     });
 
+    test(`[http-t397] a body read late is whole, also when the garbage was collected before`, async () => {
+      const answer = await client.stream('GET', '/stream');
+      for (let round = 0; round < 3; round++) {
+        collectGarbage();
+        await testTool.settle(10);
+      }
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of answer.body) {
+        chunks.push(chunk);
+      }
+      assert.equal(text(chunks), 'ab');
+    });
+
     test(`[http-t49] breaking off the loop ends the request`, async () => {
       streams.isClosed = false;
       const answer = await client.stream('GET', '/stream-endless');
@@ -468,9 +489,8 @@ export function httpClientSuite(
           chunks.push(new TextDecoder().decode(chunk));
         }
       };
-      // It has failed once under load with the body ending cleanly; the message keeps what was
-      // read and what the server did, to tell a test timing from a provider that ends a broken
-      // body as if it were whole.
+      // The message keeps what was read and what the server did, to tell a test timing from a
+      // provider that ends a broken body as if it were whole (http-t397 has one such cause).
       const failed: unknown = await read().then(
         () => undefined,
         (e: unknown) => e,

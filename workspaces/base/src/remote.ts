@@ -43,7 +43,7 @@ import {
 import { HttpClientBodyError } from './errors/http-client-body.error.ts';
 import { checkOptions } from './provider.ts';
 import { publicErrorGuard } from './public-error-guard.ts';
-import { remoteEndpoints } from './remote-endpoints.ts';
+import { remoteEndpoints, type UnsafeRetry } from './remote-endpoints.ts';
 import { eventStreamReader } from './event-stream-reader.ts';
 import { httpRetry, type RetryOptions } from './retry.ts';
 import { FQN } from './leyyo/namespace.ts';
@@ -142,7 +142,8 @@ export const Retry = retryDef.factory((options: RetryOptions) => retryDef.decora
  * export class OrderRemote extends OrderApi {}
  * ```
  * @throws {DeveloperError} `leyyo.http.client.missing-base-url`, `leyyo.util.remote.not-a-service`,
- * `leyyo.http.remote.no-routes`, `leyyo.http.remote.unsafe-retry` as the class is defined;
+ * `leyyo.http.remote.no-routes` as the class is defined; `leyyo.http.remote.unsafe-retry` at the
+ * end of the start, with every such route, and at a call;
  * `leyyo.http.remote.body-not-allowed` when a `HEAD` or `OPTIONS` call has body fields.
  */
 export const Remote = remoteDef.factory(
@@ -194,8 +195,8 @@ function limitsOf(cls: AnyClass, member: string): DurationLimits | undefined {
 
 /**
  * Writes a calling method for every route the class does not write itself.
- * @throws {DeveloperError} `leyyo.http.remote.no-routes`, `leyyo.http.remote.unsafe-retry`,
- * `leyyo.http.partial-path-param` for a route whose path has a part like `:name.ext`.
+ * @throws {DeveloperError} `leyyo.http.remote.no-routes`, `leyyo.http.partial-path-param` for a
+ * route whose path has a part like `:name.ext`.
  */
 function install(cls: AnyClass, options: RemoteOptions): void {
   const routes = routesOf(cls);
@@ -255,8 +256,19 @@ function install(cls: AnyClass, options: RemoteOptions): void {
     });
     return client;
   };
-  // A route the class writes itself may never go out through the client.
-  const sent = routes.filter((r) => !Object.hasOwn(cls.prototype as object, r.member));
+  // A route the class writes itself may never go out through the client; one with `@Retry` does,
+  // it is written again only to be decorated.
+  const sent = routes.filter(
+    (r) =>
+      !Object.hasOwn(cls.prototype as object, r.member) ||
+      optionOf(cls, r.member, retryDef) !== undefined,
+  );
+  const unsafeRetries = routes.flatMap((route): UnsafeRetry[] => {
+    const retry = optionOf(cls, route.member, retryDef);
+    return retry === undefined || httpRetry.allows(retry, route.method)
+      ? []
+      : [{ route: `${cls.name}.${route.member}`, method: route.method }];
+  });
   remoteEndpoints.add({
     cls,
     routes,
@@ -268,27 +280,16 @@ function install(cls: AnyClass, options: RemoteOptions): void {
         .map((r) => r.member)
         .filter((m) => own.timeoutOf(timeoutOf(cls, m)) === undefined);
     },
+    unsafeRetries,
   });
   for (const route of routes) {
     const retry = optionOf(cls, route.member, retryDef);
-    if (retry !== undefined && !httpRetry.allows(retry, route.method)) {
-      throw new DeveloperError(
-        'leyyo.http.remote.unsafe-retry',
-        `@Retry on ${cls.name}.${route.member}: a ${route.method} may change something twice`,
-        {
-          target: cls.name,
-          member: route.member,
-          method: route.method,
-          hint: `A ${route.method} is not idempotent: when a request timed out it may have been done already, and a retry would do it again.`,
-          fix: `Remove @Retry from ${cls.name}.${route.member}; @Retry is for GET, PUT and DELETE. Only when the service makes it safe (an idempotency key), name the method: @Retry({ times: 2, methods: ['${route.method}'] }).`,
-        },
-      );
-    }
     const call: RemoteCall = {
       route,
       timeoutMs: timeoutOf(cls, route.member),
       durationLimits: limitsOf(cls, route.member),
       retry,
+      unsafeRetry: unsafeRetries.find((u) => u.route === `${cls.name}.${route.member}`),
     };
     // The core takes a part of a millisecond, the client whole ones: told here, not at the call.
     checkOptions(call.timeoutMs, undefined);
@@ -334,6 +335,19 @@ interface RemoteCall {
   readonly timeoutMs: number | undefined;
   readonly durationLimits: DurationLimits | undefined;
   readonly retry: RetryOptions | undefined;
+  /** Set when `@Retry` leaves out the method: the call is refused, nothing is sent. */
+  readonly unsafeRetry: UnsafeRetry | undefined;
+}
+
+/**
+ * Refuses the call of a route whose `@Retry` leaves out its method: the start tells of it, but a
+ * remote loaded after the start, or used without one, is told here.
+ * @throws {DeveloperError} `leyyo.http.remote.unsafe-retry`.
+ */
+function checkRetry(call: RemoteCall): void {
+  if (call.unsafeRetry !== undefined) {
+    throw remoteEndpoints.unsafeRetryOf([call.unsafeRetry]);
+  }
 }
 
 /**
@@ -346,6 +360,7 @@ async function send(
   input: unknown,
   signal?: AbortSignal,
 ): Promise<unknown> {
+  checkRetry(call);
   const { route } = call;
   const { path, ...request } = requestOf(route, input);
   const options: HttpRequestOptions = {
@@ -401,6 +416,7 @@ async function* chainedEvents(
  * @yields {unknown} The data of each event.
  */
 async function* events(client: HttpClient, call: RemoteCall, input: unknown): AsyncGenerator {
+  checkRetry(call);
   const { route } = call;
   const { path, ...request } = requestOf(route, input);
   const given = Object.entries(request.headers ?? {}).find(

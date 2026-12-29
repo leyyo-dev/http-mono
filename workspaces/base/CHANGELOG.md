@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.79 (2026-12-29)
+
+http: an unsafe @Retry of a @Remote refused at the start (http-395), a body read late is whole (http-393), docs on the default provider
+
 ## 2.0.78 (2026-12-29)
 
 The packages build with leyyo build again and check runs extract, files and lists again: an older leyyo doctor --fix had put the old scripts back

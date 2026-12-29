@@ -198,7 +198,8 @@ await orders.post('/orders', order, {
 **What it brings.**
 
 - Retrying a `POST` or `PATCH` without naming it is a developer error
-  (`leyyo.http.client.unsafe-retry`), so it is always a decision, written next to its idempotency
+  (`leyyo.http.client.unsafe-retry`; for a `@Retry` of a `@Remote` `leyyo.http.remote.unsafe-retry`
+  at the start, every such route in one error), so it is always a decision, written next to its idempotency
   key.
 - Clients that failed together do not try again together.
 - A `Retry-After` longer than `maxDelayMs` ends the tries instead of holding the caller.
