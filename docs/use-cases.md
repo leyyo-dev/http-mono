@@ -5,7 +5,7 @@ so the examples, the tutorials and the getting-started guide (Phase 6 of leyyo/c
 `todo.md`) can tell the story behind each API. One section per feature: the situation, what a
 NestJS team does today, what Leyyo offers, and why it is shaped this way.
 
-## One HTTP client over six libraries (fetch provider 2026-11-09)
+## One HTTP client over seven providers (fetch provider 2026-11-09)
 
 **Situation.** One team likes axios, another needs undici for its connection pool, a third already
 has got with its own agent. Each service grows its own wrapper: its own timeout handling, its own
@@ -17,8 +17,8 @@ wants undici, got or `fetch` writes the provider and the error mapping by hand, 
 two services' clients alike.
 
 **What Leyyo offers.** One `HttpClient` that the code calls, and a provider that sends its requests
-through a library: `@leyyo/http-axios`, `-undici`, `-got`, `-ky`, `-superagent` or `-fetch` (the
-`fetch` of Node.js, no library). The provider is the only package that installs its library; the
+through a library: `@leyyo/http-axios`, `-undici`, `-got`, `-ky`, `-superagent`, `-fetch` (the
+`fetch` of Node.js, no library) or `-node` (`node:http` and `node:https`, no library). The provider is the only package that installs its library; the
 library's own options are passed through its setup method.
 
 ```ts
@@ -58,7 +58,7 @@ token.
   resolved path outside the base path is `BadRequestError` (400), with nothing sent.
 
 **Why it is shaped this way.** A provider only sends and maps its library's failures; everything
-else is in the base, so a seventh library is a small class (`HttpClientProvider` and
+else is in the base, so an eighth provider is a small class (`HttpClientProvider` and
 `HttpClientSetup`).
 
 **http-u16** http-t38, http-t233, http-t201, http-t203, http-t232, http-t200, http-t79
