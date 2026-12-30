@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.80 (2026-12-30)
+
+test: the hub tests run against MemoryHub of @leyyo/common-testing
+
 ## 2.0.79 (2026-12-29)
 
 http: an unsafe @Retry of a @Remote refused at the start (http-395), a body read late is whole (http-393), docs on the default provider

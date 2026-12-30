@@ -7,10 +7,10 @@ import {
   logger,
   Output,
   provider,
-  type HookTransport,
   type ProviderFactory,
   testResets,
 } from '@leyyo/core';
+import { MemoryHub } from '@leyyo/common-testing';
 import { contract, Get, HttpApi, Path } from '@leyyo/common-http';
 import { Field, Input } from '@leyyo/core';
 import {
@@ -65,18 +65,16 @@ class ItemApi {
 class ItemRemote extends ItemApi {}
 
 /** The reports the hub sends. */
-function central(): { channel: string; data: Record<string, unknown> }[] {
-  const sent: { channel: string; data: Record<string, unknown> }[] = [];
-  const transport: HookTransport = {
-    send: (channel, data) => {
-      sent.push({ channel, data: data as Record<string, unknown> });
-      return Promise.resolve();
-    },
-    request: () => Promise.resolve(undefined as never),
-    consume: () => Promise.resolve(() => Promise.resolve()),
-  };
-  hub.use(transport);
-  return sent;
+interface Report {
+  readonly channel: string;
+  readonly data: Record<string, unknown>;
+}
+
+/** Attaches a hub in memory; what it is told, as it comes. */
+function central(): readonly Report[] {
+  const memory = MemoryHub.create();
+  hub.use(memory.transport());
+  return memory.sent as readonly Report[];
 }
 
 afterEach(async () => {
