@@ -24,7 +24,7 @@ export interface OidcTokenExchangeOptions extends OidcEndpointOptions {
    * writes for a verified caller) when not given.
    */
   readonly subjectToken?: () => string | undefined;
-  /** The most exchanged tokens kept, one per caller's token; 10 000 by default. */
+  /** The most exchanged tokens kept, one per caller's token (and set of `fields`); 10 000 by default. */
   readonly maxCachedTokens?: number;
 }
 
@@ -70,11 +70,16 @@ export function oidcTokenExchange(options: OidcTokenExchangeOptions): RefusableT
   );
   let tokenUrl: string | undefined;
 
-  const exchange = async (key: string, subject: string): Promise<GrantedToken> => {
+  const exchange = async (
+    key: string,
+    subject: string,
+    fields: Readonly<Record<string, string>>,
+  ): Promise<GrantedToken> => {
     tokenUrl ??= await oidcEndpoint.tokenUrlOf(options);
     const actor = await options.actorToken?.();
     try {
       return await oidcEndpoint.grant(tokenUrl, options, {
+        ...fields,
         grant_type: GRANT_TYPE,
         subject_token: subject,
         subject_token_type: ACCESS_TOKEN_TYPE,
@@ -105,8 +110,11 @@ export function oidcTokenExchange(options: OidcTokenExchangeOptions): RefusableT
         },
       );
     }
-    const key = createHash('sha256').update(subject).digest('base64url');
-    return cache.tokenOf(key, () => exchange(key, subject));
+    const fields = oidcEndpoint.fieldsOf(options);
+    const key = createHash('sha256')
+      .update(JSON.stringify([subject, fields]))
+      .digest('base64url');
+    return cache.tokenOf(key, () => exchange(key, subject, fields));
   });
 }
 

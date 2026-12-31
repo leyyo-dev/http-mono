@@ -43,6 +43,14 @@ export interface OidcEndpointOptions {
   /** The audience asked for: the service the token is for. */
   readonly audience?: string;
   /**
+   * Form fields of the token request besides the standard ones, read at every call: what the
+   * server writes into the token by the caller, such as the organization of its tenant. A field
+   * without a value is left out. Tokens are kept per set of values, never shared between two. The
+   * fields the provider sends itself (`grant_type`, `scope`, `audience`, `client_id`, ...) are
+   * refused.
+   */
+  readonly fields?: () => Readonly<Record<string, string | undefined>>;
+  /**
    * How long before it expires a token is renewed; 60 000 ms by default, at most half of the
    * token's lifetime.
    */
@@ -86,6 +94,21 @@ const DEFAULT_LIFETIME_MS = 300_000;
 const MIN_LIFETIME_MS = 30_000;
 /** The longest lifetime of a token taken from `expires_in`: a token is never kept for days. */
 const MAX_LIFETIME_MS = 24 * 60 * 60 * 1000;
+/** The fields of a token request that the providers send themselves (RFC 6749, 7521, 8693). */
+const RESERVED_FIELDS: readonly string[] = [
+  'grant_type',
+  'client_id',
+  'client_secret',
+  'client_assertion',
+  'client_assertion_type',
+  'scope',
+  'audience',
+  'subject_token',
+  'subject_token_type',
+  'actor_token',
+  'actor_token_type',
+  'requested_token_type',
+];
 /** Hosts of the machine itself, where `http` stays on it. */
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 /**
@@ -105,6 +128,11 @@ export interface OidcEndpoint {
    * @throws {OidcUntrustedDiscoveryError} when the document cannot be trusted.
    */
   tokenUrlOf(options: OidcEndpointOptions): Promise<string>;
+  /**
+   * The `fields` of the options for the active call, those with a value, sorted by name.
+   * @throws {DeveloperError} `leyyo.http.oidc.reserved-field`.
+   */
+  fieldsOf(options: OidcEndpointOptions): Readonly<Record<string, string>>;
   /**
    * Posts a grant (`grant_type` and its fields, with `scope` and `audience` of the options) and
    * reads the token of the answer; a 4xx is `OidcTokenRefusedError`, a 5xx keeps the class of its
@@ -201,6 +229,25 @@ class OidcEndpointImpl implements OidcEndpoint {
     }
     this._checkSecure(options.issuer ?? '', 'issuer');
     return this._discover(options.issuer ?? '', options);
+  }
+
+  fieldsOf(options: OidcEndpointOptions): Readonly<Record<string, string>> {
+    const given = Object.entries(options.fields?.() ?? {}).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined && entry[1] !== '',
+    );
+    const reserved = given.map(([name]) => name).find((name) => RESERVED_FIELDS.includes(name));
+    if (reserved !== undefined) {
+      throw new DeveloperError(
+        'leyyo.http.oidc.reserved-field',
+        `fields cannot give ${reserved}: the token provider sends it itself`,
+        {
+          field: reserved,
+          hint: 'The grant, the client, the tokens, the scope and the audience of a token request come from the options of the provider; a second value would change what is asked for.',
+          fix: 'Give scope and audience as options of the provider, and in fields only what the server reads besides the standard ones: fields: () => ({ organization: ... }).',
+        },
+      );
+    }
+    return Object.fromEntries(given.sort(([a], [b]) => (a < b ? -1 : 1)));
   }
 
   async grant(

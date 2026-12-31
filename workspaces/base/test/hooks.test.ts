@@ -689,6 +689,50 @@ describe('oidcClientCredentials', () => {
     );
   });
 
+  test('[http-t401] fields are read at every call and go into the form; a token is kept per set of values', async () => {
+    const fake = idp();
+    let org: string | undefined = 'acme';
+    const token = oidcClientCredentials({
+      tokenUrl: TOKEN_URL,
+      clientId: 'a',
+      clientSecret: 'b',
+      fields: () => ({ organization: org, empty: '' }),
+    });
+    assert.equal(await token(), 't1');
+    assert.equal(await token(), 't1');
+    org = 'velo';
+    assert.equal(await token(), 't2');
+    org = undefined;
+    assert.equal(await token(), 't3');
+    org = 'acme';
+    assert.equal(await token(), 't1');
+    testMatch.same(
+      tokenCalls(fake).map((r) => textOf(r)),
+      [
+        'organization=acme&grant_type=client_credentials',
+        'organization=velo&grant_type=client_credentials',
+        'grant_type=client_credentials',
+      ],
+    );
+  });
+
+  test('[http-t402] a field the provider sends itself is refused, and nothing is sent', () => {
+    const fake = idp();
+    for (const name of ['grant_type', 'scope', 'audience', 'client_secret', 'subject_token']) {
+      const token = oidcClientCredentials({
+        tokenUrl: TOKEN_URL,
+        clientId: 'a',
+        clientSecret: 'b',
+        fields: () => ({ [name]: 'x' }),
+      });
+      assert.equal(
+        testTool.codeOf(() => token()),
+        'leyyo.http.oidc.reserved-field',
+      );
+    }
+    assert.equal(fake.sent.length, 0);
+  });
+
   test('[http-t147] the token is cached, and renewed earlyRefreshMs before it expires', async () => {
     const fake = idp(60);
     const token = oidcClientCredentials({
@@ -1090,6 +1134,22 @@ describe('oidcTokenExchange', () => {
     assert.equal(fake.sent.length, 2);
     later(300_000);
     assert.equal(await asCaller('user-a', token), 'user-a@velo.stock#3');
+  });
+
+  test('[http-t403] fields keep the tokens of one caller apart, also between concurrent calls', async () => {
+    const fake = idp();
+    let org = 'acme';
+    const token = oidcTokenExchange({ ...options, fields: () => ({ organization: org }) });
+    const first = asCaller('user-a', token);
+    org = 'velo';
+    const second = asCaller('user-a', token);
+    assert.notEqual(await first, await second);
+    org = 'acme';
+    assert.equal(await asCaller('user-a', token), await first);
+    testMatch.same(
+      fake.sent.map((r) => new URLSearchParams(textOf(r)).get('organization')).sort(),
+      ['acme', 'velo'],
+    );
   });
 
   test('[http-t163] a refused exchange fails with OidcTokenRefusedError, never with a token of the service', async () => {

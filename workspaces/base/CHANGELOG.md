@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.81 (2026-12-31)
+
+OIDC token requests take form fields of the call, a token kept per set of values
+
 ## 2.0.80 (2026-12-30)
 
 test: the hub tests run against MemoryHub of @leyyo/common-testing

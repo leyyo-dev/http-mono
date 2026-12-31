@@ -824,6 +824,12 @@ As every `HttpClient`: a bearer token through `tokenProvider`, or a header.
   this one; a function without `refuse` is called without an argument (http-t377).
   `timeoutMs` limits a request to the server; left out, it is the default of the area (the
   provider, `HTTP_CLIENT_TIMEOUT_MS`), else 10 s (http-t367).
+  `fields` adds form fields the server reads besides the standard ones, read in the call that asks
+  for the token: `fields: () => ({ organization: tenantOfTheCall() })` for a server that writes the
+  organization into the token. A field without a value is left out, and a token is kept for each
+  set of values, so one tenant never gets the token of another (http-t401, http-t403). The fields the
+  provider sends itself (`scope`, `audience`, `client_id`, ...) are refused
+  (`leyyo.http.oidc.reserved-field`, http-t402).
 - `oidcTokenExchange(options)` (the options of `oidcClientCredentials`, a required `audience`,
   and optionally `actorToken`, `subjectToken`, `maxCachedTokens`) is a `tokenProvider` of the
   OAuth 2.0 token exchange (RFC 8693): the token of the caller (`AUTH_TOKEN` of the active call,

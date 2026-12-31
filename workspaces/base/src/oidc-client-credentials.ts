@@ -8,6 +8,9 @@ export interface OidcClientCredentialsOptions extends OidcEndpointOptions {
   readonly audience?: string;
 }
 
+/** The most tokens kept when `fields` tells them apart. */
+const MAX_CACHED_TOKENS = 10_000;
+
 /**
  * A `tokenProvider` of `HttpClient` that takes a token by the OAuth 2.0 client-credentials grant
  * (RFC 6749, section 4.4): `grant_type=client_credentials` (with `scope` and `audience` when
@@ -29,6 +32,9 @@ export interface OidcClientCredentialsOptions extends OidcEndpointOptions {
  * else the call fails with `OidcUntrustedDiscoveryError` and the secret is not sent. The issuer,
  * `tokenUrl` and the endpoint are `https`, but on a local run (`IS_LOCAL`) or a loopback host.
  *
+ * `fields` adds form fields of the active call (`organization` from the caller's tenant); a token is
+ * kept for each set of their values, at most 10 000.
+ *
  * The requests go through the provider of the `http-client` area, without the correlation id and
  * the baggage of the context.
  * @throws {DeveloperError} `leyyo.http.oidc.invalid-options`.
@@ -42,13 +48,16 @@ export function oidcClientCredentials(
   const { clientId, audience } = options;
   const cache = oidcTokenCaches.create(
     { provider: 'oidcClientCredentials', clientId, audience },
-    1,
+    options.fields === undefined ? 1 : MAX_CACHED_TOKENS,
   );
-  return oidcTokenCaches.providerOf(() =>
-    cache.tokenOf('', async () =>
+  return oidcTokenCaches.providerOf(() => {
+    // Read here, in the call: the grant is shared and runs in a context of its own.
+    const fields = oidcEndpoint.fieldsOf(options);
+    return cache.tokenOf(JSON.stringify(fields), async () =>
       oidcEndpoint.grant(await oidcEndpoint.tokenUrlOf(options), options, {
+        ...fields,
         grant_type: 'client_credentials',
       }),
-    ),
-  );
+    );
+  });
 }
