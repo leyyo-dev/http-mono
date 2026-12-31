@@ -51,12 +51,12 @@ versions on its own.
 
 ## Commands
 
-| Command                    | What it does                                              |
-| -------------------------- | --------------------------------------------------------- |
-| `npm run check`            | typecheck, lint, format check, knip and the tests         |
-| `npm run build`            | builds every workspace into its `dist/`                   |
-| `npm test`                 | runs the tests of every workspace                         |
-| `npm run test:dist`        | runs the tests against the built `dist/` output           |
-| `npm run fix`              | formats and fixes lint problems                           |
-| `leyyo commit "<message>"` | commits, raising the version of every workspace if needed |
-| `leyyo publish`            | pushes and publishes every workspace the registry lacks   |
+| Command                    | What it does                                                                                                            |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `npm run check`            | typecheck, lint, format check, knip and the tests                                                                       |
+| `npm run build`            | builds every workspace into its `dist/`; `prebuild` first compiles `base` and `fetch`, which `leyyo build` itself loads |
+| `npm test`                 | runs the tests of every workspace                                                                                       |
+| `npm run test:dist`        | runs the tests against the built `dist/` output                                                                         |
+| `npm run fix`              | formats and fixes lint problems                                                                                         |
+| `leyyo commit "<message>"` | commits, raising the version of every workspace if needed                                                               |
+| `leyyo publish`            | pushes and publishes every workspace the registry lacks                                                                 |

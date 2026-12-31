@@ -37,6 +37,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "prebuild": "tsc -p workspaces/base/tsconfig.build.json && tsc -p workspaces/fetch/tsconfig.build.json",
     "build": "npm run build --workspaces",
     "test": "vitest run",
     "lint": "leyyo-build lint",
